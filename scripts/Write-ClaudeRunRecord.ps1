@@ -26,10 +26,10 @@ End 時 targets 已被刪除或來源狀態無法計算，視為來源已變：s
 
 測試取證類型（task_type 為 test，經 Playwright MCP 或 FlaUI.Mcp 操作）的紀錄另有三個欄位，欄位名稱與 Codex 的 test 紀錄相同，其他類型為 null：
 mcp_tool_calls（completed、failed、servers，另有 Claude 專有的 tools、attribution、calls、skipped）、artifacts（輸出目錄內報告以外的檔案）、mcp_stray_output（工作目錄根下 .playwright-mcp 在 Start 與 End 之間新增或變動的檔案）。
-mcp_tool_calls 取自 ai-agents-hooks 在每次 MCP 工具呼叫寫下的紀錄檔（<LOCALAPPDATA>\ai-agents\mcp-calls\<agent id 或 _main>\<tool_use_id>.json，只含歸屬與結果狀態，不含工具輸入輸出），
+mcp_tool_calls 取自 ai-agents-hooks 在每次 MCP 工具呼叫寫下的紀錄檔（<LOCALAPPDATA>\ai-agents\mcp-calls\<agent id>\<tool_use_id>.json，只含歸屬與結果狀態，不含工具輸入輸出），
 只取時間在 started_utc 到本次 End 時間之間者，歸屬依 -AgentId；省略 -AgentId 時採用時間窗內唯一有紀錄的 agent，有多個時以結束碼 2（ClaudeRunAgentAmbiguous）拒絕、紀錄維持未結束，補 -AgentId 後重跑 End。
-沒有任何紀錄檔時 completed 與 failed 為 0、attribution 為 none，不改變 result，由回收規則退回。-AllowWindowAttribution 是退路：沒有任何 agent 有紀錄時改取主執行緒（_main）的紀錄，attribution 為 window，只靠時間窗歸屬。
-紀錄寫出之後刪除已採用的呼叫紀錄檔；Start 記下 .playwright-mcp 的檔案狀態，來源狀態雜湊排除該目錄。
+沒有任何紀錄檔時 completed 與 failed 為 0、attribution 為 none，不改變 result，由回收規則退回。主執行緒的呼叫不記錄；舊版本 hook 留在 mcp-calls\_main 的檔案腳本不讀取也不刪除。
+紀錄寫出之後刪除已採用的呼叫紀錄檔，其所在的 agent 目錄變空時一併刪除（目錄內仍有其他檔案或子目錄時，目錄與內容都保留）；Start 記下 .playwright-mcp 的檔案狀態，來源狀態雜湊排除該目錄。
 
 stdout 輸出 ASCII 跳脫的 JSON（action、run_key、record_path、output_dir、report_path，Start 另有 model，審查類型另有 worktree_inventory_path 或（盤點失敗時）worktree_inventory_error；End 另有 result、failure_reason、source_changed、dispatch_changed、review_report_check，測試取證另有 mcp_tool_calls 摘要）。
 診斷與錯誤寫 stderr。
@@ -50,13 +50,10 @@ Start 或 End。
 派遣檔 role_file 可位於其下的根目錄，測試與診斷用。預設為使用者目錄下的 .ai-agents。
 
 .PARAMETER AgentId
-End 時使用，測試取證類型的取證者 agent id（Agent 工具結果的 agentId）。省略時由呼叫紀錄的時間窗判定。不可為 _main（主執行緒的紀錄目錄），否則以結束碼 2（ClaudeRunAgentIdReserved）拒絕、紀錄維持未結束；主執行緒的紀錄只能經 -AllowWindowAttribution 取得。
+End 時使用，測試取證類型的取證者 agent id（Agent 工具結果的 agentId）。省略時由呼叫紀錄的時間窗判定。不可為 _main（舊版本 hook 為主執行緒紀錄建立的目錄，腳本不讀取也不刪除），否則以結束碼 2（ClaudeRunAgentIdReserved）拒絕、紀錄維持未結束。
 
 .PARAMETER McpCallRoot
 MCP 工具呼叫紀錄檔的根目錄，測試用。預設為 <LOCALAPPDATA>\ai-agents\mcp-calls。
-
-.PARAMETER AllowWindowAttribution
-End 時使用，只作退路：沒有任何 agent 有呼叫紀錄時改取主執行緒（_main）在時間窗內的紀錄，attribution 為 window。
 #>
 [CmdletBinding()]
 param(
@@ -76,9 +73,7 @@ param(
 
     [string]$AgentId,
 
-    [string]$McpCallRoot,
-
-    [switch]$AllowWindowAttribution
+    [string]$McpCallRoot
 )
 
 Set-StrictMode -Version Latest
@@ -320,7 +315,7 @@ try {
     $mcpStrayOutput = $null
     if ($isTest) {
         if ([string]::IsNullOrWhiteSpace($McpCallRoot) -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { $McpCallRoot = Join-Path $env:LOCALAPPDATA 'ai-agents\mcp-calls' }
-        $callSummary = Get-ClaudeMcpToolCallSummary -CallRoot $McpCallRoot -StartedUtc (ConvertTo-UtcDateTime -Value $record['started_utc']) -EndedUtc $endedAt -AgentId $AgentId -AllowWindowAttribution:$AllowWindowAttribution
+        $callSummary = Get-ClaudeMcpToolCallSummary -CallRoot $McpCallRoot -StartedUtc (ConvertTo-UtcDateTime -Value $record['started_utc']) -EndedUtc $endedAt -AgentId $AgentId
         $mcpToolCalls = $callSummary.Summary
         $adoptedCallFiles = @($callSummary.AdoptedFiles)
         $artifacts = Get-RunOutputArtifact -OutputDirectory ([string]$record['output_dir']) -ReportName ([IO.Path]::GetFileName([string]$record['report_path']))
@@ -397,9 +392,21 @@ try {
     }
     Write-RunJsonAtomic -Path $recordPath -InputObject $record -Depth 8
     # 已採用的呼叫紀錄檔內容已在紀錄的 calls，紀錄寫出之後刪除，避免累積；刪除失敗只警告。未採用的其他 agent 的檔案不動。
+    # 逐檔刪除後，已採用檔案所在的 agent 目錄（紀錄根目錄的第一層子目錄）沒有任何項目（檔案與子目錄都算）時才以非遞迴方式刪除；根目錄本身不刪，刪除失敗只警告。
     foreach ($adoptedFile in $adoptedCallFiles) {
         try { [IO.File]::Delete($adoptedFile) }
         catch { [Console]::Error.WriteLine('[claude-run-record] 無法刪除已採用的呼叫紀錄檔 ' + $adoptedFile + '：' + $_.Exception.Message) }
+    }
+    foreach ($adoptedDirectory in @($adoptedCallFiles | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Sort-Object -Unique)) {
+        try {
+            $callRootFull = [IO.Path]::GetFullPath($McpCallRoot).TrimEnd([char[]]@('\', '/'))
+            $parentDirectory = [IO.Path]::GetDirectoryName($adoptedDirectory)
+            if ($null -eq $parentDirectory -or -not [string]::Equals($parentDirectory.TrimEnd([char[]]@('\', '/')), $callRootFull, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (-not [IO.Directory]::Exists($adoptedDirectory)) { continue }
+            if ([IO.Directory]::GetFileSystemEntries($adoptedDirectory).Count -ne 0) { continue }
+            [IO.Directory]::Delete($adoptedDirectory, $false)
+        }
+        catch { [Console]::Error.WriteLine('[claude-run-record] 無法刪除空的呼叫紀錄目錄 ' + $adoptedDirectory + '：' + $_.Exception.Message) }
     }
     $lock.Dispose()
     $lock = $null

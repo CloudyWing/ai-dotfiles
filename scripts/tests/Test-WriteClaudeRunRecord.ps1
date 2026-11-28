@@ -531,7 +531,7 @@ try {
     }
     function Get-RecordOf { param($Start) return (Get-Content -LiteralPath $Start.Json.record_path -Raw | ConvertFrom-Json) }
 
-    Test-Case 'CR-TEST-OK test 類型的 Start 與 End：紀錄含 mcp_tool_calls（completed、failed、servers、tools、attribution、calls、skipped）、artifacts（含截圖、不含報告）、mcp_stray_output；時間窗內唯一 agent 自動採用；已採用的呼叫紀錄檔 End 後刪除' {
+    Test-Case 'CR-TEST-OK test 類型的 Start 與 End：紀錄含 mcp_tool_calls（completed、failed、servers、tools、attribution、calls、skipped）、artifacts（含截圖、不含報告）、mcp_stray_output；時間窗內唯一 agent 自動採用；已採用的呼叫紀錄檔 End 後刪除，變空的 agent 目錄一併刪除、根目錄保留' {
         $callRoot = New-TestDirectory -Name 'mcp-calls-ok'
         $testOrder = New-TestOrderFile
         $start = Start-TestRun -OrderPath $testOrder
@@ -560,7 +560,8 @@ try {
         Assert-Equal 'shot-web-1.png' (@($record.artifacts) -join ',')
         Assert-Equal $false $record.mcp_stray_output.exists
         Assert-Equal 'determined' $record.mcp_stray_output.state
-        Assert-Equal 0 @(Get-ChildItem -LiteralPath (Join-Path $callRoot 'agent-a') -File).Count '已採用的呼叫紀錄檔應刪除'
+        Assert-True (-not [IO.Directory]::Exists((Join-Path $callRoot 'agent-a'))) '已採用的呼叫紀錄檔刪除後，變空的 agent 目錄應一併刪除'
+        Assert-True ([IO.Directory]::Exists($callRoot)) '紀錄根目錄不應刪除'
     }
     Test-Case 'CR-TEST-AGENT 給 -AgentId 只取該 agent（其他 agent 的檔案不採用也不刪除）；agent id 含路徑字元時結束碼 2' {
         $callRoot = New-TestDirectory -Name 'mcp-calls-agent'
@@ -579,8 +580,35 @@ try {
         Assert-Equal 2 $calls.completed
         Assert-Equal 'flaui-mcp,playwright' (@($calls.servers) -join ',')
         Assert-Equal 'agent' $calls.attribution
-        Assert-Equal 1 @(Get-ChildItem -LiteralPath (Join-Path $callRoot 'agent-a') -File).Count '未採用的 agent 的檔案不動'
-        Assert-Equal 0 @(Get-ChildItem -LiteralPath (Join-Path $callRoot 'agent-b') -File).Count
+        Assert-True ([IO.Directory]::Exists((Join-Path $callRoot 'agent-a')) -and @(Get-ChildItem -LiteralPath (Join-Path $callRoot 'agent-a') -File).Count -eq 1) '未採用的 agent 的檔案與目錄不動'
+        Assert-True (-not [IO.Directory]::Exists((Join-Path $callRoot 'agent-b'))) '已採用的 agent 目錄變空後應刪除'
+    }
+    Test-Case 'CR-TEST-HIDDEN 明示 -AgentId 的 agent 目錄設為 Hidden：紀錄仍被採用、attribution 為 agent，已採用的檔案刪除' {
+        $callRoot = New-TestDirectory -Name 'mcp-calls-hidden'
+        $testOrder = New-TestOrderFile
+        $start = Start-TestRun -OrderPath $testOrder
+        New-McpCallFile -Root $callRoot -Agent 'agent-h' -Id 'h1'
+        New-McpCallFile -Root $callRoot -Agent 'agent-h' -Id 'h2' -Status 'failed'
+        $hiddenDirectory = Join-Path $callRoot 'agent-h'
+        [IO.File]::SetAttributes($hiddenDirectory, ([IO.File]::GetAttributes($hiddenDirectory) -bor [IO.FileAttributes]::Hidden))
+        Write-TestUtf8 -Path $start.Json.report_path -Text $testReport
+        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot, '-AgentId', 'agent-h')
+        Assert-Equal 0 $end.Code $end.Stderr
+        $calls = (Get-RecordOf $start).mcp_tool_calls
+        Assert-True ($calls.completed -eq 1 -and $calls.failed -eq 1 -and $calls.attribution -ceq 'agent') ('隱藏的 agent 目錄仍應被採用：' + ($calls | ConvertTo-Json -Compress -Depth 4))
+        Assert-True (@(Get-ChildItem -LiteralPath $hiddenDirectory -File -Force -ErrorAction SilentlyContinue).Count -eq 0) '已採用的檔案應已刪除'
+    }
+    Test-Case 'CR-TEST-AGENT-MISSING 明示 -AgentId 指向不存在的 agent 目錄（根目錄存在、有其他 agent 的檔案）：End 成功、attribution 為 none、其他 agent 的檔案不動' {
+        $callRoot = New-TestDirectory -Name 'mcp-calls-agent-missing'
+        $testOrder = New-TestOrderFile
+        $start = Start-TestRun -OrderPath $testOrder
+        New-McpCallFile -Root $callRoot -Agent 'agent-a' -Id 'a1'
+        Write-TestUtf8 -Path $start.Json.report_path -Text $testReport
+        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot, '-AgentId', 'agent-gone')
+        Assert-Equal 0 $end.Code $end.Stderr
+        $calls = (Get-RecordOf $start).mcp_tool_calls
+        Assert-True ($calls.completed -eq 0 -and $calls.failed -eq 0 -and $calls.skipped -eq 0 -and $calls.attribution -ceq 'none') ('不存在的 agent 目錄應為零呼叫與 none：' + ($calls | ConvertTo-Json -Compress -Depth 4))
+        Assert-True ([IO.File]::Exists((Join-Path $callRoot 'agent-a\a1.json'))) '其他 agent 的檔案不應被刪除'
     }
     Test-Case 'CR-TEST-AMBIGUOUS 省略 -AgentId 且多個 agent 在時間窗內都有紀錄：結束碼 2、訊息列出候選、紀錄維持未結束、呼叫紀錄檔都在；補 -AgentId 後可 End' {
         $callRoot = New-TestDirectory -Name 'mcp-calls-ambiguous'
@@ -612,6 +640,8 @@ try {
         Assert-Equal 1 $calls.completed
         Assert-Equal 'agent' $calls.attribution
         Assert-True ([IO.File]::Exists((Join-Path $callRoot 'agent-old\old1.json')) -and [IO.File]::Exists((Join-Path $callRoot 'agent-future\f1.json'))) '時間窗外的檔案不應被刪除'
+        Assert-True (-not [IO.Directory]::Exists((Join-Path $callRoot 'agent-a'))) '已採用的 agent 目錄變空後應刪除'
+        Assert-True ([IO.Directory]::Exists((Join-Path $callRoot 'agent-old')) -and [IO.Directory]::Exists((Join-Path $callRoot 'agent-future'))) '時間窗外的 agent 目錄應保留'
     }
     Test-Case 'CR-TEST-NONE 沒有任何呼叫紀錄檔（根目錄不存在或為空）：completed 與 failed 為 0、servers 為空、attribution 為 none，result 仍依既有條件判定為 success' {
         $testOrder = New-TestOrderFile
@@ -629,29 +659,35 @@ try {
         $end2 = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $emptyRoot)
         Assert-Equal 0 $end2.Code $end2.Stderr
         Assert-Equal 'none' (Get-RecordOf $start2).mcp_tool_calls.attribution
+        $rootWithEmpty = New-TestDirectory -Name 'mcp-calls-preexisting-empty'
+        $null = New-Item -ItemType Directory -Path (Join-Path $rootWithEmpty 'agent-empty') -Force
+        $start3 = Start-TestRun -OrderPath $testOrder
+        Write-TestUtf8 -Path $start3.Json.report_path -Text $testReport
+        $end3 = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $rootWithEmpty)
+        Assert-Equal 0 $end3.Code $end3.Stderr
+        Assert-Equal 'none' (Get-RecordOf $start3).mcp_tool_calls.attribution
+        Assert-True ([IO.Directory]::Exists((Join-Path $rootWithEmpty 'agent-empty'))) '沒有已採用的檔案時，事先存在的空目錄不動'
+        Assert-True ([IO.Directory]::Exists($emptyRoot)) '空的紀錄根目錄不刪除'
     }
-    Test-Case 'CR-TEST-MAIN 只有 _main 的紀錄時預設為 none（不採用）；加 -AllowWindowAttribution 才為 window 並採用、刪除該些檔案' {
+    Test-Case 'CR-TEST-MAIN 舊版本殘留的 _main 紀錄不採用也不刪除：attribution 為 none、skipped 為 0；傳入已移除的 -AllowWindowAttribution 被參數繫結拒絕（結束碼非 0、紀錄維持未結束）' {
         $callRoot = New-TestDirectory -Name 'mcp-calls-main'
         $testOrder = New-TestOrderFile
         $start = Start-TestRun -OrderPath $testOrder
         New-McpCallFile -Root $callRoot -Agent '_main' -Id 'm1'
         New-McpCallFile -Root $callRoot -Agent '_main' -Id 'm2'
         Write-TestUtf8 -Path $start.Json.report_path -Text $testReport
-        $endDefault = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot)
-        Assert-Equal 0 $endDefault.Code $endDefault.Stderr
+        $rejected = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot, '-AllowWindowAttribution')
+        Assert-True ($rejected.Code -ne 0) ('傳入 -AllowWindowAttribution 應被拒絕，結束碼：' + $rejected.Code)
+        Assert-True ($rejected.Stderr.Contains('AllowWindowAttribution')) ('stderr 應含參數名稱：' + $rejected.Stderr)
+        Assert-True ($null -eq (Get-RecordOf $start).ended_utc) '拒絕後紀錄應維持未結束'
+        Assert-Equal 2 @(Get-ChildItem -LiteralPath (Join-Path $callRoot '_main') -File).Count '拒絕時 _main 的檔案不動'
+        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot)
+        Assert-Equal 0 $end.Code $end.Stderr
         $calls = (Get-RecordOf $start).mcp_tool_calls
-        Assert-True ($calls.completed -eq 0 -and $calls.attribution -ceq 'none') '預設不採用 _main'
-        Assert-Equal 2 @(Get-ChildItem -LiteralPath (Join-Path $callRoot '_main') -File).Count
-        $start2 = Start-TestRun -OrderPath $testOrder
-        New-McpCallFile -Root $callRoot -Agent '_main' -Id 'm3'
-        Write-TestUtf8 -Path $start2.Json.report_path -Text $testReport
-        $endWindow = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot, '-AllowWindowAttribution')
-        Assert-Equal 0 $endWindow.Code $endWindow.Stderr
-        $windowCalls = (Get-RecordOf $start2).mcp_tool_calls
-        Assert-True ($windowCalls.completed -eq 1 -and $windowCalls.attribution -ceq 'window') ('應為 window 且只計時間窗內的 1 筆：' + ($windowCalls | ConvertTo-Json -Compress))
-        Assert-True (-not [IO.File]::Exists((Join-Path $callRoot '_main\m3.json'))) '採用的檔案應刪除'
+        Assert-True ($calls.completed -eq 0 -and $calls.failed -eq 0 -and $calls.skipped -eq 0 -and $calls.attribution -ceq 'none') ('_main 不採用且不計入 skipped：' + ($calls | ConvertTo-Json -Compress))
+        Assert-Equal 2 @(Get-ChildItem -LiteralPath (Join-Path $callRoot '_main') -File).Count '_main 的檔案不刪除'
     }
-    Test-Case 'CR-TEST-MAIN-ID 明示 -AgentId 為 _main（含大小寫不同）：結束碼 2、訊息為 ClaudeRunAgentIdReserved 並指向 -AllowWindowAttribution、紀錄維持未結束、_main 的檔案不動；改用 -AllowWindowAttribution 才取得 window' {
+    Test-Case 'CR-TEST-MAIN-ID 明示 -AgentId 為 _main（含大小寫不同）：結束碼 2、訊息為 ClaudeRunAgentIdReserved 且不含 AllowWindowAttribution、紀錄維持未結束、_main 的檔案不動；省略 -AgentId 的 End 得到 none' {
         $callRoot = New-TestDirectory -Name 'mcp-calls-main-id'
         $testOrder = New-TestOrderFile
         $start = Start-TestRun -OrderPath $testOrder
@@ -660,14 +696,15 @@ try {
         foreach ($id in @('_main', '_MAIN')) {
             $refused = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot, '-AgentId', $id)
             Assert-Equal 2 $refused.Code $refused.Stderr
-            Assert-True ($refused.Stderr.Contains('ClaudeRunAgentIdReserved') -and $refused.Stderr.Contains('-AllowWindowAttribution')) ('訊息應說明 _main 的取得方式：' + $refused.Stderr)
+            Assert-True ($refused.Stderr.Contains('ClaudeRunAgentIdReserved') -and -not $refused.Stderr.Contains('AllowWindowAttribution')) ('訊息應為保留 id 拒絕且不提退路：' + $refused.Stderr)
             Assert-True ($null -eq (Get-RecordOf $start).ended_utc) '拒絕後紀錄應維持未結束'
             Assert-Equal 1 @(Get-ChildItem -LiteralPath (Join-Path $callRoot '_main') -File).Count '拒絕時 _main 的檔案不動'
         }
-        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot, '-AllowWindowAttribution')
+        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot)
         Assert-Equal 0 $end.Code $end.Stderr
         $calls = (Get-RecordOf $start).mcp_tool_calls
-        Assert-True ($calls.completed -eq 1 -and $calls.attribution -ceq 'window') ('應為 window：' + ($calls | ConvertTo-Json -Compress))
+        Assert-True ($calls.completed -eq 0 -and $calls.attribution -ceq 'none') ('省略 -AgentId 應為 none：' + ($calls | ConvertTo-Json -Compress))
+        Assert-Equal 1 @(Get-ChildItem -LiteralPath (Join-Path $callRoot '_main') -File).Count '_main 的檔案不刪除'
     }
     Test-Case 'CR-TEST-MAIN-ID-NOROOT 紀錄根目錄不存在時，明示 -AgentId 為 _main 仍以 ClaudeRunAgentIdReserved（結束碼 2）拒絕，紀錄維持未結束' {
         $callRoot = Join-Path (New-TestDirectory -Name 'mcp-calls-noroot') 'absent'
@@ -740,7 +777,7 @@ try {
         Assert-True ($calls.completed -eq 0 -and $calls.skipped -eq 1) ('根層陣列應計入 skipped：' + ($calls | ConvertTo-Json -Compress))
         Assert-True ([IO.File]::Exists($path)) '未採用的檔案不刪除'
     }
-    Test-Case 'CR-TEST-DIRMISMATCH 檔案內的 agent_id 與所在目錄不符（agent 目錄內是別的 agent、_main 目錄內有 agent_id）：計入 skipped，不計入 completed、failed、servers，也不刪除' {
+    Test-Case 'CR-TEST-DIRMISMATCH 檔案內的 agent_id 與所在目錄不符（agent 目錄內是別的 agent）：計入 skipped，不計入 completed、failed、servers，也不刪除；_main 目錄內帶 agent_id 的檔案不被讀取、不刪除' {
         $callRoot = New-TestDirectory -Name 'mcp-calls-dirmismatch'
         $testOrder = New-TestOrderFile
         $start = Start-TestRun -OrderPath $testOrder
@@ -759,7 +796,7 @@ try {
         Assert-True ($calls.completed -eq 1 -and $calls.failed -eq 0 -and $calls.skipped -eq 1 -and $calls.attribution -ceq 'agent') ('只應採用目錄與 agent_id 相符的 1 筆：' + ($calls | ConvertTo-Json -Compress))
         Assert-True ([IO.File]::Exists((Join-Path $callRoot 'agent-a\wrong.json'))) '不符的檔案不刪除'
         Assert-True (-not [IO.File]::Exists((Join-Path $callRoot 'agent-a\good.json'))) '採用的檔案應刪除'
-        # 省略 -AgentId：agent 目錄只剩不符的檔案時沒有可歸屬的紀錄；_main 內帶 agent_id 的檔案同樣不採用為 window。
+        # 省略 -AgentId：agent 目錄只剩不符的檔案時沒有可歸屬的紀錄；_main 內帶 agent_id 的檔案不被讀取，也不刪除。
         $start2 = Start-TestRun -OrderPath $testOrder
         New-McpCallFile -Root $callRoot -Agent 'agent-a' -Id 'wrong2'
         New-McpCallFile -Root $callRoot -Agent '_main' -Id 'mainwrong2'
@@ -769,10 +806,10 @@ try {
             Write-TestUtf8 -Path $entry.Path -Text ($document | ConvertTo-Json -Depth 4)
         }
         Write-TestUtf8 -Path $start2.Json.report_path -Text $testReport
-        $end2 = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot, '-AllowWindowAttribution')
+        $end2 = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot)
         Assert-Equal 0 $end2.Code $end2.Stderr
         $calls2 = (Get-RecordOf $start2).mcp_tool_calls
-        Assert-True ($calls2.completed -eq 0 -and $calls2.attribution -ceq 'none' -and $calls2.skipped -ge 2) ('時間窗內不符的檔案不得歸為 agent 或 window：' + ($calls2 | ConvertTo-Json -Compress))
+        Assert-True ($calls2.completed -eq 0 -and $calls2.attribution -ceq 'none' -and $calls2.skipped -ge 2) ('時間窗內不符的檔案不得歸為 agent：' + ($calls2 | ConvertTo-Json -Compress))
         Assert-True ([IO.File]::Exists((Join-Path $callRoot '_main\mainwrong2.json'))) '不符的檔案不刪除'
     }
     Test-Case 'CR-TEST-SKIPPED 無法剖析、欄位缺少或時間不可解析的呼叫紀錄檔：略過並計入 skipped，不計入 completed 與 failed，也不刪除' {
@@ -790,6 +827,21 @@ try {
         $calls = (Get-RecordOf $start).mcp_tool_calls
         Assert-True ($calls.completed -eq 1 -and $calls.failed -eq 0 -and $calls.skipped -eq 3) ('應 completed 1、skipped 3：' + ($calls | ConvertTo-Json -Compress))
         Assert-True ([IO.File]::Exists((Join-Path $directory 'broken.json'))) '略過的檔案不應被刪除'
+        Assert-True ([IO.Directory]::Exists($directory) -and (@(Get-ChildItem -LiteralPath $directory -File | ForEach-Object { $_.Name } | Sort-Object) -join ',') -ceq 'badtime.json,broken.json,nofield.json') '採用 ok1 後，目錄仍含三個略過的檔案，目錄應保留'
+    }
+    Test-Case 'CR-TEST-DIRCLEAN agent 目錄內除已採用的檔案外還有子目錄時：已採用的檔案刪除，目錄與子目錄保留（不遞迴刪除）' {
+        $callRoot = New-TestDirectory -Name 'mcp-calls-dirclean'
+        $testOrder = New-TestOrderFile
+        $start = Start-TestRun -OrderPath $testOrder
+        New-McpCallFile -Root $callRoot -Agent 'agent-a' -Id 'a1'
+        $subDirectory = Join-Path $callRoot 'agent-a\sub'
+        $null = New-Item -ItemType Directory -Path $subDirectory -Force
+        Write-TestUtf8 -Path $start.Json.report_path -Text $testReport
+        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $testOrder, '-ExecutorId', 'sonnet', '-McpCallRoot', $callRoot)
+        Assert-Equal 0 $end.Code $end.Stderr
+        Assert-Equal 1 (Get-RecordOf $start).mcp_tool_calls.completed
+        Assert-True (-not [IO.File]::Exists((Join-Path $callRoot 'agent-a\a1.json'))) '已採用的檔案應刪除'
+        Assert-True ([IO.Directory]::Exists((Join-Path $callRoot 'agent-a')) -and [IO.Directory]::Exists($subDirectory)) '含子目錄的 agent 目錄與子目錄應保留'
     }
     Test-Case 'CR-TEST-STRAY .playwright-mcp 在 Start 與 End 之間新增或變動的檔案記入 mcp_stray_output（先前殘留的不算）；該目錄不納入來源雜湊，不使 result 失敗' {
         $projectRoot = Join-Path (New-TestDirectory -Name 'stray-project') 'proj'

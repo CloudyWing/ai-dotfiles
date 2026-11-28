@@ -58,11 +58,11 @@ function ConvertTo-McpCallUtc {
 }
 
 function Read-McpCallRecordDirectory {
-    # 讀一個 agent 目錄（或 _main）下的呼叫紀錄檔。回傳 Valid（Path、Time、ToolName、Server、Status）與 Skipped（無法剖析、欄位缺少、時間不可解析，或檔案內 agent_id 與所在目錄不符的檔案件數）。
-    # ExpectedAgentId：agent 目錄傳目錄名稱，檔案內的 agent_id 須與它完全相同；_main 目錄傳 $null，檔案內的 agent_id 須為 null 或不存在。不符者放錯目錄，歸屬不可信，計入 Skipped。
+    # 讀一個 agent 目錄下的呼叫紀錄檔。回傳 Valid（Path、Time、ToolName、Server、Status）與 Skipped（無法剖析、欄位缺少、時間不可解析，或檔案內 agent_id 與所在目錄不符的檔案件數）。
+    # ExpectedAgentId：agent 目錄的名稱，檔案內的 agent_id 須與它完全相同。不符者放錯目錄，歸屬不可信，計入 Skipped。
     param(
         [Parameter(Mandatory)][string]$Directory,
-        [AllowNull()][AllowEmptyString()][string]$ExpectedAgentId
+        [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ExpectedAgentId
     )
 
     $valid = New-Object 'System.Collections.Generic.List[object]'
@@ -75,8 +75,7 @@ function Read-McpCallRecordDirectory {
         # 在分支內直接指派，不以 if 運算式的輸出指派：運算式輸出會把單元素陣列展開成純量，使 ["agent-a"] 誤通過字串檢查。
         $recordedAgent = $null
         if ($parsed.Contains('agent_id')) { $recordedAgent = $parsed['agent_id'] }
-        if ([string]::IsNullOrEmpty($ExpectedAgentId)) { if ($null -ne $recordedAgent) { $skipped++; continue } }
-        elseif ($recordedAgent -isnot [string] -or $recordedAgent -cne $ExpectedAgentId) { $skipped++; continue }
+        if ($recordedAgent -isnot [string] -or $recordedAgent -cne $ExpectedAgentId) { $skipped++; continue }
         # 與 agent_id 相同，各欄位在分支內直接指派，保留原始型別；陣列等非字串值在下方的型別檢查計入 skipped。
         $rawTime = $null; $tool = $null; $server = $null; $status = $null
         if ($parsed.Contains('ts_utc')) { $rawTime = $parsed['ts_utc'] }
@@ -99,14 +98,12 @@ function Get-ClaudeMcpToolCallSummary {
         [Parameter(Mandatory)][DateTime]$StartedUtc,
         [Parameter(Mandatory)][DateTime]$EndedUtc,
         # 取證者的 agent id（Agent 工具結果的 agentId）。省略時由時間窗內唯一有紀錄的 agent 目錄判定。_main 不是有效的 agent id，以 ClaudeRunAgentIdReserved（結束碼 2）拒絕。
-        [AllowNull()][AllowEmptyString()][string]$AgentId,
-        # 只作退路：沒有任何 agent 目錄有紀錄時，改取主執行緒（_main）在時間窗內的紀錄，attribution 為 window。
-        [switch]$AllowWindowAttribution
+        [AllowNull()][AllowEmptyString()][string]$AgentId
     )
 
     # 回傳 Summary（completed、failed、servers、tools、attribution、calls、skipped；與 Codex 的 mcp_tool_calls 同名欄位，tools、attribution、calls、skipped 為 Claude 專有）
     # 與 AdoptedFiles（已彙整進 Summary 的呼叫紀錄檔，供呼叫端在紀錄寫出後刪除）。
-    # attribution：agent（依 agent id 歸屬）、window（只靠時間窗的 _main 退路）、none（沒有任何紀錄）。
+    # attribution：agent（依 agent id 歸屬）、none（沒有任何紀錄）。
     # 時間窗外的紀錄與未採用的其他 agent 的檔案不計入、不採用。多個 agent 在時間窗內都有紀錄且未指定 AgentId 時，以 ClaudeRunAgentAmbiguous（結束碼 2）拒絕並列出候選。
     $adopted = New-Object 'System.Collections.Generic.List[object]'
     $skipped = 0
@@ -118,17 +115,18 @@ function Get-ClaudeMcpToolCallSummary {
     # AgentId 的驗證不依賴紀錄根目錄是否存在，使無紀錄時明示的無效或保留 id 同樣被拒絕。
     if (-not [string]::IsNullOrEmpty($AgentId)) {
         if ($AgentId -cnotmatch '^[A-Za-z0-9_-]{1,128}$') { throw (New-RunError -Code 'ClaudeRunAgentIdInvalid' -Message ('agent id 格式無效：' + $AgentId) -ExitCode 2) }
-        # _main 是主執行緒（沒有 agent_id 的事件）的目錄，不是 agent；Windows 目錄名不分大小寫，一併拒絕不同大小寫的寫法。
-        if ($AgentId -ieq '_main') { throw (New-RunError -Code 'ClaudeRunAgentIdReserved' -Message 'ClaudeRunAgentIdReserved：_main 是主執行緒的紀錄目錄，不能當作 agent id；主執行緒的紀錄只能經 -AllowWindowAttribution 取得，歸屬為 window。' -ExitCode 2) }
+        # _main 是舊版本 hook 為主執行緒紀錄建立的目錄，不是 agent；Windows 目錄名不分大小寫，一併拒絕不同大小寫的寫法。
+        if ($AgentId -ieq '_main') { throw (New-RunError -Code 'ClaudeRunAgentIdReserved' -Message 'ClaudeRunAgentIdReserved：_main 是舊版本 hook 為主執行緒紀錄建立的目錄，腳本不讀取也不刪除，不能當作 agent id。' -ExitCode 2) }
     }
 
     if (-not [string]::IsNullOrWhiteSpace($CallRoot) -and [IO.Directory]::Exists($CallRoot)) {
         if (-not [string]::IsNullOrEmpty($AgentId)) {
-            $agentDirectory = Join-Path $CallRoot $AgentId
-            if ([IO.Directory]::Exists($agentDirectory)) {
+            # 目錄於列舉前消失或不存在時清單為空，視同沒有該 agent 目錄（不讀、不採用）；-Force 使隱藏的 agent 目錄也找得到。
+            $matchedDirectories = @(Get-ChildItem -LiteralPath $CallRoot -Directory -Force | Where-Object { $_.Name -ieq $AgentId })
+            if ($matchedDirectories.Count -gt 0) {
                 # 檔案內的 agent_id 與目錄名稱比對；目錄名稱取磁碟上的實際拼法。
-                $actualName = @(Get-ChildItem -LiteralPath $CallRoot -Directory | Where-Object { $_.Name -ieq $AgentId } | ForEach-Object { $_.Name })[0]
-                $read = Read-McpCallRecordDirectory -Directory $agentDirectory -ExpectedAgentId $actualName
+                $actualName = $matchedDirectories[0].Name
+                $read = Read-McpCallRecordDirectory -Directory $matchedDirectories[0].FullName -ExpectedAgentId $actualName
                 $skipped += $read.Skipped
                 foreach ($record in (& $inWindow $read.Valid)) { $adopted.Add($record) }
                 if ($adopted.Count -gt 0) { $attribution = 'agent' }
@@ -154,13 +152,6 @@ function Get-ClaudeMcpToolCallSummary {
             }
             else {
                 foreach ($name in $agentSkipped.Keys) { $skipped += $agentSkipped[$name] }
-                $mainDirectory = Join-Path $CallRoot '_main'
-                if ($AllowWindowAttribution -and [IO.Directory]::Exists($mainDirectory)) {
-                    $read = Read-McpCallRecordDirectory -Directory $mainDirectory -ExpectedAgentId $null
-                    $skipped += $read.Skipped
-                    foreach ($record in (& $inWindow $read.Valid)) { $adopted.Add($record) }
-                    if ($adopted.Count -gt 0) { $attribution = 'window' }
-                }
             }
         }
     }
