@@ -201,7 +201,7 @@ prompt 必含：
 回收核對（以 End 寫出的執行紀錄 `<runKey>.record.json` 為主，規則與 Codex `test` 相同）：
 
 1. `result` 為 `success`，`mcp_tool_calls.completed` 大於 0；為 0 表示沒有實際操作，退回重跑。
-2. `mcp_tool_calls.attribution` 為 `agent`。為 `none` 時視為沒有紀錄；為 `window`（以 `-AllowWindowAttribution` 取得）時不收下，交使用者判斷。
+2. `mcp_tool_calls.attribution` 為 `agent`。為 `none` 時視為沒有紀錄。
 3. `mcp_tool_calls.servers` 含對應的伺服器：`browse` 須含 `playwright`，`desktop-control` 須含 `flaui-mcp`。`tools` 記錄的是完整工具名稱 `mcp__<伺服器>__<工具>`，去掉 `mcp__<伺服器>__` 前綴後的名稱須全部在工具範圍內，且前綴的伺服器與該工具所屬的伺服器一致。
 4. 報告「操作紀錄」的列數不多於 `completed` 加 `failed`，每列的工具名稱（報告寫簡稱或完整名稱皆可，依第 3 項的規則對應）出現在 `tools`；`failed` 不為 0 時「異常」節逐筆說明。`mcp_tool_calls.skipped` 不為 0 表示有紀錄檔無法剖析或歸屬不符，這些呼叫不計入第 1 項，報告宣稱的操作若因此對不上紀錄則不予採信。
 5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。
