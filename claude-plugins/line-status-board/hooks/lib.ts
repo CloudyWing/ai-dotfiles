@@ -483,9 +483,24 @@ export function sessionOpenTarget(mode: 'link' | 'process' | 'off', link: string
   if (mode === 'off' || link === null) return null
   return mode === 'link' ? { kind: 'link', href: link } : { kind: 'process', argv: ['explorer.exe', link] }
 }
-export function scopedSessions(script: Result<Document>, sessions: Result<Session[]>): Session[] | null {
-  return script.ok && sessions.ok ? filterSessions(sessions.value, script.value.scannedRoots) : null
+// Session 區塊只看目前 repo 與它的 worktree；目前 repo 無法判定時退回掃描範圍，避免整區空白。
+export function sessionScopeRoots(current: CurrentRepo | null, scannedRoots: string[]): string[] {
+  return current?.roots.length ? current.roots : scannedRoots
 }
+// list_sessions 不含呼叫端自己，面板所在的 Session 另由 get_session 取得後併入。
+export function withSelfSession(sessions: Session[], self: Session | null): Session[] {
+  return self === null || (self.sessionId !== undefined && sessions.some(session => session.sessionId === self.sessionId)) ? sessions : [...sessions, self]
+}
+export function scopedSessions(script: Result<Document>, sessions: Result<Session[]>, current: CurrentRepo | null = null, self: Session | null = null): Session[] | null {
+  return script.ok && sessions.ok ? withSelfSession(filterSessions(sessions.value, sessionScopeRoots(current, script.value.scannedRoots)), self) : null
+}
+// 標示放在列標題開頭：tag 欄在窄面板會整個隱藏，標題開頭則一定看得到。
+export const SELF_SESSION_LABEL = '本 Session'
+export function sessionDisplayName(title: string, isSelf: boolean): string {
+  return isSelf ? `${SELF_SESSION_LABEL} · ${title}` : title
+}
+// 呼叫 get_session 取得自己的等待上限；逾時視同取不到，其餘區塊照常更新。
+export const SELF_SESSION_TIMEOUT_MS = 5000
 const DEFAULT_WINDOW_LABEL = '5 小時'
 function isWindowMinutes(minutes: number | null | undefined): minutes is number {
   return typeof minutes === 'number' && Number.isInteger(minutes) && minutes > 0
@@ -624,23 +639,28 @@ export function lineRightText(type: string | null | undefined, timeText: string)
   const label = checkpointLabel(type)
   return [label === 'Dev 回收' || label === '-' ? '' : label, timeText].filter(Boolean).join(' · ')
 }
-export function buildSnapshot(script: Result<Document>, sessions: Result<Session[]>, now: Date, current: CurrentRepo | null = null, branches: ReadonlySet<string> | null = null, waiting: WaitingEntry[] = []): BoardSnapshot {
+export function buildSnapshot(script: Result<Document>, sessions: Result<Session[]>, now: Date, current: CurrentRepo | null = null, branches: ReadonlySet<string> | null = null, waiting: WaitingEntry[] = [], self: Session | null = null): BoardSnapshot {
   if (!script.ok) return { sessions: errorBlock('無法判定掃描範圍'), dispatch: errorBlock(script.error), lines: errorBlock(script.error), workRoots: errorBlock(script.error), quota: errorBlock(script.error), currentLabel: currentLabel(current), scannedRoots: [], waitingCount: 0, dispatchDetail: null }
   const data = script.value
-  const filtered = scopedSessions(script, sessions) ?? []
+  const filtered = sessions.ok ? filterSessions(sessions.value, data.scannedRoots) : []
+  const shown = scopedSessions(script, sessions, current, self) ?? []
   const running = new Set(filtered.filter(session => session.isRunning === true).map(session => mapSessionToLine(session, data)).filter((slug): slug is string => slug !== null))
-  const waitingItems = sessions.ok ? scopedWaiting(filtered, waiting, now.getTime()) : []
+  const waitingItems = sessions.ok ? scopedWaiting(shown, waiting, now.getTime()) : []
   const activeWaiting = waitingItems.filter(item => item.state === 'active')
   const waitingBySession = new Map(waitingItems.map(item => [item.entry.sessionId, item]))
   const activeIds = new Set(activeWaiting.map(item => item.entry.sessionId))
-  const orderedSessions = [...activeWaiting.map(item => item.session), ...sortSessionsByActivity(filtered).filter(session => !session.sessionId || !activeIds.has(session.sessionId))]
+  const isSelf = (session: Session) => self !== null && self.sessionId !== undefined && session.sessionId === self.sessionId
+  const idle = sortSessionsByActivity(shown).filter(session => !session.sessionId || !activeIds.has(session.sessionId))
+  // 面板所在的 Session 固定排第一列（正在等你時仍保留等待顯示），其後是其他等你的列，再來是依活動排序的列。
+  // 超過 SESSION_LIMIT 時截掉的是排在後面的列，自己因此不會被截掉。
+  const orderedSessions = [...shown.filter(isSelf), ...activeWaiting.map(item => item.session).filter(session => !isSelf(session)), ...idle.filter(session => !isSelf(session))]
   const sessionBlock = !sessions.ok ? errorBlock(sessions.error) : block(orderedSessions.map(session => {
-    const title = session.title || session.name || session.sessionId || '-'
-    const line = mapSessionToLine(session, data)
+    const title = sessionDisplayName(session.title || session.name || session.sessionId || '-', isSelf(session))
+    const tag = mapSessionToLine(session, data) || ''
     const item = session.sessionId ? waitingBySession.get(session.sessionId) : undefined
-    if (item?.state === 'active') return row(title, { dot: 'warning', tag: line || '', right: `${waitingText(item.entry)} · ${relativeTime(item.entry.at, now)}`, rightShrink: true, link: sessionLink(session) })
-    if (item?.state === 'stale') return row(title, { dot: 'inactive', tag: line || '', right: staleWaitingText(item.entry, now), rightShrink: true, link: sessionLink(session) })
-    return row(title, { dot: sessionTone(session.isRunning), tag: line || '', right: relativeTime(session.lastActivityAt, now), link: sessionLink(session) })
+    if (item?.state === 'active') return row(title, { dot: 'warning', tag, right: `${waitingText(item.entry)} · ${relativeTime(item.entry.at, now)}`, rightShrink: true, link: sessionLink(session) })
+    if (item?.state === 'stale') return row(title, { dot: 'inactive', tag, right: staleWaitingText(item.entry, now), rightShrink: true, link: sessionLink(session) })
+    return row(title, { dot: sessionTone(session.isRunning), tag, right: relativeTime(session.lastActivityAt, now), link: sessionLink(session) })
   }), SESSION_LIMIT)
   const dispatch = data.dispatch ?? null
   const normalLines: BoardRow[] = []
@@ -919,13 +939,22 @@ export function waitingToastText(added: { title: string; text: string }[]): stri
   if (added.length === 1) return `「${clip(added[0].title, 30)}」${added[0].text}`
   return `${added.length} 個 Session 在等你：${added.slice(0, 3).map(item => clip(item.title, 30)).join('、')}${added.length > 3 ? '…' : ''}`
 }
-export function parseSelfSessionId(result: unknown): string | null {
+export function parseSelfSession(result: unknown): Session | null {
   try {
     if (!isRecord(result) || result.isError === true) return null
     let body: unknown = result.structuredContent
     if (body == null && Array.isArray(result.content)) body = JSON.parse(result.content.filter(item => isRecord(item) && item.type === 'text').map(item => String((item as { text?: unknown }).text ?? '')).join('\n'))
-    return isRecord(body) && typeof body.sessionId === 'string' && STORE_ID.test(body.sessionId) ? body.sessionId : null
+    if (!isRecord(body) || typeof body.sessionId !== 'string' || !STORE_ID.test(body.sessionId)) return null
+    const session: Session = { sessionId: body.sessionId, cwd: body.cwd, lastActivityAt: body.lastActivityAt, link: body.link }
+    if (typeof body.title === 'string') session.title = body.title
+    if (typeof body.name === 'string') session.name = body.name
+    if (typeof body.isRunning === 'boolean') session.isRunning = body.isRunning
+    if (typeof body.isArchived === 'boolean') session.isArchived = body.isArchived
+    return session
   } catch { return null }
+}
+export function parseSelfSessionId(result: unknown): string | null {
+  return parseSelfSession(result)?.sessionId ?? null
 }
 export type PendingCall = { tool: string; asked: boolean; marked: boolean }
 // PermissionRequest 不帶工具呼叫識別，依工具名稱對應到進行中且尚未標示的呼叫，tool.check 已判為需要詢問者優先。

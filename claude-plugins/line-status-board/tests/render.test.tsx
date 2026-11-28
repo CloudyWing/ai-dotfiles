@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { BoardSnapshot, CleanupItem, CleanupPlan } from '../types'
 import type { Engine, On } from 'claude-code'
-import { buildSnapshot, defaultWorkRoots } from '../hooks/lib'
+import { SELF_SESSION_TIMEOUT_MS, buildSnapshot, defaultWorkRoots } from '../hooks/lib'
 import { notify } from '../hooks/register'
 
 const PANE = {
@@ -352,7 +352,7 @@ test('R24 quota bar alt text follows the account window length', async ($, on) =
 })
 
 type Call = { argv: readonly string[]; cwd?: string; timeoutMs?: number }
-type Fixture = { calls: Call[]; placed: boolean; cwd: string; failure: string; release?: () => void; active: number; peak: number; writes: number; sessions: object[]; sessionFailure?: boolean; document: object; porcelain?: string; branches: string; branchFailure?: 'exit' | 'reject'; clock?: ReturnType<typeof mock.clock>; store?: Map<string, unknown> }
+type Fixture = { calls: Call[]; placed: boolean; cwd: string; failure: string; release?: () => void; active: number; peak: number; writes: number; sessions: object[]; sessionFailure?: boolean; self?: object | null; selfHang?: boolean; selfGate?: Promise<void>; document: object; porcelain?: string; branches: string; branchFailure?: 'exit' | 'reject'; clock?: ReturnType<typeof mock.clock>; store?: Map<string, unknown> }
 const options = { options: { workRoots: '', scriptPath: 'C:\\x\\Get-LineStatus.ps1' } }
 const result = (stdout: string, exitCode = 0, stderr = '') => ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 async function waitFor(predicate: () => boolean, calls: Call[]): Promise<void> {
@@ -372,7 +372,10 @@ function setup(on: On, profile = true, useStore = true): Fixture {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('classic.CwdChanged', () => ({}))
   on('session.cwd', () => ({ value: state.cwd }))
-  on('mcp.call', () => {
+  on('mcp.call', (_, e) => {
+    if (e.tool === 'get_session' && state.selfHang) return new Promise(() => undefined)
+    if (e.tool === 'get_session' && state.selfGate) return state.selfGate.then(() => ({ value: { structuredContent: state.self } }))
+    if (e.tool === 'get_session' && state.self !== undefined) return { value: state.self === null ? { isError: true, content: [{ type: 'text', text: 'no' }] } : { structuredContent: state.self } }
     if (state.sessionFailure) throw new Error('session list failed')
     return { value: { structuredContent: { sessions: state.sessions } } }
   })
@@ -1054,5 +1057,123 @@ test('Z2a refresh reads waits from the store, shows the live one, counts it and 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: '等你同意：Bash · 2 分鐘前' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '同意請求 12 分鐘前：Edit' })).not.toBe(undefined)
+  await ui.unmount()
+})
+
+test('board-session-scope the panel session is marked and raises no finished toast even when the session list holds it', options, async ($, on) => {
+  const state = setup(on)
+  const toasts: string[] = []
+  const self = { sessionId: 'local_me', cwd: state.cwd, title: 'This one', isRunning: true, lastActivityAt: Date.now() }
+  state.self = self
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: true }, { ...self }, { sessionId: 'local_elsewhere', cwd: 'C:\\Unrelated', title: 'Elsewhere', isRunning: true }]
+  state.document = { scannedRoots: [state.cwd, 'C:\\Unrelated'], lines: [], workRoots: [], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const text = async () => (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
+  expect((await text()).filter(item => item.includes('This one'))).toEqual(['本 Session · This one'])
+  expect(await text()).toContain('Other one')
+  expect(await text()).not.toContain('Elsewhere')
+  self.isRunning = false
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }, { ...self }]
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 2)
+  expect(toasts).toEqual(['「Other one」已跑完'])
+  state.self = null
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 3)
+  expect((await text()).filter(item => item.includes('This one'))).toEqual(['本 Session · This one'])
+  expect(await text()).toContain('Other one')
+  await ui.unmount()
+})
+test('board-session-scope the marker stays visible at 40 columns with a long title', options, async ($, on) => {
+  const state = setup(on)
+  state.self = { sessionId: 'local_me', cwd: state.cwd, title: '修正工作總覽面板的長標題範例文字內容很長很長很長', isRunning: true, lastActivityAt: Date.now() }
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 }, surface: 'desktop' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
+  expect(texts.some(item => item.startsWith('本 Session · 修正工作總覽面板'))).toBe(true)
+  await ui.unmount()
+})
+test('board-session-scope a toast already shown is not repeated after switching repo and back', options, async ($, on) => {
+  const state = setup(on, true, false)
+  const store = new Map<string, unknown>()
+  const toasts: string[] = []
+  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('store.set', (_, e) => { store.set(e.key, e.value); return { value: undefined } })
+  on('store.delete', (_, e) => { store.delete(e.key); return { value: undefined } })
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  state.sessions = [{ sessionId: 'local_w', cwd: state.cwd, title: 'Waiter', isRunning: false, lastActivityAt: new Date(Date.now() - 20000).toISOString() }]
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  store.set('waiting:local_w:c1', { kind: 'question', tool: null, at: Date.now() - 5000 })
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 2)
+  expect(toasts).toEqual(['「Waiter」等你回答'])
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: 'E:\\Second' })
+  await finish(state, 3)
+  await $.classic.CwdChanged({ old_cwd: 'E:\\Second', new_cwd: state.cwd })
+  await finish(state, 4)
+  expect(toasts).toEqual(['「Waiter」等你回答'])
+})
+const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setTimeout(resolve, 0)) }
+test('board-session-scope a session lookup that never answers does not hold back the rest of the board', options, async ($, on) => {
+  const state = setup(on)
+  state.selfHang = true
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
+  expect(await texts()).toContain('Other one')
+  await state.clock!.advance(SELF_SESSION_TIMEOUT_MS)
+  await settle()
+  expect(await texts()).toContain('Other one')
+  expect((await texts()).some(item => item.startsWith('本 Session'))).toBe(false)
+  await ui.unmount()
+})
+test('board-session-scope a late session lookup adds the panel session after the board is shown', options, async ($, on) => {
+  const state = setup(on)
+  let answer: () => void = () => undefined
+  state.selfGate = new Promise<void>(resolve => { answer = resolve })
+  state.self = { sessionId: 'local_me', cwd: state.cwd, title: 'This one', isRunning: true, lastActivityAt: Date.now() }
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
+  expect(await texts()).toContain('Other one')
+  expect(await texts()).not.toContain('本 Session · This one')
+  answer()
+  await settle()
+  expect(await texts()).toContain('本 Session · This one')
+  expect(await texts()).toContain('Other one')
+  expect(scripts(state).length).toBe(1)
+  await ui.unmount()
+})
+test('board-session-scope the next refresh shows the panel session from the previous answer while the lookup hangs', options, async ($, on) => {
+  const state = setup(on)
+  state.self = { sessionId: 'local_me', cwd: state.cwd, title: 'This one', isRunning: true, lastActivityAt: Date.now() }
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
+  expect(await texts()).toContain('本 Session · This one')
+  state.selfHang = true
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other renamed', isRunning: false }]
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 2)
+  expect(await texts()).toContain('Other renamed')
+  expect(await texts()).toContain('本 Session · This one')
   await ui.unmount()
 })

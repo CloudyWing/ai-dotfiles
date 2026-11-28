@@ -9,6 +9,7 @@ import { DIM_AFTER_MS, lineNameTone, isLanded, parseFeatureBranches, lineRightTe
 import { loginCommand, loginDisplayMode, quotaErrorRow, scopedSessions, lowestPrimary, statusText } from '../hooks/lib'
 import { finishedSessions, finishedToastText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_BELOW, QUOTA_ALERT_KEY, windowLabel } from '../hooks/lib'
 import { SESSION_OPEN_MODE, sessionLink, sessionOpenTarget } from '../hooks/lib'
+import { SELF_SESSION_LABEL, SELF_SESSION_TIMEOUT_MS, SESSION_LIMIT, parseSelfSession, sessionDisplayName, sessionScopeRoots, withSelfSession } from '../hooks/lib'
 import type { Quota } from '../hooks/lib'
 import { CLEANUP_DELETE_TIMEOUT_MS, CLEANUP_LIST_LIMIT, CLEANUP_LIST_TIMEOUT_MS, CLEANUP_REVIEW_LIMIT, cleanupItemDetail, cleanupItemName, formatBytes, groupCleanupItems, parseCleanupOutput } from '../hooks/lib'
 import { CLEANUP_LINE_LIMIT, closableCleanupLines, closedLineArgument, normalizeClosedLines, toggleClosedLine } from '../hooks/lib'
@@ -876,3 +877,95 @@ test('P4-g3 old call', () => {
 })
 test('P4-h budget', () => expect([0, 6000, 39500, 90000, -5].map(x => remainingBudgetMs(40000, x))).toEqual([40000, 34000, 1000, 1000, 40000]))
 test('P4-i budget total', () => expect(GIT_TIMEOUT_MS * 2 + remainingBudgetMs(SCRIPT_BUDGET_MS, GIT_TIMEOUT_MS * 2)).toBe(SCRIPT_BUDGET_MS))
+
+const noteRoot = 'C:\\Users\\X\\cloudywing-note'
+const noteTree = 'C:\\Users\\X\\cloudywing-note.wt\\feat'
+const noteRepo: CurrentRepo = { name: 'cloudywing-note', isGit: true, roots: [noteRoot, noteTree], forced: [noteRoot] }
+const noteDoc: Document = { ...doc, scannedRoots: [root, linked, noteRoot, noteTree], workRoots: [...doc.workRoots, { Path: noteRoot, IsLinkedWorktree: false }] }
+const sessionNames = (value: ReturnType<typeof buildSnapshot>) => value.sessions.rows.map(item => item.name)
+
+test('board-session-scope the Session block lists only the current repo and its worktrees', () => {
+  const now = new Date('2026-11-05T01:23:10Z')
+  const sessions = [{ cwd: root, title: 'agents' }, { cwd: linked, title: 'agents-tree' }, { cwd: noteRoot + '\\docs', title: 'note' }, { cwd: noteTree, title: 'note-tree' }, { cwd: 'D:\\outside', title: 'outside' }]
+  const board = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: sessions }, now, noteRepo)
+  expect(sessionNames(board).sort()).toEqual(['note', 'note-tree'])
+  expect(board.scannedRoots).toEqual(noteDoc.scannedRoots)
+  expect(scopedSessions({ ok: true, value: noteDoc }, { ok: true, value: sessions }, noteRepo)?.map(item => item.title)).toEqual(['note', 'note-tree'])
+})
+test('board-session-scope lines still see running sessions in the other scanned roots', () => {
+  const now = new Date('2026-11-05T01:23:10Z')
+  const sessions = [{ cwd: linked, name: 'line-one', title: 'agents-tree', isRunning: true }]
+  const board = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: sessions }, now, noteRepo)
+  expect(board.sessions.rows).toEqual([])
+  expect([...board.lines.rows, ...board.lines.stalledRows].find(item => item.name === 'line-one')?.dot).toBe('success')
+})
+test('board-session-scope an unknown current repo falls back to the scanned roots', () => {
+  const sessions = [{ cwd: root, title: 'agents' }, { cwd: noteRoot, title: 'note' }, { cwd: 'D:\\outside', title: 'outside' }]
+  const board = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: sessions }, new Date(), null)
+  expect(sessionNames(board).sort()).toEqual(['agents', 'note'])
+  expect(sessionScopeRoots(null, noteDoc.scannedRoots)).toEqual(noteDoc.scannedRoots)
+  expect(sessionScopeRoots({ ...noteRepo, roots: [] }, noteDoc.scannedRoots)).toEqual(noteDoc.scannedRoots)
+  expect(sessionScopeRoots(noteRepo, noteDoc.scannedRoots)).toEqual(noteRepo.roots)
+})
+test('board-session-scope withSelfSession adds the panel session once', () => {
+  const list = [{ sessionId: 'a', cwd: noteRoot }, { sessionId: 'b', cwd: noteRoot }]
+  const self = { sessionId: 'me', cwd: noteRoot }
+  expect(withSelfSession(list, self)).toEqual([...list, self])
+  expect(withSelfSession([...list, self], self)).toEqual([...list, self])
+  expect(withSelfSession(list, { sessionId: 'a', cwd: noteRoot, title: 'dup' })).toBe(list)
+  expect(withSelfSession(list, null)).toBe(list)
+  expect(withSelfSession(list, { cwd: noteRoot }).length).toBe(3)
+})
+test('board-session-scope parseSelfSession keeps the fields the board shows and rejects invalid answers', () => {
+  const body = { sessionId: 'local_me', title: 'Me', name: 'line-one', cwd: noteRoot, isRunning: true, isArchived: false, lastActivityAt: 1760000000000, link: 'claude://claude.ai/epitaxy/local_me', extra: 1 }
+  expect(parseSelfSession({ structuredContent: body })).toEqual({ sessionId: 'local_me', title: 'Me', name: 'line-one', cwd: noteRoot, isRunning: true, isArchived: false, lastActivityAt: 1760000000000, link: 'claude://claude.ai/epitaxy/local_me' })
+  expect(parseSelfSession({ content: [{ type: 'text', text: JSON.stringify({ sessionId: 'local_x', title: 7 }) }] })?.title).toBe(undefined)
+  for (const value of [null, { isError: true, structuredContent: body }, { structuredContent: { sessionId: 'bad id;' } }, { structuredContent: { title: 'x' } }, { content: [{ type: 'text', text: 'not json' }] }]) expect(parseSelfSession(value)).toBe(null)
+})
+test('board-session-scope the panel session is listed with the marker in front of its title', () => {
+  const now = new Date('2026-11-05T01:23:10Z'), ms = now.getTime()
+  const other = { sessionId: 'other', cwd: noteRoot, title: 'other', lastActivityAt: ms - 3600000 }
+  const plain = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: [other] }, now, noteRepo, null, [], { sessionId: 'me', cwd: noteRoot, title: 'me', isRunning: true, lastActivityAt: ms })
+  expect(plain.sessions.rows.map(item => [item.name, item.tag, item.dot])).toEqual([[SELF_SESSION_LABEL + ' · me', '', 'success'], ['other', '', 'inactive']])
+  const named = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: [other] }, now, noteRepo, null, [], { sessionId: 'me', cwd: linked, name: 'line-one', title: 'me', lastActivityAt: ms })
+  expect(named.sessions.rows.find(item => item.name.startsWith(SELF_SESSION_LABEL))?.tag).toBe('line-one')
+  expect(buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: [other] }, now, noteRepo).sessions.rows.map(item => item.name)).toEqual(['other'])
+  expect([sessionDisplayName('t', false), sessionDisplayName('t', true)]).toEqual(['t', SELF_SESSION_LABEL + ' · t'])
+  expect(SELF_SESSION_TIMEOUT_MS).toBe(5000)
+})
+test('board-session-scope the panel session shows outside the roots, and a failed session list keeps the error block', () => {
+  const now = new Date('2026-11-05T01:23:10Z')
+  const self = { sessionId: 'me', cwd: 'D:\\elsewhere', title: 'me', lastActivityAt: now.getTime() }
+  expect(sessionNames(buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: [] }, now, noteRepo, null, [], self))).toEqual([SELF_SESSION_LABEL + ' · me'])
+  expect(buildSnapshot({ ok: true, value: noteDoc }, { ok: false, error: 'mcp' }, now, noteRepo, null, [], self).sessions.errorMessage).toBe('mcp')
+})
+test('board-session-scope the panel session is pinned to the first row and survives the row limit', () => {
+  const now = new Date('2026-11-05T01:23:10Z'), ms = now.getTime()
+  const many = Array.from({ length: SESSION_LIMIT + 5 }, (_, index) => ({ sessionId: 'o' + index, cwd: noteRoot, title: 'other-' + index, lastActivityAt: ms - 1000 * (index + 1) }))
+  const self = { sessionId: 'me', cwd: noteRoot, title: 'me', lastActivityAt: ms - 86400000 }
+  const mine = SELF_SESSION_LABEL + ' · me'
+  const rows = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: many }, now, noteRepo, null, [], self).sessions
+  expect(rows.rows.length).toBe(SESSION_LIMIT)
+  expect(rows.rows[0].name).toBe(mine)
+  expect(rows.hiddenCount).toBe(6)
+  const entry = (id: string, at: number) => ({ key: 'waiting:' + id + ':c1', sessionId: id, callId: 'c1', kind: 'question' as const, tool: null, at })
+  const someWaiting = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: many }, now, noteRepo, null, [entry('o3', ms - 5000)], self).sessions.rows
+  expect(someWaiting.slice(0, 2).map(item => [item.name, item.dot])).toEqual([[mine, 'inactive'], ['other-3', 'warning']])
+  const allWaiting = many.map((item, index) => entry(item.sessionId, ms - 60000 + index * 1000))
+  const full = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: many }, now, noteRepo, null, allWaiting, self).sessions
+  expect(full.rows.length).toBe(SESSION_LIMIT)
+  expect(full.rows[0].name).toBe(mine)
+  expect(full.rows.slice(1, 4).map(item => item.name)).toEqual(['other-0', 'other-1', 'other-2'])
+  expect(full.hiddenCount).toBe(6)
+})
+test('board-session-scope the panel session keeps its waiting display in the first row', () => {
+  const now = new Date('2026-11-05T01:23:10Z'), ms = now.getTime()
+  const others = [{ sessionId: 'o1', cwd: noteRoot, title: 'other-1', lastActivityAt: ms - 1000 }, { sessionId: 'o2', cwd: noteRoot, title: 'other-2', lastActivityAt: ms - 2000 }]
+  const self = { sessionId: 'me', cwd: noteRoot, title: 'me', lastActivityAt: ms - 120000 }
+  const entry = (id: string, at: number) => ({ key: 'waiting:' + id + ':c1', sessionId: id, callId: 'c1', kind: 'question' as const, tool: null, at })
+  const rows = buildSnapshot({ ok: true, value: noteDoc }, { ok: true, value: others }, now, noteRepo, null, [entry('o1', ms - 30000), entry('me', ms - 60000), entry('o2', ms - 20000)], self)
+  expect(rows.sessions.rows.map(item => item.name)).toEqual([SELF_SESSION_LABEL + ' · me', 'other-1', 'other-2'])
+  expect(rows.sessions.rows[0].dot).toBe('warning')
+  expect(rows.sessions.rows[0].right.startsWith('等你回答')).toBe(true)
+  expect(rows.waitingCount).toBe(3)
+})

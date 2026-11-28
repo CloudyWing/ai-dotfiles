@@ -8,10 +8,10 @@ import type { CurrentRepo, GitProbe } from './lib'
 import { EXPAND_KEY, normalizeExpanded, toggleExpanded, stalledToggleText, canShowNote, parseFeatureBranches } from './lib'
 import { LOGIN_COMMAND_MODE, loginDisplayMode, lowestPrimary, scopedSessions, statusText } from './lib'
 import { finishedSessions, finishedToastText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY } from './lib'
-import { SESSION_OPEN_MODE, sessionOpenTarget, windowLabel } from './lib'
+import { SELF_SESSION_TIMEOUT_MS, SESSION_OPEN_MODE, sessionOpenTarget, windowLabel } from './lib'
 import { CLEANUP_DELETE_TIMEOUT_MS, CLEANUP_LIST_TIMEOUT_MS, cleanupItemDetail, cleanupItemName, formatBytes, groupCleanupItems, parseCleanupOutput } from './lib'
 import { closableCleanupLines, closedLineArgument, normalizeClosedLines, toggleClosedLine } from './lib'
-import { REFRESH_MS as CACHE_MAX_AGE_MS, SCRIPT_CACHE_KEY, WAITING_PREFIX, isWaitingExpired, newWaiting, parseSelfSessionId, parseWaiting, pickPermissionCall, prunableWaitingKeys, reusableScriptOutput, scopedWaiting, scriptSignature, waitingKey, waitingKindForTool, waitingSessionPrefix, waitingToastText } from './lib'
+import { REFRESH_MS as CACHE_MAX_AGE_MS, SCRIPT_CACHE_KEY, WAITING_PREFIX, isWaitingExpired, newWaiting, parseSelfSession, parseSelfSessionId, parseWaiting, pickPermissionCall, prunableWaitingKeys, reusableScriptOutput, scopedWaiting, scriptSignature, waitingKey, waitingKindForTool, waitingSessionPrefix, waitingToastText } from './lib'
 import type { PendingCall, WaitingEntry, WaitingKind } from './lib'
 
 const PANE = 'line-status-board'
@@ -31,6 +31,9 @@ let lastRunning: Map<string, boolean> | null = null
 let quotaSignature: string | null | undefined
 let cleanupBusy = false
 let selfId: string | null = null
+// 上一次成功取得的自己的 Session。get_session 還沒回應時先用它發佈，不讓整個面板等。
+let lastSelf: Session | null = null
+let refreshSeq = 0
 const pendingCalls = new Map<string, PendingCall>()
 const writtenKeys = new Set<string>()
 let sessionStartedAt = 0
@@ -161,6 +164,19 @@ async function sessionResult($: Engine): Promise<Result<Session[]>> {
   catch (error) { return { ok: false, error: message(error) } }
 }
 
+// 面板所在的 Session 不在 list_sessions 內，每次更新都取一次最新狀態；失敗或逾時時只是不顯示自己。
+async function selfSession($: Engine): Promise<Session | null> {
+  let timer: { cancel: () => void } | null = null
+  try {
+    const timeout = new Promise<null>(resolve => { timer = $.clock.after(SELF_SESSION_TIMEOUT_MS, () => resolve(null)) })
+    const answer = $.mcp.call('ccd_session_mgmt', 'get_session', { session_id: 'self' })
+    answer.catch(() => undefined)
+    const session = parseSelfSession(await Promise.race([answer, timeout]))
+    if (session?.sessionId && selfId === null) selfId = session.sessionId
+    return session
+  } catch { return null }
+  finally { try { (timer as { cancel: () => void } | null)?.cancel() } catch { /* 計時器已結束 */ } }
+}
 async function resolveSelfId($: Engine): Promise<string | null> {
   if (selfId !== null) return selfId
   try { selfId = parseSelfSessionId(await $.mcp.call('ccd_session_mgmt', 'get_session', { session_id: 'self' })) } catch { selfId = null }
@@ -246,6 +262,7 @@ async function endSessionWaiting($: Engine): Promise<void> {
   pendingCalls.clear()
   await clearAllWaiting($)
   selfId = null
+  lastSelf = null
 }
 async function readWaiting($: Engine): Promise<WaitingEntry[]> {
   try {
@@ -349,17 +366,21 @@ async function toggleClosedLineSelection($: Engine, slug: string): Promise<void>
   await update($, cleanupClosedPending, previous => toggleClosedLine(previous, slug))
 }
 
-export async function notify($: Engine, options: BoardOptions, script: Result<Document>, sessions: Result<Session[]>, waiting: WaitingEntry[] = []): Promise<void> {
+export async function notify($: Engine, options: BoardOptions, script: Result<Document>, sessions: Result<Session[]>, waiting: WaitingEntry[] = [], current: CurrentRepo | null = null): Promise<void> {
   try {
-    const scoped = scopedSessions(script, sessions)
-    if (scoped !== null) {
-      const result = finishedSessions(lastRunning, scoped)
-      lastRunning = result.next
-      if (options.notifySessionDone !== false && result.finished.length) $.ui.toast(finishedToastText(result.finished))
-      const others = scoped.filter(session => session.sessionId !== selfId)
-      const pending = newWaiting(lastWaiting, scopedWaiting(others, waiting, Date.now()))
-      lastWaiting = pending.next
-      if (options.notifySessionDone !== false && pending.added.length) $.ui.toast(waitingToastText(pending.added))
+    const listed = scopedSessions(script, sessions, current)
+    if (listed !== null && sessions.ok) {
+      // 自己就在這個 Session 內，跑完與等你的提醒是雜訊。
+      const scoped = listed.filter(session => session.sessionId !== selfId)
+      // 比對基準涵蓋清單內所有 Session，只有提醒限於目前範圍；切換 repo 再切回時，同一筆狀態不會被當成新的。
+      const everyone = sessions.value.filter(session => session.isArchived !== true && session.sessionId !== selfId)
+      const now = Date.now()
+      const finished = finishedSessions(lastRunning, scoped).finished
+      lastRunning = finishedSessions(lastRunning, everyone).next
+      if (options.notifySessionDone !== false && finished.length) $.ui.toast(finishedToastText(finished))
+      const added = newWaiting(lastWaiting, scopedWaiting(scoped, waiting, now)).added
+      lastWaiting = newWaiting(lastWaiting, scopedWaiting(everyone, waiting, now)).next
+      if (options.notifySessionDone !== false && added.length) $.ui.toast(waitingToastText(added))
     }
   } catch { /* Session 提醒失敗不影響更新 */ }
   try {
@@ -390,6 +411,8 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     await update($, isRefreshing, () => true)
     const startedAt = Date.now()
     const located: { current: CurrentRepo | null; branches: Set<string> | null; dataAt: number | null } = { current: null, branches: null, dataAt: null }
+    const generation = ++refreshSeq
+    const selfAnswer = selfSession($).then(value => { if (value !== null) lastSelf = value; return value })
     const [script, sessions] = await Promise.all([
       (async () => {
         located.current = await locateCurrent($, cwd)
@@ -400,20 +423,22 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
       })(),
       sessionResult($)
     ])
-    void resolveSelfId($)
+    // 不等 get_session：已回應就用新的，否則用上一次的；回應較晚時，發佈後再補上。
+    const self = lastSelf
     if (located.dataAt !== null) await update($, refreshedAt, () => new Date(located.dataAt as number).toISOString())
     const waiting = await readWaiting($)
     void pruneWaiting($, waiting, sessions)
     let next: BoardSnapshot
-    try { next = buildSnapshot(script, sessions, new Date(), located.current, located.branches, waiting) }
+    try { next = buildSnapshot(script, sessions, new Date(), located.current, located.branches, waiting, self) }
     catch (error) { next = errorSnapshot(message(error)) }
     await update($, snapshot, () => next)
-    await notify($, options, script, sessions, waiting)
+    await notify($, options, script, sessions, waiting, located.current)
     try {
-      const scoped = scopedSessions(script, sessions)
+      const scoped = scopedSessions(script, sessions, located.current, self)
       const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
       $.ui.status(statusText(running, script.ok ? lowestPrimary(script.value.quota) : null, next.waitingCount))
     } catch { /* 狀態列失敗不影響面板更新 */ }
+    void selfAnswer.then(late => lateSelf($, generation, late, self, { script, sessions, waiting, current: located.current, branches: located.branches }))
   } finally {
     try { await update($, isRefreshing, () => false) } finally {
       isBusy = false
@@ -422,6 +447,21 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
       if (nextCwd) void refresh($, options, nextCwd, true)
     }
   }
+}
+type PublishedInput = { script: Result<Document>; sessions: Result<Session[]>; waiting: WaitingEntry[]; current: CurrentRepo | null; branches: Set<string> | null }
+function sameSelf(a: Session | null, b: Session | null): boolean {
+  return a === b || (a !== null && b !== null && a.sessionId === b.sessionId && a.isRunning === b.isRunning && a.lastActivityAt === b.lastActivityAt && a.title === b.title && a.name === b.name)
+}
+// 發佈之後才取得的自己：與發佈時用的不同就用同一批資料重建快照，不重跑腳本、不發提醒；期間已有新的更新時不覆寫。
+async function lateSelf($: Engine, generation: number, late: Session | null, used: Session | null, input: PublishedInput): Promise<void> {
+  try {
+    if (late === null || generation !== refreshSeq || sameSelf(late, used)) return
+    const next = buildSnapshot(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, late)
+    await update($, snapshot, () => next)
+    const scoped = scopedSessions(input.script, input.sessions, input.current, late)
+    const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
+    $.ui.status(statusText(running, input.script.ok ? lowestPrimary(input.script.value.quota) : null, next.waitingCount))
+  } catch { /* 補上自己失敗時維持已發佈的快照 */ }
 }
 async function refreshIfPlaced($: Engine, options: BoardOptions, cwd?: string, isCwdChange = false, useCache = false): Promise<void> {
   try {
@@ -439,6 +479,7 @@ export const register: Register = (on, pluginOptions = {}) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     sessionStartedAt = Date.now()
+    lastSelf = null
     void clearOwnWaiting($, sessionStartedAt)
     const opened = await $.ui.open({ id: PANE, title: '工作總覽' })
     if (opened.isPlaced) void refresh($, options)
