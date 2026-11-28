@@ -1,6 +1,7 @@
 // 註冊層的測試：事件與 matcher 的接線與回傳形狀。判定邏輯本身由 scripts/tests 的 PowerShell 測試經 tests/run-hook.ts 驗證。
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import { writeMcpCallRecord } from '../hooks/core/mcp-call-record'
 
 const DOC = 'C:\\repo\\docs\\a.md'
 
@@ -90,14 +91,14 @@ test('R06 受控 MCP 工具成功時寫一個呼叫紀錄：路徑為 <LOCALAPPD
   expect(state.writes.get(CALL_ROOT + '\\agent-1\\tu_1.json')).not.toContain('password')
 })
 
-test('R07 受控 MCP 工具失敗時（PostToolUseFailure）寫 failed 紀錄並帶 is_interrupt；主執行緒的呼叫寫入 _main 目錄；flaui-mcp 同樣受控', async ($, on) => {
+test('R07 受控 MCP 工具失敗時（PostToolUseFailure）寫 failed 紀錄並帶 is_interrupt；flaui-mcp 同樣受控', async ($, on) => {
   mock.env(on, { LOCALAPPDATA: LOCAL })
   const state = world(on)
-  await $.classic.PostToolUseFailure({ session_id: 's1', tool_name: 'mcp__flaui-mcp__windows_click', tool_input: { ref: 'x' }, error: 'boom', tool_use_id: 'tu_2', is_interrupt: false })
-  const record = JSON.parse(state.writes.get(CALL_ROOT + '\\_main\\tu_2.json') ?? '{}')
+  await $.classic.PostToolUseFailure({ session_id: 's1', agent_id: 'agent-2', tool_name: 'mcp__flaui-mcp__windows_click', tool_input: { ref: 'x' }, error: 'boom', tool_use_id: 'tu_2', is_interrupt: false })
+  const record = JSON.parse(state.writes.get(CALL_ROOT + '\\agent-2\\tu_2.json') ?? '{}')
   expect(record.status).toBe('failed')
   expect(record.is_interrupt).toBe(false)
-  expect(record.agent_id).toBe(null)
+  expect(record.agent_id).toBe('agent-2')
   expect(record.server).toBe('flaui-mcp')
 })
 
@@ -117,4 +118,41 @@ test('R09 沒有 LOCALAPPDATA 時不寫入，hook 不改變工具結果', async 
   const result = await $.classic.PostToolUse({ session_id: 's1', agent_id: 'agent-1', tool_name: 'mcp__playwright__browser_type', tool_input: { text: 'password-secret' }, tool_response: {}, tool_use_id: 'tu_7' })
   expect(result.additionalContext ?? []).toEqual([])
   expect(state.writes.size).toBe(0)
+})
+
+test('R10 主執行緒的呼叫（agent_id 缺少或為 null）不寫入：PostToolUse 與 PostToolUseFailure、playwright 與 flaui-mcp 都不產生檔案', async ($, on) => {
+  mock.env(on, { LOCALAPPDATA: LOCAL })
+  const state = world(on)
+  const mainCalls: Array<{ tool: string; id: string; agent?: null }> = [
+    { tool: 'mcp__playwright__browser_click', id: 'tu_8' },
+    { tool: 'mcp__playwright__browser_click', id: 'tu_9', agent: null },
+    { tool: 'mcp__flaui-mcp__windows_click', id: 'tu_10' },
+    { tool: 'mcp__flaui-mcp__windows_click', id: 'tu_11', agent: null }
+  ]
+  for (const call of mainCalls) {
+    const extra = call.agent === null ? { agent_id: null } : {}
+    await $.classic.PostToolUse({ session_id: 's1', ...extra, tool_name: call.tool, tool_input: {}, tool_response: {}, tool_use_id: call.id })
+    await $.classic.PostToolUseFailure({ session_id: 's1', ...extra, tool_name: call.tool, tool_input: {}, error: 'boom', tool_use_id: call.id + '_f', is_interrupt: false })
+  }
+  expect(state.writes.size).toBe(0)
+})
+
+test('R11 紀錄檔寫入失敗時重試一次：第一次失敗、第二次成功時紀錄被寫入且回傳路徑；兩次都失敗時回傳 undefined，不擲出例外', async () => {
+  const event = { session_id: 's1', agent_id: 'agent-1', tool_name: 'mcp__playwright__browser_click', tool_use_id: 'tu_12' }
+  const expectedPath = CALL_ROOT + '\\agent-1\\tu_12.json'
+
+  const writes = new Map<string, string>()
+  let attempts = 0
+  const retrying = { writeText: async (path: string, text: string) => { attempts++; if (attempts === 1) throw new Error('directory removed'); writes.set(path, text) } } as unknown as Parameters<typeof writeMcpCallRecord>[0]
+  const written = await writeMcpCallRecord(retrying, LOCAL, event, 'completed', '2026-01-01T00:00:00.000Z')
+  expect(written).toBe(expectedPath)
+  expect(attempts).toBe(2)
+  expect([...writes.keys()]).toEqual([expectedPath])
+  expect(JSON.parse(writes.get(expectedPath) ?? '{}').tool_use_id).toBe('tu_12')
+
+  let failedAttempts = 0
+  const failing = { writeText: async () => { failedAttempts++; throw new Error('denied') } } as unknown as Parameters<typeof writeMcpCallRecord>[0]
+  const abandoned = await writeMcpCallRecord(failing, LOCAL, event, 'completed', '2026-01-01T00:00:00.000Z')
+  expect(abandoned).toBeUndefined()
+  expect(failedAttempts).toBe(2)
 })

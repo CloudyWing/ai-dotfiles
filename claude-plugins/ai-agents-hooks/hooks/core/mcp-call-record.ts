@@ -10,15 +10,12 @@ export const WATCHED_MCP_SERVERS: readonly string[] = ['playwright', 'flaui-mcp'
 /** 呼叫紀錄的根目錄在 LOCALAPPDATA 之下的區段。 */
 export const MCP_CALL_ROOT_SEGMENTS: readonly string[] = ['ai-agents', 'mcp-calls']
 
-/** 主執行緒（事件沒有 agent_id）的呼叫紀錄所在的目錄名稱。 */
-export const MAIN_THREAD_DIRECTORY = '_main'
-
 export const MCP_CALL_SCHEMA = 'ai-agents.mcp-call.v1'
 
 export type McpCallKind = 'completed' | 'failed'
 
 export interface McpCallRecordFile {
-  /** 相對於根目錄的路徑，格式為 <agent_id 或 _main>\<tool_use_id>.json。 */
+  /** 相對於根目錄的路徑，格式為 <agent_id>\<tool_use_id>.json。 */
   fileName: string
   /** 檔案內容（JSON）。 */
   text: string
@@ -46,7 +43,7 @@ function serverOf(input: unknown, toolName: string): string | undefined {
 
 /**
  * 組出一次受控 MCP 工具呼叫的紀錄。不是受控伺服器的工具、缺少 tool_use_id，或 agent_id、tool_use_id 含不安全字元（避免路徑注入）時回傳 undefined。
- * agent_id 缺少代表主執行緒，紀錄放在 _main 目錄。
+ * agent_id 缺少、為 null 或不是字串代表主執行緒的呼叫，不記錄並回傳 undefined。
  */
 export function buildMcpCallRecord(input: unknown, kind: McpCallKind, nowIso: string): McpCallRecordFile | undefined {
   const toolName = text(field(input, 'tool_name'))
@@ -55,12 +52,8 @@ export function buildMcpCallRecord(input: unknown, kind: McpCallKind, nowIso: st
   const toolUseId = text(field(input, 'tool_use_id'))
   if (toolUseId === undefined || !SAFE_IDENTIFIER.test(toolUseId)) return undefined
 
-  const rawAgentId = field(input, 'agent_id')
-  let agentId: string | null = null
-  if (rawAgentId !== undefined && rawAgentId !== null) {
-    if (typeof rawAgentId !== 'string' || !SAFE_IDENTIFIER.test(rawAgentId)) return undefined
-    agentId = rawAgentId
-  }
+  const agentId = field(input, 'agent_id')
+  if (typeof agentId !== 'string' || !SAFE_IDENTIFIER.test(agentId)) return undefined
 
   const server = serverOf(input, toolName)
   if (server === undefined) return undefined
@@ -81,7 +74,7 @@ export function buildMcpCallRecord(input: unknown, kind: McpCallKind, nowIso: st
   if (kind === 'failed') record['is_interrupt'] = field(input, 'is_interrupt') === true
 
   return {
-    fileName: `${agentId ?? MAIN_THREAD_DIRECTORY}\\${toolUseId}.json`,
+    fileName: `${agentId}\\${toolUseId}.json`,
     text: JSON.stringify(record, null, 2) + '\n'
   }
 }
@@ -89,17 +82,20 @@ export function buildMcpCallRecord(input: unknown, kind: McpCallKind, nowIso: st
 /**
  * 把一次受控 MCP 工具呼叫寫成紀錄檔，回傳寫入的完整路徑。
  * LOCALAPPDATA 未設定、事件不屬於受控伺服器或寫入失敗時不寫入並回傳 undefined；寫入失敗不擲出例外，不影響工具結果。
+ * 寫入失敗時重試一次（內容相同，重複寫入無副作用）：scripts\Write-ClaudeRunRecord.ps1 的 End 可能在寫入的同一時刻刪除變空的 agent 目錄，第二次寫入會重建目錄；兩次都失敗才放棄。
  */
 export async function writeMcpCallRecord(io: HookIo, localAppData: string | undefined, input: unknown, kind: McpCallKind, nowIso: string): Promise<string | undefined> {
   if (localAppData === undefined || localAppData === '') return undefined
   const record = buildMcpCallRecord(input, kind, nowIso)
   if (record === undefined) return undefined
   const path = [localAppData, ...MCP_CALL_ROOT_SEGMENTS, record.fileName].join('\\')
-  try {
-    await io.writeText(path, record.text)
-    return path
-  } catch {
-    // 紀錄只供回收核對，寫入失敗不影響呼叫。
-    return undefined
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await io.writeText(path, record.text)
+      return path
+    } catch {
+      // 紀錄只供回收核對，寫入失敗不影響呼叫；第一次失敗時重試，第二次失敗才放棄。
+    }
   }
+  return undefined
 }

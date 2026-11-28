@@ -98,10 +98,14 @@ try {
         Assert-True ($first.status -ceq 'failed' -and $first.is_interrupt -eq $false) '失敗事件'
         Assert-True ($second.status -ceq 'failed' -and $second.is_interrupt -eq $true) '中斷的失敗事件'
     }
-    Test-Case 'MH03 主執行緒的呼叫（沒有 agent_id）寫入 _main 目錄，agent_id 為 null' {
-        $result = Invoke-McpCallHook -EventData (New-CallEvent -ToolUseId 'toolu_04' -AgentId $null) -LocalAppData $root
-        Assert-True ($result.Written -ceq (Join-Path $callRoot '_main\toolu_04.json')) ('路徑不符：' + $result.Written)
-        Assert-True ($null -eq (ConvertFrom-Json -InputObject $result.Text).agent_id) 'agent_id 應為 null'
+    Test-Case 'MH03 主執行緒的呼叫（沒有 agent_id、agent_id 為 null、為空字串）不寫檔，也不建立 _main 目錄' {
+        $missing = Invoke-McpCallHook -EventData (New-CallEvent -ToolUseId 'toolu_04' -AgentId $null) -LocalAppData $root
+        $nullAgent = Invoke-McpCallHook -EventData (New-CallEvent -ToolUseId 'toolu_04' -AgentId $null -Extra @{ agent_id = $null }) -LocalAppData $root
+        $emptyAgent = Invoke-McpCallHook -EventData (New-CallEvent -ToolUseId 'toolu_04' -AgentId $null -Extra @{ agent_id = '' }) -LocalAppData $root
+        Assert-True ($null -eq $missing.Written) ('沒有 agent_id 不應寫入：' + $missing.Written)
+        Assert-True ($null -eq $nullAgent.Written) ('agent_id 為 null 不應寫入：' + $nullAgent.Written)
+        Assert-True ($null -eq $emptyAgent.Written) ('agent_id 為空字串不應寫入：' + $emptyAgent.Written)
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $callRoot '_main'))) '不應建立 _main 目錄'
     }
     Test-Case 'MH04 playwright 與 flaui-mcp 的工具都被記錄；伺服器名稱缺少 mcp_server 時由工具名稱解析' {
         $playwright = Invoke-McpCallHook -EventData (New-CallEvent -Tool 'mcp__playwright__browser_navigate' -ToolUseId 'toolu_05') -LocalAppData $root
