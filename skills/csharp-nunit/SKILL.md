@@ -27,7 +27,26 @@ policy.allow_implicit_invocation: true
 ## 非同步測試
 
 - 方法本體含 `await` 的非同步測試宣告為 `async Task`，方法名稱以 `Async` 結尾。
-- **非同步例外驗證**：使用 `Assert.ThrowsAsync<T>()`。它是同步呼叫，會等待 lambda 執行完畢並回傳攔截到的例外。測試方法本體沒有其他 `await` 時，宣告為 `public void` 並去掉方法名結尾的 `Async` 後綴。本體沒有 `await` 的 `async Task` 方法屬 C# 編譯器警告 CS1998 的情境，只會多產生一個不需要的狀態機。範例如下：
+- **非同步例外驗證**：使用 `Assert.ThrowsAsync<T>()`，`Assert.CatchAsync<T>()` 與 `Assert.DoesNotThrowAsync()` 的寫法相同。三者的回傳型別依 NUnit 主版號而異，版本以測試專案 `PackageReference` 的 `NUnit` 版本為準。
+  - **NUnit 5.x**：`ThrowsAsync` 與 `CatchAsync` 回傳 `Task<TActual>`，`DoesNotThrowAsync` 回傳 `Task`。呼叫時一律 `await`，測試方法宣告為 `async Task`。漏寫 `await` 時，lambda 在丟出例外前只要經過一次尚未完成的等待（I/O、`Task.Delay`、`Task.Yield`），斷言失敗就不會反映在測試結果，測試照樣通過；lambda 全程同步完成時才會失敗，因此「把例外型別改錯後測試會失敗」不能證明其他呼叫處有效。編譯器警告 CS4014 會標出漏寫的 `await`，不以 `NoWarn` 或 `#pragma` 抑制。
+  - **NUnit 4.x**：回傳攔截到的例外，呼叫本身會等待 lambda 執行完畢。測試方法本體沒有其他 `await` 時，宣告為 `public void` 並去掉方法名結尾的 `Async` 後綴。本體沒有 `await` 的 `async Task` 方法屬 C# 編譯器警告 CS1998 的情境，只會多產生一個不需要的狀態機。
+
+NUnit 5.x 範例如下：
+
+```csharp
+[Test]
+public async Task GetOrderAsync_NotFound_ThrowsKeyNotFoundExceptionAsync() {
+    IOrderRepository repo = Substitute.For<IOrderRepository>();
+    repo.GetByIdAsync(Arg.Any<int>()).Returns((Order?)null);
+    OrderService sut = new(repo);
+
+    await Assert.ThrowsAsync<KeyNotFoundException>(
+        async () => await sut.GetOrderAsync(99)
+    );
+}
+```
+
+NUnit 4.x 範例如下：
 
 ```csharp
 [Test]
