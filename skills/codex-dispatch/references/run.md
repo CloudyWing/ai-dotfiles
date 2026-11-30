@@ -112,6 +112,14 @@
 | --- | --- |
 | `git rev-parse`、`git log`、`git show <rev>:<path>`、`git diff <rev> <rev>`、`git ls-tree` | `git status`、`git diff --cached`、`git diff`（比對工作樹）、`git diff HEAD`、`git ls-files -m`、`git ls-files -o` |
 
+execution root 的 `.git` 是指標檔（連結 worktree 或 submodule）時，git 資料位於 execution root 之外，分別是主 checkout 的 `.git\worktrees\<name>` 與 `.git`，或 superproject 的 `.git\modules\<name>`。入口啟動 Codex 前在沙盒外以 `git rev-parse --git-dir --git-common-dir` 解析這些目錄，確認它們指回 execution root（連結 worktree 看 git-dir 內的 `gitdir` 檔，submodule 看 `core.worktree`）後，把不在 execution root 之下者加入唯讀範圍，執行紀錄的 `permission.read_roots` 會列出它們。解析失敗時入口印出警告，照常啟動。evidence-only 的顧問不加入。
+
+| execution root | 沙盒內上表「可用」欄的命令 |
+| --- | --- |
+| 主 checkout、連結 worktree | 可用 |
+| submodule | 直接執行會失敗，git 須切換到 `core.worktree` 指向的目錄，沙盒拒絕切換。須寫成 `git --git-dir=<.git\modules\<name>> --work-tree=<execution root> <命令>` |
+| repository 的子目錄 | 不可用，沙盒內的 git 找不到 repository，依工作目錄不是 git repository 的處置進行 |
+
 審查（`review`）需要的工作樹狀態由入口在沙盒外產生。入口於啟動 Codex 前寫出輸出目錄內的 `worktree-inventory.md`，prompt 以 `工作樹盤點檔:` 行指出路徑。盤點檔記錄 HEAD，並分節列出相對 HEAD 的變更、已暫存、未追蹤、repository 外的目標與差異內容，差異內容排除機密樣式檔。執行紀錄的 `worktree_inventory` 記錄盤點檔的 `sha256`、執行結束時的 `sha256_end` 與 `error`。盤點的 git 命令失敗時（例如目標位於 submodule 內），入口在 stderr 印出警告，`error` 記錄錯誤訊息，`path` 與各雜湊為 `null`，prompt 不帶 `工作樹盤點檔:` 行，Codex 照常啟動，審查者改走沒有盤點檔時的替代路徑。改派 Claude 審查者時，盤點檔由 `scripts/Write-ClaudeRunRecord.ps1 -Action Start` 以同一個函式產生。Reviewer 的盤點步驟見 `agents/codex/reviewer.toml`「啟動流程」第 5 點。
 
 沙盒內的 git 可能於 stderr 印出無法存取使用者層級 git 設定的 warning，結束碼為 0 時不算失敗，以結束碼判定成敗。

@@ -118,6 +118,66 @@ function Get-RunProjectDocFile {
     return [string[]]@($files.ToArray())
 }
 
+function Get-RunGitMetadataReadRoot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ExecutionRoot
+    )
+
+    # 執行目錄是 linked worktree 或 submodule 時，.git 只是指標檔，git-dir 與 common-dir 位於執行目錄之外，沙盒內的 git 讀不到而失敗。
+    # 在沙盒外以 git 解出這兩個目錄，驗證它們確實回指執行目錄後，只回傳不在執行目錄之下者，供呼叫端以唯讀加入可讀範圍。
+    # 任何解析或驗證失敗（不是 git 工作目錄、git 不存在、結束碼非 0、回指不符、路徑含引號或控制字元、探測出錯）都回傳空陣列，不拋例外。
+    # 執行目錄下的 .git 不是指標檔時（主 checkout 或 repository 的子目錄）不解析：前者不需要，後者在沙盒內仍找不到 repository，開放只會多暴露整個物件庫。
+    # 回指驗證的目的：.git 指標檔可指向任意目錄，只憑 git 解得出路徑會讓不相關 repository 的物件庫進入可讀範圍。
+    $separators = [char[]]@('\', '/')
+    $normalize = { param([string]$Value) [IO.Path]::GetFullPath($Value).TrimEnd($separators) }
+    $sameFullPath = { param([string]$Left, [string]$Right) [string]::Equals((& $normalize $Left), (& $normalize $Right), [StringComparison]::OrdinalIgnoreCase) }
+    $result = New-Object 'System.Collections.Generic.List[string]'
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $ExecutionRoot '.git') -PathType Leaf)) { return [string[]]@() }
+        $output = @(& git -C $ExecutionRoot rev-parse --path-format=absolute --git-dir --git-common-dir 2>$null)
+        if ($LASTEXITCODE -ne 0) { return [string[]]@() }
+        $paths = @($output | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($paths.Count -ne 2 -or -not [IO.Path]::IsPathFullyQualified($paths[0]) -or -not [IO.Path]::IsPathFullyQualified($paths[1])) { return [string[]]@() }
+        $gitDir = & $normalize $paths[0]
+        $commonDir = & $normalize $paths[1]
+        $execution = & $normalize $ExecutionRoot
+        if (& $sameFullPath $gitDir $commonDir) {
+            # submodule：git-dir 即 common-dir，其 config 的 core.worktree（相對路徑以 git-dir 為基準）必須指回執行目錄。
+            $configPath = Join-Path $gitDir 'config'
+            if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return [string[]]@() }
+            $workTree = @(& git config --file $configPath --get core.worktree 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $workTree.Count -eq 0) { return [string[]]@() }
+            $workTreeText = ([string]$workTree[-1]).Trim()
+            if ([string]::IsNullOrWhiteSpace($workTreeText)) { return [string[]]@() }
+            if (-not [IO.Path]::IsPathFullyQualified($workTreeText)) { $workTreeText = [IO.Path]::Combine($gitDir, $workTreeText) }
+            if (-not (& $sameFullPath $workTreeText $execution)) { return [string[]]@() }
+        }
+        else {
+            # linked worktree：git-dir 必須是 <common-dir>\worktrees\<name>，且其 gitdir 回指檔必須指回 <執行目錄>\.git。
+            $worktreesDir = Split-Path -Path $gitDir -Parent
+            if ([string]::IsNullOrEmpty($worktreesDir) -or -not [string]::Equals((Split-Path -Path $worktreesDir -Leaf), 'worktrees', [StringComparison]::OrdinalIgnoreCase)) { return [string[]]@() }
+            $worktreesParent = Split-Path -Path $worktreesDir -Parent
+            if ([string]::IsNullOrEmpty($worktreesParent) -or -not (& $sameFullPath $worktreesParent $commonDir)) { return [string[]]@() }
+            $backRefPath = Join-Path $gitDir 'gitdir'
+            if (-not (Test-Path -LiteralPath $backRefPath -PathType Leaf)) { return [string[]]@() }
+            $backRef = ([string](Get-Content -LiteralPath $backRefPath -Raw -Encoding UTF8)).Trim()
+            if ([string]::IsNullOrWhiteSpace($backRef)) { return [string[]]@() }
+            if (-not [IO.Path]::IsPathFullyQualified($backRef)) { $backRef = [IO.Path]::Combine($gitDir, $backRef) }
+            if (-not (& $sameFullPath $backRef (Join-Path $execution '.git'))) { return [string[]]@() }
+        }
+        foreach ($full in @($gitDir, $commonDir)) {
+            # 與 Get-RunPermissionPlan 的拒絕規則一致：磁碟根目錄、含引號或控制字元的路徑剔除，避免權限計畫因此拋錯而中止派工。
+            if ($full.Length -le 2 -or $full -match "['`"\x00-\x1f]") { continue }
+            if (Test-RunPathUnder -Path $full -Root $execution) { continue }
+            if (@($result | Where-Object { [string]::Equals($_, $full, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) { $result.Add($full) }
+        }
+    }
+    catch { return [string[]]@() }
+    return [string[]]@($result.ToArray())
+}
+
 function Get-RunPermissionPlan {
     [CmdletBinding()]
     param(

@@ -257,6 +257,70 @@ try {
             $plain = Get-RunPermissionPlan -ExecutionRoot $execRoot -OutputDirectory $outDir -AiAgentsRoot $aiRoot -ReportLineRoot $reportRoot
             Assert-True ($null -eq $plain.PSObject.Properties['read_files']) '非 OutputOnly 的計畫不含 read_files'
         }
+        Test-Case 'PERM-GIT-METADATA Get-RunGitMetadataReadRoot：linked worktree 回傳 git-dir 與 common-dir，主 checkout 與非 git 目錄回傳空，submodule 回傳 superproject 的 .git\modules\<name>' {
+            $gitBase = New-TestDirectory -Name 'gitmeta'
+            $repo = New-TestGitRepository -Directory $gitBase -WithWorktree
+            $mainGit = Join-Path $repo.Root '.git'
+            $linked = @(Get-RunGitMetadataReadRoot -ExecutionRoot $repo.Worktree | ForEach-Object { $_.ToLowerInvariant() })
+            Assert-Equal @((Join-Path $mainGit 'worktrees\wt').ToLowerInvariant(), $mainGit.ToLowerInvariant()) $linked 'linked worktree 應回傳 git-dir 與 common-dir'
+            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $repo.Root).Count) '主 checkout 的 .git 在執行目錄之內，應回傳空'
+            $subDir = Join-Path $repo.Root 'subdir-exec'
+            $null = New-Item -ItemType Directory -Path $subDir -Force
+            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $subDir).Count) 'repository 的子目錄沒有 .git 指標檔，應回傳空，不開放整個 .git'
+            $plainDir = Join-Path $gitBase 'plain'
+            $null = New-Item -ItemType Directory -Path $plainDir -Force
+            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $plainDir).Count) '非 git 目錄應回傳空'
+            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot (Join-Path $gitBase 'absent')).Count) '不存在的目錄應回傳空且不拋例外'
+            $superRoot = Join-Path $gitBase 'super'
+            $null = New-Item -ItemType Directory -Path $superRoot -Force
+            $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('init', '-q', '-b', 'main')
+            $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', $repo.Root, 'subm')
+            $moduleGit = Join-Path $superRoot '.git\modules\subm'
+            $sub = @(Get-RunGitMetadataReadRoot -ExecutionRoot (Join-Path $superRoot 'subm') | ForEach-Object { $_.ToLowerInvariant() })
+            Assert-Equal @($moduleGit.ToLowerInvariant()) $sub 'submodule 應只回傳 superproject 的 .git\modules\<name>'
+        }
+        Test-Case 'PERM-GIT-METADATA-VALIDATE Get-RunGitMetadataReadRoot：指標檔指向不相關 repository 或回指不符時回傳空，路徑含單引號的中繼資料被剔除且權限計畫不拋錯' {
+            $vBase = New-TestDirectory -Name 'gitmeta-validate'
+            $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
+            $otherBase = Join-Path $vBase 'other'
+            $null = New-Item -ItemType Directory -Path $otherBase -Force
+            $other = New-TestGitRepository -Directory $otherBase -WithWorktree
+            $otherGit = Join-Path $other.Root '.git'
+            # 指標檔指向不相關的 repository：git 能解出路徑，但該 repository 的 config 沒有 core.worktree 指回執行目錄。
+            $fakeDir = Join-Path $vBase 'fake-pointer'
+            $null = New-Item -ItemType Directory -Path $fakeDir -Force
+            [IO.File]::WriteAllText((Join-Path $fakeDir '.git'), ('gitdir: ' + $otherGit.Replace('\', '/') + "`n"), $utf8NoBom)
+            $null = Invoke-TestGit -WorkingDirectory $fakeDir -Argument @('rev-parse', '--git-dir')
+            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $fakeDir).Count) '指標檔指向不相關 repository 的 .git 時應回傳空'
+            # 指標檔指向另一個 repository 的 linked worktree 中繼資料：其 gitdir 回指檔指向別的工作目錄。
+            $fakeWt = Join-Path $vBase 'fake-worktree-pointer'
+            $null = New-Item -ItemType Directory -Path $fakeWt -Force
+            $otherWtGit = Join-Path $otherGit 'worktrees\wt'
+            [IO.File]::WriteAllText((Join-Path $fakeWt '.git'), ('gitdir: ' + $otherWtGit.Replace('\', '/') + "`n"), $utf8NoBom)
+            $null = Invoke-TestGit -WorkingDirectory $fakeWt -Argument @('rev-parse', '--git-dir')
+            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $fakeWt).Count) '指標檔指向他人 worktree 的中繼資料時應回傳空'
+            # 合法 linked worktree 的 gitdir 回指檔被改成別的路徑：git 仍可解出，但回指不符。
+            $tamperBase = Join-Path $vBase 'tamper'
+            $null = New-Item -ItemType Directory -Path $tamperBase -Force
+            $tamper = New-TestGitRepository -Directory $tamperBase -WithWorktree
+            Assert-Equal 2 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $tamper.Worktree).Count) '回指檔未改前應回傳 git-dir 與 common-dir'
+            $backRef = Join-Path $tamper.Root '.git\worktrees\wt\gitdir'
+            [IO.File]::WriteAllText($backRef, (Join-Path $vBase 'elsewhere\.git').Replace('\', '/') + "`n", $utf8NoBom)
+            $null = Invoke-TestGit -WorkingDirectory $tamper.Worktree -Argument @('rev-parse', '--git-dir')
+            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $tamper.Worktree).Count) 'gitdir 回指檔指向別的路徑時應回傳空'
+            # 中繼資料路徑含單引號：剔除該路徑，函式回傳空，且權限計畫不因此拋錯。
+            $quoteDir = Join-Path $vBase "q'uote"
+            $null = New-Item -ItemType Directory -Path $quoteDir -Force
+            $quoteRepo = New-TestGitRepository -Directory $quoteDir
+            $quoteWt = Join-Path $vBase 'wt-quote'
+            $null = Invoke-TestGit -WorkingDirectory $quoteRepo.Root -Argument @('worktree', 'add', '-q', '-b', 'line', $quoteWt)
+            $quoteRoots = @(Get-RunGitMetadataReadRoot -ExecutionRoot $quoteWt)
+            Assert-Equal 0 $quoteRoots.Count '含單引號的 git-dir 與 common-dir 應被剔除'
+            $quoteOut = Join-Path $vBase 'quote-out'
+            $null = New-Item -ItemType Directory -Path $quoteOut -Force
+            $quotePlan = Get-RunPermissionPlan -ExecutionRoot $quoteWt -OutputDirectory $quoteOut -ExtraReadRoot $quoteRoots
+            Assert-True ($null -ne $quotePlan) '剔除後的權限計畫應可建立'
+        }
         Test-Case 'EXEC-ARGS exec 引數順序與 --skip-git-repo-check' {
             $last = Join-Path $root 'last.md'
             $git = @(New-RunExecArgument -ExecutionRoot $execRoot -Profile review -OutputDirectory $outDir -LastMessagePath $last -IsGitRepository $true -AiAgentsRoot $aiRoot)

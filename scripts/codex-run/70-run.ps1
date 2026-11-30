@@ -251,6 +251,20 @@ function Invoke-RunAttempt {
     }
     # 啟動前記錄 .playwright-mcp 的檔案狀態，結束時只把本次新增或變動的檔案標為殘留（先前殘留或他人使用的檔案不算）。
     $strayBefore = if ($Order.task_setting.mcp) { Get-RunDirectoryFileState -Path $strayMcpOutput } else { $null }
+    # linked worktree 與 submodule 的 git-dir、common-dir 在執行目錄之外，沙盒內的 git 讀不到會失敗；入口在沙盒外解出並驗證回指執行目錄後，以唯讀加入可讀範圍。
+    # evidence-only 不開放工作目錄，不帶入。解析或驗證失敗不擋派工；.git 是指標檔卻得不到可用的目錄時記錄警告，沙盒內的 git 命令可能失敗。
+    if (-not $evidenceOnly) {
+        try {
+            $gitMetadataRoots = @(Get-RunGitMetadataReadRoot -ExecutionRoot $Order.execution_root)
+            if ($gitMetadataRoots.Count -gt 0) { $extraReadRoots += $gitMetadataRoots }
+            elseif (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Leaf) {
+                Write-RunDiagnostic ('[codex-run] 執行目錄的 .git 是指標檔，但 git-dir 與 common-dir 解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
+            }
+        }
+        catch {
+            Write-RunDiagnostic ('[codex-run] 解析執行目錄的 git 中繼資料時出錯，略過：' + $Order.execution_root)
+        }
+    }
     $plan = Get-RunPermissionPlan -ExecutionRoot $workingDirectory -OutputDirectory $outputDirectory -ReportLineRoot $Order.report_line_root -ExtraReadRoot $extraReadRoots -OutputOnly:$evidenceOnly -ReadFile $readFiles
     $permission = [ordered]@{ name = $plan.name; read_roots = @($plan.read_roots); write_roots = @($plan.write_roots); deny_patterns = @($plan.deny_patterns) }
     if ($null -ne $plan.PSObject.Properties['read_files']) { $permission['read_files'] = @($plan.read_files) }
