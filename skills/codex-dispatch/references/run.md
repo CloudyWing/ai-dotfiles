@@ -112,13 +112,19 @@
 | --- | --- |
 | `git rev-parse`、`git log`、`git show <rev>:<path>`、`git diff <rev> <rev>`、`git ls-tree` | `git status`、`git diff --cached`、`git diff`（比對工作樹）、`git diff HEAD`、`git ls-files -m`、`git ls-files -o` |
 
-execution root 的 `.git` 是指標檔（連結 worktree 或 submodule）時，git 資料位於 execution root 之外，分別是主 checkout 的 `.git\worktrees\<name>` 與 `.git`，或 superproject 的 `.git\modules\<name>`。入口啟動 Codex 前在沙盒外以 `git rev-parse --git-dir --git-common-dir` 解析這些目錄，確認它們指回 execution root（連結 worktree 看 git-dir 內的 `gitdir` 檔，submodule 看 `core.worktree`）後，把不在 execution root 之下者加入唯讀範圍，執行紀錄的 `permission.read_roots` 會列出它們。解析失敗時入口印出警告，照常啟動。evidence-only 的顧問不加入。
+execution root 的 git 資料常位於 execution root 之外：連結 worktree 在主 checkout 的 `.git\worktrees\<name>` 與 `.git`，submodule 在 superproject 的 `.git\modules\<name>`，repository 的子目錄在 repository 根目錄的 `.git`。入口啟動 Codex 前在沙盒外以 `git rev-parse --show-toplevel --git-dir --git-common-dir` 解析這些目錄。`.git` 是指標檔時先確認它們指回 repository 根目錄（連結 worktree 看 git-dir 內的 `gitdir` 檔，submodule 看 `core.worktree`），再把不在 execution root 之下者加入唯讀範圍，執行紀錄的 `permission.read_roots` 會列出它們。沙盒拒絕 git 切換目錄，沙盒內的 git 也會把 repository 判為他人擁有而拒絕使用，因此入口依型態對 Codex 行程設定下表的環境變數。解析或驗證失敗時入口印出警告，照常啟動。evidence-only 的顧問不加入。
 
-| execution root | 沙盒內上表「可用」欄的命令 |
-| --- | --- |
-| 主 checkout、連結 worktree | 可用 |
-| submodule | 直接執行會失敗，git 須切換到 `core.worktree` 指向的目錄，沙盒拒絕切換。須寫成 `git --git-dir=<.git\modules\<name>> --work-tree=<execution root> <命令>` |
-| repository 的子目錄 | 不可用，沙盒內的 git 找不到 repository，依工作目錄不是 git repository 的處置進行 |
+| execution root | 加入唯讀範圍 | 環境變數 |
+| --- | --- | --- |
+| 主 checkout 根目錄 | 無 | 無 |
+| 連結 worktree 根目錄 | git-dir、common-dir | 無 |
+| submodule 根目錄 | `.git\modules\<name>` | `GIT_DIR`、`GIT_WORK_TREE` |
+| 主 checkout 的子目錄 | 主 checkout 的 `.git` | `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_0`、`GIT_CONFIG_VALUE_0`，把主 checkout 根目錄設為 `safe.directory` |
+| 連結 worktree 或 submodule 的子目錄 | 同其根目錄 | `GIT_DIR`、`GIT_WORK_TREE`，`GIT_WORK_TREE` 為其根目錄 |
+
+沙盒拒絕 git 切換目錄，execution root 底下的目錄也一樣，`git -C <目錄>` 因此不可用。設定 `GIT_DIR` 時，所有 git 命令都作用於 execution root 的 repository，對其他 repository（含 execution root 內的巢狀 repository）須以 `--git-dir=<git 目錄> --work-tree=<工作樹目錄>` 明確指定，prompt 多一行說明這件事。父行程已設定 `GIT_DIR` 或 `GIT_WORK_TREE` 時，入口印出警告，上表的環境變數一律不設定，唯讀範圍照常加入。已設定 `GIT_CONFIG_COUNT` 時，`safe.directory` 接在既有索引之後；預定使用的索引已有 `GIT_CONFIG_KEY_<n>` 或 `GIT_CONFIG_VALUE_<n>` 時，同樣印出警告且不設定環境變數。
+
+execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以外的已追蹤內容與歷史，機密樣式的拒絕規則不涵蓋 git 物件。
 
 審查（`review`）需要的工作樹狀態由入口在沙盒外產生。入口於啟動 Codex 前寫出輸出目錄內的 `worktree-inventory.md`，prompt 以 `工作樹盤點檔:` 行指出路徑。盤點檔記錄 HEAD，並分節列出相對 HEAD 的變更、已暫存、未追蹤、repository 外的目標與差異內容，差異內容排除機密樣式檔。執行紀錄的 `worktree_inventory` 記錄盤點檔的 `sha256`、執行結束時的 `sha256_end` 與 `error`。盤點的 git 命令失敗時（例如目標位於 submodule 內），入口在 stderr 印出警告，`error` 記錄錯誤訊息，`path` 與各雜湊為 `null`，prompt 不帶 `工作樹盤點檔:` 行，Codex 照常啟動，審查者改走沒有盤點檔時的替代路徑。改派 Claude 審查者時，盤點檔由 `scripts/Write-ClaudeRunRecord.ps1 -Action Start` 以同一個函式產生。Reviewer 的盤點步驟見 `agents/codex/reviewer.toml`「啟動流程」第 5 點。
 

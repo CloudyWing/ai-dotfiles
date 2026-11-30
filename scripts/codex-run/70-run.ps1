@@ -89,7 +89,9 @@ function New-RunPrompt {
         [AllowNull()][AllowEmptyString()][string]$ReviewerLine,
         [AllowNull()][object]$Evidence,
         # 審查在沙盒外產生的工作樹盤點檔路徑；空值時 prompt 不列該行。
-        [AllowNull()][AllowEmptyString()][string]$WorktreeInventoryPath
+        [AllowNull()][AllowEmptyString()][string]$WorktreeInventoryPath,
+        # 子行程環境已設定 GIT_DIR 與 GIT_WORK_TREE（submodule 或 linked worktree 子目錄）時為 true，prompt 多一行清除寫法說明。
+        [bool]$GitDirApplied = $false
     )
 
     # 「審查者:」（審查以外為「執行者:」）行由執行端照抄到報告「## 總覽」第一行，使報告標明實際執行者與 model。
@@ -122,6 +124,7 @@ function New-RunPrompt {
         if (-not [string]::IsNullOrWhiteSpace($ReviewerLine)) { $executorLabel + ': ' + $ReviewerLine }
         ''
         ('請依角色規則檔 `' + $Order.role_file + '` 定義的角色，先完整讀取該檔，再讀取派遣檔 `' + $Order.dispatch_file_path + '` 依其內容執行。')
+        if ($GitDirApplied) { 'git 環境：沙盒已設定 GIT_DIR 與 GIT_WORK_TREE，所有 git 命令都作用於 execution root 的 repository。`git -C <目錄>` 只改變工作目錄，不改變作用的 repository，且沙盒可能拒絕 git 切換目錄；對其他 repository（含 execution root 內的巢狀 repository）執行 git 時，一律以 `--git-dir=<git 目錄> --work-tree=<工作樹目錄>` 明確指定（命令列選項優先於環境變數）。' }
     )
     if ($Order.task_setting.mcp) {
         # 測試取證：命令唯讀，操作與取證只經 MCP 工具；受測對象由 Claude 端在派工前啟動。
@@ -251,14 +254,30 @@ function Invoke-RunAttempt {
     }
     # 啟動前記錄 .playwright-mcp 的檔案狀態，結束時只把本次新增或變動的檔案標為殘留（先前殘留或他人使用的檔案不算）。
     $strayBefore = if ($Order.task_setting.mcp) { Get-RunDirectoryFileState -Path $strayMcpOutput } else { $null }
-    # linked worktree 與 submodule 的 git-dir、common-dir 在執行目錄之外，沙盒內的 git 讀不到會失敗；入口在沙盒外解出並驗證回指執行目錄後，以唯讀加入可讀範圍。
-    # evidence-only 不開放工作目錄，不帶入。解析或驗證失敗不擋派工；.git 是指標檔卻得不到可用的目錄時記錄警告，沙盒內的 git 命令可能失敗。
+    # linked worktree、submodule 與 repository 子目錄作為執行目錄時，沙盒內的 git 讀不到 git 資料或被 chdir、擁有者檢查擋下；
+    # 入口在沙盒外解出並驗證回指後，把唯讀範圍加入可讀範圍，環境變數（GIT_DIR、GIT_WORK_TREE 或 safe.directory）併入子行程環境。
+    # evidence-only 不開放工作目錄，不帶入。解析或驗證失敗不擋派工；執行目錄位於 git 工作樹內（主 checkout 根目錄除外）卻得不到設定時記錄警告，沙盒內的 git 命令可能失敗。
+    $gitDirApplied = $false
     if (-not $evidenceOnly) {
         try {
-            $gitMetadataRoots = @(Get-RunGitMetadataReadRoot -ExecutionRoot $Order.execution_root)
-            if ($gitMetadataRoots.Count -gt 0) { $extraReadRoots += $gitMetadataRoots }
-            elseif (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Leaf) {
-                Write-RunDiagnostic ('[codex-run] 執行目錄的 .git 是指標檔，但 git-dir 與 common-dir 解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
+            $gitSetting = Get-RunGitSandboxSetting -ExecutionRoot $Order.execution_root
+            $gitReadRoots = @($gitSetting.ReadRoots)
+            if ($gitReadRoots.Count -gt 0) { $extraReadRoots += $gitReadRoots }
+            # 環境變數追加而非覆寫父行程與額外設定已有的 GIT_CONFIG_*；父行程已有 GIT_DIR 或 GIT_WORK_TREE 時整份環境變數不套用（唯讀範圍照常）。
+            $gitEnvironment = Resolve-RunGitEnvironment -Setting $gitSetting.Environment -ExtraEnvironment $extraEnvironment
+            foreach ($gitWarning in @($gitEnvironment.Warning)) { Write-RunDiagnostic ('[codex-run] ' + $gitWarning + '：' + $Order.execution_root) }
+            foreach ($gitEnvName in @($gitEnvironment.Environment.Keys)) { $extraEnvironment[$gitEnvName] = [string]$gitEnvironment.Environment[$gitEnvName] }
+            $gitDirApplied = $gitEnvironment.Environment.ContainsKey('GIT_DIR')
+            if ($gitReadRoots.Count -eq 0 -and @($gitSetting.Environment.Keys).Count -eq 0) {
+                if (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Leaf) {
+                    Write-RunDiagnostic ('[codex-run] 執行目錄的 .git 是指標檔（linked worktree 或 submodule），但 git 中繼資料解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
+                }
+                elseif (-not (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Container)) {
+                    $insideWorkTree = @(& git -C $Order.execution_root rev-parse --is-inside-work-tree 2>$null)
+                    if ($LASTEXITCODE -eq 0 -and $insideWorkTree.Count -gt 0 -and ([string]$insideWorkTree[0]).Trim() -ceq 'true') {
+                        Write-RunDiagnostic ('[codex-run] 執行目錄位於 git 工作樹內（linked worktree、submodule 或子目錄），但 git 中繼資料解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
+                    }
+                }
             }
         }
         catch {
@@ -334,7 +353,7 @@ function Invoke-RunAttempt {
         -ExtraReadRoot $extraReadRoots -Search:([bool]$Order.task_setting.search) -OutputOnly:$evidenceOnly -ReadFile $readFiles
     if (-not $evidenceOnly) {
         $inventoryPath = if ($null -ne $worktreeInventory) { [string]$worktreeInventory.path } else { '' }
-        $prompt = New-RunPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ReviewerLine $reviewerLine -WorktreeInventoryPath $inventoryPath
+        $prompt = New-RunPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ReviewerLine $reviewerLine -WorktreeInventoryPath $inventoryPath -GitDirApplied $gitDirApplied
     }
     Write-RunDiagnostic ('[codex-run] 嘗試帳號 ' + $Candidate.name + $(if ($modelSource -ceq 'fallback') { '（備援 model ' + $modelOverride + '）' } else { '' }) + '，runKey ' + $runKey)
     $exitCode = -1

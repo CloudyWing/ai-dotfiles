@@ -75,7 +75,9 @@ try {
             foreach ($item in @('sandbox', '--include-managed-config', '--permission-profile', 'dispatch_review', '--', 'cmd.exe', '/d', '/c')) { $arguments.Add($item) }
             foreach ($item in $Command) { $arguments.Add($item) }
             $eventPath = Join-Path $Fixture.Base ($Name + '.out')
-            $result = Invoke-RunCodexProcess -CodexPath $codexPath -Argument @($arguments.ToArray()) -Prompt '' -CodexHome $codexHome -EventStreamPath $eventPath -StderrPath (Join-Path $Fixture.Base ($Name + '.err')) -WorkingDirectory $workingDirectory
+            # Fixture 帶 Environment 屬性時，其內容以 ExtraEnvironment 傳給沙盒子行程（git 的 GIT_DIR、safe.directory 設定使用）。
+            $extraEnvironment = if ($null -ne $Fixture.PSObject.Properties['Environment']) { $Fixture.Environment } else { @{} }
+            $result = Invoke-RunCodexProcess -CodexPath $codexPath -Argument @($arguments.ToArray()) -Prompt '' -CodexHome $codexHome -EventStreamPath $eventPath -StderrPath (Join-Path $Fixture.Base ($Name + '.err')) -WorkingDirectory $workingDirectory -ExtraEnvironment $extraEnvironment
             $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($eventPath)) + [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $Fixture.Base ($Name + '.err'))))
             return [pscustomobject]@{ ExitCode = [int]$result.ExitCode; Text = $text }
         }
@@ -234,8 +236,21 @@ try {
         $gitOutDir = Join-Path $gitBase 'out'
         $gitReportDir = Join-Path $gitBase 'report'
         foreach ($dir in @($gitOutDir, $gitReportDir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
-        $gitMetaRoots = @(Get-RunGitMetadataReadRoot -ExecutionRoot $gitRepo.Worktree)
-        $wtFixture = [pscustomobject]@{ Exec = $gitRepo.Worktree; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = $gitMetaRoots }
+        function New-GitProbeFixture {
+            # 以 Get-RunGitSandboxSetting 的結果（唯讀範圍與環境變數）組成探針 fixture，與入口實際派工時的設定一致。
+            param([string]$Exec)
+            # 環境變數經 Resolve-RunGitEnvironment（入口實際使用的合併函式）；父行程環境以空表代替，避免測試行程的環境影響結果。
+            $setting = Get-RunGitSandboxSetting -ExecutionRoot $Exec
+            $resolved = Resolve-RunGitEnvironment -Setting $setting.Environment -ParentEnvironment @{}
+            return [pscustomobject]@{ Exec = $Exec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($setting.ReadRoots); Environment = $resolved.Environment }
+        }
+        function New-GitProbeControl {
+            # 不帶任何 git 設定的對照 fixture。
+            param([string]$Exec)
+            return [pscustomobject]@{ Exec = $Exec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot }
+        }
+        $wtFixture = New-GitProbeFixture -Exec $gitRepo.Worktree
+        $gitMetaRoots = @($wtFixture.ExtraRead)
         $wtNoExtraFixture = [pscustomobject]@{ Exec = $gitRepo.Worktree; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot }
 
         Test-Case 'SANDBOX-GIT-WORKTREE-HEAD linked worktree 加入 git 中繼資料唯讀範圍後，沙盒內 git rev-parse HEAD 成功並輸出正確的 SHA' {
@@ -251,24 +266,171 @@ try {
             $cached = Invoke-SandboxProbe -Fixture $wtFixture -Command @('git', 'diff', '--cached', '--name-only') -Name 'git-wt-diff-cached'
             Assert-Equal 0 $cached.ExitCode ('git diff --cached --name-only 失敗：' + $cached.Text)
         }
-        Test-Case 'SANDBOX-GIT-SUBMODULE submodule 加入 git 中繼資料唯讀範圍後，明確指定 --git-dir 與 --work-tree 的 git rev-parse HEAD 成功，不加範圍時失敗' {
-            # 不指定 --git-dir 與 --work-tree 時，submodule 的 core.worktree 使 git 必須 chdir，沙盒拒絕任何 chdir（含執行目錄），這不是可讀範圍的問題，因此以明確指定的寫法驗證可讀範圍。
-            $superRoot = Join-Path $gitBase 'super'
-            $null = New-Item -ItemType Directory -Path $superRoot -Force
-            $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('init', '-q', '-b', 'main')
-            $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', $gitRepo.Root, 'subm')
-            $subExec = Join-Path $superRoot 'subm'
-            $subHead = [string](@(Invoke-TestGit -WorkingDirectory $subExec -Argument @('rev-parse', 'HEAD'))[0]).Trim()
-            $subRoots = @(Get-RunGitMetadataReadRoot -ExecutionRoot $subExec)
-            Assert-Equal 1 $subRoots.Count 'submodule 應解出 superproject 內的一個 git-dir'
-            $subFixture = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = $subRoots }
-            $subNoExtra = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot }
-            $explicit = @('git', ('--git-dir=' + $subRoots[0]), ('--work-tree=' + $subExec), 'rev-parse', 'HEAD')
-            $probe = Invoke-SandboxProbe -Fixture $subFixture -Command $explicit -Name 'git-sub-head'
-            Assert-Equal 0 $probe.ExitCode ('submodule 內明確指定 git-dir 的 git rev-parse HEAD 失敗：' + $probe.Text)
+        # submodule fixture：submodule 的 core.worktree 使 git 必須 chdir，沙盒拒絕 chdir；GIT_DIR 與 GIT_WORK_TREE 讓 git 不必 chdir。
+        $superRoot = Join-Path $gitBase 'super'
+        $null = New-Item -ItemType Directory -Path $superRoot -Force
+        $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('init', '-q', '-b', 'main')
+        $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', $gitRepo.Root, 'subm')
+        $subExec = Join-Path $superRoot 'subm'
+        $subHead = [string](@(Invoke-TestGit -WorkingDirectory $subExec -Argument @('rev-parse', 'HEAD'))[0]).Trim()
+        $subFixture = New-GitProbeFixture -Exec $subExec
+        $subNoExtra = New-GitProbeControl -Exec $subExec
+        Test-Case 'SANDBOX-GIT-SUBMODULE submodule 套用 Get-RunGitSandboxSetting 後，不帶參數的 git rev-parse HEAD 與帶 pathspec 的 git diff --stat 成功且路徑正確' {
+            Assert-Equal 1 @($subFixture.ExtraRead).Count 'submodule 應解出 superproject 內的一個 git-dir'
+            Assert-True ($subFixture.Environment.ContainsKey('GIT_DIR') -and $subFixture.Environment.ContainsKey('GIT_WORK_TREE')) 'submodule 應設 GIT_DIR 與 GIT_WORK_TREE'
+            $probe = Invoke-SandboxProbe -Fixture $subFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-sub-head'
+            Assert-Equal 0 $probe.ExitCode ('submodule 內的 git rev-parse HEAD 失敗：' + $probe.Text)
             Assert-True $probe.Text.Contains($subHead) ('輸出不含 submodule HEAD 的 SHA：' + $probe.Text)
-            $control = Invoke-SandboxProbe -Fixture $subNoExtra -Command $explicit -Name 'git-sub-head-control'
-            Assert-True ($control.ExitCode -ne 0) '不加中繼資料範圍時 submodule 內的 git 應失敗，否則本案例沒有測到缺口'
+            $diff = Invoke-SandboxProbe -Fixture $subFixture -Command @('git', 'diff', '--stat', $gitRev1, $gitRev2, '--', 'readme.txt') -Name 'git-sub-diff-path'
+            Assert-Equal 0 $diff.ExitCode ('submodule 內帶 pathspec 的 git diff --stat 失敗：' + $diff.Text)
+            Assert-True $diff.Text.Contains('readme.txt') ('輸出不含 pathspec 指定的檔名：' + $diff.Text)
+        }
+        Test-Case 'SANDBOX-GIT-SUBMODULE-CONTROL 不帶 git 設定時，submodule 內的 git rev-parse HEAD 失敗（證明測試測到這個缺口）' {
+            $control = Invoke-SandboxProbe -Fixture $subNoExtra -Command @('git', 'rev-parse', 'HEAD') -Name 'git-sub-head-control'
+            Assert-True ($control.ExitCode -ne 0) ('預期失敗但結束碼為 0：' + $control.Text)
+            Assert-True (-not $control.Text.Contains($subHead)) '輸出不應含 HEAD 的 SHA'
+            $onlyReadRoot = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($subFixture.ExtraRead) }
+            $partial = Invoke-SandboxProbe -Fixture $onlyReadRoot -Command @('git', 'rev-parse', 'HEAD') -Name 'git-sub-head-readroot-only'
+            Assert-True ($partial.ExitCode -ne 0) ('只開放唯讀範圍而不設環境變數時 git 應仍失敗（沙盒拒絕 chdir）：' + $partial.Text)
+        }
+
+        # repository 子目錄 fixture：主 repo 有 sub\a.txt 兩個 commit；linked worktree 在這些 commit 之後建立，子目錄 sub 同樣被追蹤。
+        $sdBase = New-TestDirectory -Name 'gitsubdir'
+        $sdRepo = New-TestGitRepository -Directory $sdBase
+        $sdMainSub = Join-Path $sdRepo.Root 'sub'
+        $null = New-Item -ItemType Directory -Path $sdMainSub -Force
+        Write-TestUtf8 -Path (Join-Path $sdMainSub 'a.txt') -Text "one`n"
+        $null = Invoke-TestGit -WorkingDirectory $sdRepo.Root -Argument @('add', '-A')
+        $null = Invoke-TestGit -WorkingDirectory $sdRepo.Root -Argument @('commit', '-q', '-m', 'sub-one')
+        Write-TestUtf8 -Path (Join-Path $sdMainSub 'a.txt') -Text "two`n"
+        $null = Invoke-TestGit -WorkingDirectory $sdRepo.Root -Argument @('commit', '-q', '-am', 'sub-two')
+        $sdWt = Join-Path $sdBase 'wt2'
+        $null = Invoke-TestGit -WorkingDirectory $sdRepo.Root -Argument @('worktree', 'add', '-q', '-b', 'line2', $sdWt)
+        $sdWtSub = Join-Path $sdWt 'sub'
+        $sdRev1 = [string](@(Invoke-TestGit -WorkingDirectory $sdRepo.Root -Argument @('rev-parse', 'HEAD~1'))[0]).Trim()
+        $sdRev2 = [string](@(Invoke-TestGit -WorkingDirectory $sdRepo.Root -Argument @('rev-parse', 'HEAD'))[0]).Trim()
+        $sdMainFixture = New-GitProbeFixture -Exec $sdMainSub
+        $sdMainControl = New-GitProbeControl -Exec $sdMainSub
+        $sdWtFixture = New-GitProbeFixture -Exec $sdWtSub
+        Test-Case 'SANDBOX-GIT-SUBDIR-MAIN 主 checkout 的子目錄套用設定後，git rev-parse HEAD、帶 pathspec 的 git diff --stat、git show HEAD:./a.txt 成功且路徑正確' {
+            $head = Invoke-SandboxProbe -Fixture $sdMainFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-subdir-head'
+            Assert-Equal 0 $head.ExitCode ('子目錄內的 git rev-parse HEAD 失敗：' + $head.Text)
+            Assert-True $head.Text.Contains($sdRev2) ('輸出不含 HEAD 的 SHA：' + $head.Text)
+            $diff = Invoke-SandboxProbe -Fixture $sdMainFixture -Command @('git', 'diff', '--stat', $sdRev1, $sdRev2, '--', 'a.txt') -Name 'git-subdir-diff-path'
+            Assert-Equal 0 $diff.ExitCode ('子目錄內帶 pathspec 的 git diff --stat 失敗：' + $diff.Text)
+            Assert-True $diff.Text.Contains('sub/a.txt') ('pathspec 應以子目錄為基準並輸出 sub/a.txt：' + $diff.Text)
+            $show = Invoke-SandboxProbe -Fixture $sdMainFixture -Command @('git', 'show', 'HEAD:./a.txt') -Name 'git-subdir-show'
+            Assert-Equal 0 $show.ExitCode ('git show HEAD:./a.txt 失敗：' + $show.Text)
+            Assert-True $show.Text.Contains('two') ('輸出不含 a.txt 在 HEAD 的內容：' + $show.Text)
+        }
+        Test-Case 'SANDBOX-GIT-SUBDIR-PARENT-CONFIG 父行程已有 GIT_CONFIG_* 時（經機密變數過濾後仍傳給沙盒行程），safe.directory 追加在既有索引之後，既有設定保留，沙盒內 git 仍成功' {
+            $configNames = @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0')
+            $savedConfig = @{}
+            foreach ($configName in $configNames) { $savedConfig[$configName] = [Environment]::GetEnvironmentVariable($configName) }
+            try {
+                [Environment]::SetEnvironmentVariable('GIT_CONFIG_COUNT', '1')
+                [Environment]::SetEnvironmentVariable('GIT_CONFIG_KEY_0', 'core.autocrlf')
+                [Environment]::SetEnvironmentVariable('GIT_CONFIG_VALUE_0', 'false')
+                $parentSetting = Get-RunGitSandboxSetting -ExecutionRoot $sdMainSub
+                $parentResolved = Resolve-RunGitEnvironment -Setting $parentSetting.Environment
+                Assert-Equal '2' $parentResolved.Environment['GIT_CONFIG_COUNT'] 'COUNT 應為既有 1 加新增 1'
+                Assert-Equal 'safe.directory' $parentResolved.Environment['GIT_CONFIG_KEY_1'] '新設定應在索引 1'
+                Assert-True (-not $parentResolved.Environment.ContainsKey('GIT_CONFIG_KEY_0')) '不得覆寫索引 0'
+                $parentFixture = [pscustomobject]@{ Exec = $sdMainSub; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($parentSetting.ReadRoots); Environment = $parentResolved.Environment }
+                $head = Invoke-SandboxProbe -Fixture $parentFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-subdir-parent-config-head'
+                Assert-Equal 0 $head.ExitCode ('父行程有 GIT_CONFIG_* 時沙盒內 git rev-parse HEAD 失敗：' + $head.Text)
+                Assert-True $head.Text.Contains($sdRev2) ('輸出不含 HEAD 的 SHA：' + $head.Text)
+                $kept = Invoke-SandboxProbe -Fixture $parentFixture -Command @('git', 'config', '--get', 'core.autocrlf') -Name 'git-subdir-parent-config-kept'
+                Assert-Equal 0 $kept.ExitCode ('既有的 core.autocrlf 設定應保留：' + $kept.Text)
+                Assert-True $kept.Text.Contains('false') ('core.autocrlf 應為 false：' + $kept.Text)
+            }
+            finally {
+                foreach ($configName in $configNames) { [Environment]::SetEnvironmentVariable($configName, $savedConfig[$configName]) }
+            }
+        }
+        Test-Case 'SANDBOX-GIT-SUBDIR-WORKTREE linked worktree 的子目錄套用設定後，git rev-parse HEAD 與帶 pathspec 的 git diff --stat 成功且路徑正確' {
+            $head = Invoke-SandboxProbe -Fixture $sdWtFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-subdir-wt-head'
+            Assert-Equal 0 $head.ExitCode ('linked worktree 子目錄內的 git rev-parse HEAD 失敗：' + $head.Text)
+            Assert-True $head.Text.Contains($sdRev2) ('輸出不含 HEAD 的 SHA：' + $head.Text)
+            $diff = Invoke-SandboxProbe -Fixture $sdWtFixture -Command @('git', 'diff', '--stat', $sdRev1, $sdRev2, '--', 'a.txt') -Name 'git-subdir-wt-diff-path'
+            Assert-Equal 0 $diff.ExitCode ('linked worktree 子目錄內帶 pathspec 的 git diff --stat 失敗：' + $diff.Text)
+            Assert-True $diff.Text.Contains('sub/a.txt') ('輸出不含 sub/a.txt：' + $diff.Text)
+        }
+        Test-Case 'SANDBOX-GIT-SUBDIR-CONTROL 不帶 git 設定時，主 checkout 子目錄內的 git rev-parse HEAD 失敗（證明測試測到這個缺口）' {
+            $control = Invoke-SandboxProbe -Fixture $sdMainControl -Command @('git', 'rev-parse', 'HEAD') -Name 'git-subdir-head-control'
+            Assert-True ($control.ExitCode -ne 0) ('預期失敗但結束碼為 0：' + $control.Text)
+            Assert-True (-not $control.Text.Contains($sdRev2)) '輸出不應含 HEAD 的 SHA'
+        }
+        $sdWtControl = New-GitProbeControl -Exec $sdWtSub
+        Test-Case 'SANDBOX-GIT-SUBDIR-WORKTREE-CONTROL 不帶 git 設定時，linked worktree 子目錄內的 git rev-parse HEAD 失敗（證明測試測到這個缺口）' {
+            $control = Invoke-SandboxProbe -Fixture $sdWtControl -Command @('git', 'rev-parse', 'HEAD') -Name 'git-subdir-wt-head-control'
+            Assert-True ($control.ExitCode -ne 0) ('預期失敗但結束碼為 0：' + $control.Text)
+            Assert-True (-not $control.Text.Contains($sdRev2)) '輸出不應含 HEAD 的 SHA'
+        }
+        # 設定 GIT_DIR 與 GIT_WORK_TREE 後，沙盒內的 git 命令預設都作用於 execution root 的 repository；沙盒拒絕 git 切換目錄（本機實測連 execution root 內的子目錄也被拒），
+        # 而且 git -C 本來就不改變 GIT_DIR 選定的 repository，因此不能用來查詢其他 repository。prompt 的 git 環境說明改為要求以 --git-dir 與 --work-tree 明確指定。這裡以另一個 repository（主 repo）實測。
+        $crossFixture = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($subFixture.ExtraRead) + @($sdRepo.Root); Environment = $subFixture.Environment }
+        Test-Case 'SANDBOX-GIT-CROSS-REPO 設定 GIT_DIR 後，預設的 git 命令回傳 execution root 的 HEAD、git -C 其他目錄被沙盒拒絕切換；以 --git-dir 與 --work-tree 明確指定才回傳另一個 repository 自己的 HEAD 與差異' {
+            Assert-True ($subHead -cne $sdRev2) '前置條件：兩個 repository 的 HEAD 必須不同'
+            Assert-True ($subFixture.Environment.ContainsKey('GIT_DIR') -and $subFixture.Environment.ContainsKey('GIT_WORK_TREE')) '前置條件：fixture 應設有 GIT_DIR 與 GIT_WORK_TREE'
+            $default = Invoke-SandboxProbe -Fixture $crossFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-cross-default'
+            Assert-Equal 0 $default.ExitCode ('預設的 git rev-parse HEAD 失敗：' + $default.Text)
+            Assert-True ($default.Text.Contains($subHead) -and -not $default.Text.Contains($sdRev2)) ('預設應回傳 execution root 的 HEAD：' + $default.Text)
+            $changeDir = Invoke-SandboxProbe -Fixture $crossFixture -Command @('git', '-C', $sdRepo.Root, 'rev-parse', 'HEAD') -Name 'git-cross-C'
+            Assert-True ($changeDir.ExitCode -ne 0) ('git -C 其他目錄應被沙盒拒絕切換目錄：' + $changeDir.Text)
+            Assert-True (-not $changeDir.Text.Contains($sdRev2)) 'git -C 其他目錄不應回傳另一個 repository 的 HEAD'
+            $otherGitDir = Join-Path $sdRepo.Root '.git'
+            $explicit = Invoke-SandboxProbe -Fixture $crossFixture -Command @('git', ('--git-dir=' + $otherGitDir), ('--work-tree=' + $sdRepo.Root), 'rev-parse', 'HEAD') -Name 'git-cross-explicit'
+            Assert-Equal 0 $explicit.ExitCode ('--git-dir 與 --work-tree 明確指定失敗：' + $explicit.Text)
+            Assert-True ($explicit.Text.Contains($sdRev2) -and -not $explicit.Text.Contains($subHead)) ('明確指定應回傳另一個 repository 的 HEAD：' + $explicit.Text)
+            $explicitDiff = Invoke-SandboxProbe -Fixture $crossFixture -Command @('git', ('--git-dir=' + $otherGitDir), ('--work-tree=' + $sdRepo.Root), 'diff', '--stat', $sdRev1, $sdRev2) -Name 'git-cross-explicit-diff'
+            Assert-Equal 0 $explicitDiff.ExitCode ('明確指定的 git diff --stat 失敗：' + $explicitDiff.Text)
+            Assert-True $explicitDiff.Text.Contains('sub/a.txt') ('明確指定的 diff 應列出另一個 repository 的檔案：' + $explicitDiff.Text)
+        }
+        # execution root 內的巢狀 repository：GIT_DIR 與 GIT_WORK_TREE 選定派遣 repository，git -C <巢狀> 只改變工作目錄，不改變所選定的 repository。
+        # 本機 MXC 取證中，git -C 對巢狀 repository 與一般子目錄都以結束碼 128（Permission denied）失敗；本案例不以沙盒允許切換目錄為前提。
+        # 斷言只限兩項：若 git -C 成功，也只會回傳派遣 repository 的 HEAD；以 --git-dir 與 --work-tree 明確指定才取得巢狀 repository 的 HEAD 與檔案。
+        $nestedHolder = Join-Path $subExec 'nested-holder'
+        $nestedRepo = New-TestGitRepository -Directory $nestedHolder
+        Write-TestUtf8 -Path (Join-Path $nestedRepo.Root 'nested-only.txt') -Text "nested`n"
+        $null = Invoke-TestGit -WorkingDirectory $nestedRepo.Root -Argument @('add', '-A')
+        $null = Invoke-TestGit -WorkingDirectory $nestedRepo.Root -Argument @('commit', '-q', '-m', 'nested-second')
+        $nestedHead = [string](@(Invoke-TestGit -WorkingDirectory $nestedRepo.Root -Argument @('rev-parse', 'HEAD'))[0]).Trim()
+        $nestedFixture = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($subFixture.ExtraRead); Environment = $subFixture.Environment }
+        Test-Case 'SANDBOX-GIT-NESTED-REPO execution root 內的巢狀 repository：git -C <巢狀> 不會回傳巢狀 repository 的 HEAD（本機沙盒拒絕切換目錄；若允許切換則只會回傳派遣 repository 的 HEAD），以 --git-dir 與 --work-tree 明確指定才回傳巢狀 repository 自己的 HEAD 與檔案' {
+            Assert-True ($nestedHead -cne $subHead) '前置條件：巢狀 repository 與派遣 repository 的 HEAD 必須不同'
+            $default = Invoke-SandboxProbe -Fixture $nestedFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-nested-default'
+            Assert-Equal 0 $default.ExitCode ('預設的 git rev-parse HEAD 失敗：' + $default.Text)
+            Assert-True ($default.Text.Contains($subHead) -and -not $default.Text.Contains($nestedHead)) ('預設應回傳派遣 repository 的 HEAD：' + $default.Text)
+            $changeDir = Invoke-SandboxProbe -Fixture $nestedFixture -Command @('git', '-C', $nestedRepo.Root, 'rev-parse', 'HEAD') -Name 'git-nested-C'
+            Write-Host ('  [觀察] git -C <巢狀 repository> rev-parse HEAD：exit=' + $changeDir.ExitCode + '；回傳派遣 repository 的 HEAD=' + $changeDir.Text.Contains($subHead) + '；回傳巢狀 repository 的 HEAD=' + $changeDir.Text.Contains($nestedHead) + '；輸出：' + (($changeDir.Text -replace '\s+', ' ').Trim()))
+            Assert-True (-not $changeDir.Text.Contains($nestedHead)) 'git -C <巢狀> 不應回傳巢狀 repository 的 HEAD（GIT_DIR 仍選定派遣 repository）'
+            # 本機 MXC 實測 git 切換目錄一律被拒（結束碼 128、Permission denied）；若沙盒日後允許切換，git -C 成功時也只會回傳派遣 repository 的 HEAD。
+            if ($changeDir.ExitCode -eq 0) { Assert-True $changeDir.Text.Contains($subHead) 'git -C <巢狀> 成功時應回傳派遣 repository 的 HEAD' }
+            # 對照：execution root 內不含 .git 的一般子目錄，記錄沙盒是否允許 git 切換進去。
+            $plainDir = Join-Path $subExec 'plain-dir'
+            $null = New-Item -ItemType Directory -Path $plainDir -Force
+            $plainC = Invoke-SandboxProbe -Fixture $nestedFixture -Command @('git', '-C', $plainDir, 'rev-parse', 'HEAD') -Name 'git-plain-C'
+            Write-Host ('  [觀察] git -C <execution root 內的一般子目錄> rev-parse HEAD：exit=' + $plainC.ExitCode + '；回傳派遣 repository 的 HEAD=' + $plainC.Text.Contains($subHead) + '；輸出：' + (($plainC.Text -replace '\s+', ' ').Trim()))
+            $nestedGitDir = Join-Path $nestedRepo.Root '.git'
+            $explicit = Invoke-SandboxProbe -Fixture $nestedFixture -Command @('git', ('--git-dir=' + $nestedGitDir), ('--work-tree=' + $nestedRepo.Root), 'rev-parse', 'HEAD') -Name 'git-nested-explicit'
+            Assert-Equal 0 $explicit.ExitCode ('--git-dir 與 --work-tree 明確指定巢狀 repository 失敗：' + $explicit.Text)
+            Assert-True ($explicit.Text.Contains($nestedHead) -and -not $explicit.Text.Contains($subHead)) ('明確指定應回傳巢狀 repository 自己的 HEAD：' + $explicit.Text)
+            $explicitShow = Invoke-SandboxProbe -Fixture $nestedFixture -Command @('git', ('--git-dir=' + $nestedGitDir), ('--work-tree=' + $nestedRepo.Root), 'ls-files') -Name 'git-nested-explicit-files'
+            Assert-Equal 0 $explicitShow.ExitCode ('明確指定的 git ls-files 失敗：' + $explicitShow.Text)
+            Assert-True $explicitShow.Text.Contains('nested-only.txt') ('明確指定應列出巢狀 repository 自己的檔案：' + $explicitShow.Text)
+        }
+        Test-Case 'SANDBOX-GIT-SUBDIR-READONLY子目錄型開放的 .git 只有唯讀：寫入主 checkout 的 .git 被拒' {
+            $sdGit = Join-Path $sdRepo.Root '.git'
+            Assert-True (@($sdMainFixture.ExtraRead | Where-Object { [string]::Equals($_, $sdGit, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 1) '子目錄型應開放主 checkout 的 .git'
+            $deniedTarget = Join-Path $sdGit 'denied-git-subdir'
+            $probe = Invoke-SandboxProbe -Fixture $sdMainFixture -Command @('md', $deniedTarget) -Name 'git-subdir-write'
+            Assert-True ($probe.ExitCode -ne 0) ($sdGit + ' 應被沙盒拒絕寫入，但結束碼為 0')
+            Assert-True (-not (Test-Path -LiteralPath $deniedTarget)) ($deniedTarget + ' 竟被建立')
+            $deniedFile = Join-Path $sdGit 'denied-git-subdir.txt'
+            $fileProbe = Invoke-SandboxProbe -Fixture $sdMainFixture -Command @('copy', '/y', (Join-Path $sdMainSub 'a.txt'), $deniedFile) -Name 'git-subdir-write-file'
+            Assert-True ($fileProbe.ExitCode -ne 0) ($sdGit + ' 應拒絕寫入檔案，但結束碼為 0')
+            Assert-True (-not (Test-Path -LiteralPath $deniedFile)) ($deniedFile + ' 竟被建立')
         }
         Test-Case 'SANDBOX-GIT-METADATA-READONLY git 中繼資料目錄只開放唯讀：寫入 git-dir 與 common-dir 被拒' {
             foreach ($metaRoot in $gitMetaRoots) {

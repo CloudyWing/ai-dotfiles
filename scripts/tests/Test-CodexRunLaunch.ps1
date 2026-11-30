@@ -266,7 +266,7 @@ try {
             Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $repo.Root).Count) '主 checkout 的 .git 在執行目錄之內，應回傳空'
             $subDir = Join-Path $repo.Root 'subdir-exec'
             $null = New-Item -ItemType Directory -Path $subDir -Force
-            Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $subDir).Count) 'repository 的子目錄沒有 .git 指標檔，應回傳空，不開放整個 .git'
+            Assert-Equal @($mainGit.ToLowerInvariant()) @(Get-RunGitMetadataReadRoot -ExecutionRoot $subDir | ForEach-Object { $_.ToLowerInvariant() }) 'repository 的子目錄應回傳該 repository 的 .git'
             $plainDir = Join-Path $gitBase 'plain'
             $null = New-Item -ItemType Directory -Path $plainDir -Force
             Assert-Equal 0 (@(Get-RunGitMetadataReadRoot -ExecutionRoot $plainDir).Count) '非 git 目錄應回傳空'
@@ -320,6 +320,172 @@ try {
             $null = New-Item -ItemType Directory -Path $quoteOut -Force
             $quotePlan = Get-RunPermissionPlan -ExecutionRoot $quoteWt -OutputDirectory $quoteOut -ExtraReadRoot $quoteRoots
             Assert-True ($null -ne $quotePlan) '剔除後的權限計畫應可建立'
+        }
+        Test-Case 'PERM-GIT-SETTING Get-RunGitSandboxSetting：各種執行目錄的唯讀範圍與環境變數（主 checkout 根、linked worktree 根、submodule、repository 與 linked worktree 的子目錄、回指失敗、非 git）' {
+            $sBase = New-TestDirectory -Name 'gitsetting'
+            $lower = { param($Items) ,@($Items | ForEach-Object { ([string]$_).ToLowerInvariant() }) }
+            $repo = New-TestGitRepository -Directory $sBase -WithWorktree
+            $mainGit = Join-Path $repo.Root '.git'
+            $wtGitDir = Join-Path $mainGit 'worktrees\wt'
+            # 主 checkout 根目錄：空設定。
+            $mainRoot = Get-RunGitSandboxSetting -ExecutionRoot $repo.Root
+            Assert-Equal 0 @($mainRoot.ReadRoots).Count '主 checkout 根目錄不需要唯讀範圍'
+            Assert-Equal 0 $mainRoot.Environment.Count '主 checkout 根目錄不需要環境變數'
+            # linked worktree 根目錄：兩個唯讀範圍，無環境變數。
+            $wtRoot = Get-RunGitSandboxSetting -ExecutionRoot $repo.Worktree
+            Assert-Equal (& $lower @($wtGitDir, $mainGit)) (& $lower $wtRoot.ReadRoots) 'linked worktree 根目錄應回傳 git-dir 與 common-dir'
+            Assert-Equal 0 $wtRoot.Environment.Count 'linked worktree 根目錄不設環境變數'
+            # 主 checkout 的子目錄：開放 main\.git，safe.directory 只指向 main。
+            $mainSub = Join-Path $repo.Root 'sub'
+            $null = New-Item -ItemType Directory -Path $mainSub -Force
+            $mainSubSetting = Get-RunGitSandboxSetting -ExecutionRoot $mainSub
+            Assert-Equal @($mainGit.ToLowerInvariant()) (& $lower $mainSubSetting.ReadRoots) '子目錄應開放主 checkout 的 .git'
+            Assert-Equal 3 $mainSubSetting.Environment.Count '子目錄應設定 3 個 GIT_CONFIG 變數'
+            Assert-Equal '1' $mainSubSetting.Environment['GIT_CONFIG_COUNT']
+            Assert-Equal 'safe.directory' $mainSubSetting.Environment['GIT_CONFIG_KEY_0']
+            Assert-Equal $repo.Root.Replace('\', '/').ToLowerInvariant() ([string]$mainSubSetting.Environment['GIT_CONFIG_VALUE_0']).ToLowerInvariant() 'safe.directory 只指向 repository 根目錄，使用正斜線'
+            Assert-True (-not $mainSubSetting.Environment.ContainsKey('GIT_DIR')) '子目錄不得設 GIT_DIR'
+            # linked worktree 的子目錄：兩個唯讀範圍，指標檔 .git 在執行目錄之外，以 GIT_DIR 與 GIT_WORK_TREE 指定。
+            $wtSub = Join-Path $repo.Worktree 'sub'
+            $null = New-Item -ItemType Directory -Path $wtSub -Force
+            $wtSubSetting = Get-RunGitSandboxSetting -ExecutionRoot $wtSub
+            Assert-Equal (& $lower @($wtGitDir, $mainGit)) (& $lower $wtSubSetting.ReadRoots) 'linked worktree 的子目錄應回傳 git-dir 與 common-dir'
+            Assert-Equal 2 $wtSubSetting.Environment.Count 'linked worktree 的子目錄只設 GIT_DIR 與 GIT_WORK_TREE'
+            Assert-Equal $wtGitDir.ToLowerInvariant() ([string]$wtSubSetting.Environment['GIT_DIR']).ToLowerInvariant() 'GIT_DIR 指向 linked worktree 的 git-dir'
+            Assert-Equal $repo.Worktree.ToLowerInvariant() ([string]$wtSubSetting.Environment['GIT_WORK_TREE']).ToLowerInvariant() 'GIT_WORK_TREE 指向 worktree 根目錄'
+            # submodule 根目錄與其子目錄：開放 .git\modules\<name>，以 GIT_DIR 與 GIT_WORK_TREE 指定。
+            $superRoot = Join-Path $sBase 'super'
+            $null = New-Item -ItemType Directory -Path $superRoot -Force
+            $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('init', '-q', '-b', 'main')
+            $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', $repo.Root, 'subm')
+            $moduleGit = Join-Path $superRoot '.git\modules\subm'
+            $subRoot = Join-Path $superRoot 'subm'
+            $subSetting = Get-RunGitSandboxSetting -ExecutionRoot $subRoot
+            Assert-Equal @($moduleGit.ToLowerInvariant()) (& $lower $subSetting.ReadRoots) 'submodule 應開放 superproject 的 .git\modules\<name>'
+            Assert-Equal 2 $subSetting.Environment.Count 'submodule 只設 GIT_DIR 與 GIT_WORK_TREE'
+            Assert-Equal $moduleGit.ToLowerInvariant() ([string]$subSetting.Environment['GIT_DIR']).ToLowerInvariant()
+            Assert-Equal $subRoot.ToLowerInvariant() ([string]$subSetting.Environment['GIT_WORK_TREE']).ToLowerInvariant()
+            $subSub = Join-Path $subRoot 'inner'
+            $null = New-Item -ItemType Directory -Path $subSub -Force
+            $subSubSetting = Get-RunGitSandboxSetting -ExecutionRoot $subSub
+            Assert-Equal @($moduleGit.ToLowerInvariant()) (& $lower $subSubSetting.ReadRoots) 'submodule 的子目錄同樣開放 modules 目錄'
+            Assert-Equal $subRoot.ToLowerInvariant() ([string]$subSubSetting.Environment['GIT_WORK_TREE']).ToLowerInvariant() 'submodule 的子目錄以 submodule 根目錄為工作樹'
+            # 回指驗證失敗：空設定，不得有任何環境變數。
+            $tamper = New-TestGitRepository -Directory (New-TestDirectory -Name 'gitsetting-tamper') -WithWorktree
+            Assert-Equal 2 @((Get-RunGitSandboxSetting -ExecutionRoot $tamper.Worktree).ReadRoots).Count '回指檔未改前應有設定'
+            [IO.File]::WriteAllText((Join-Path $tamper.Root '.git\worktrees\wt\gitdir'), (Join-Path $sBase 'elsewhere\.git').Replace('\', '/') + "`n", (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
+            $tamperSub = Join-Path $tamper.Worktree 'sub'
+            $null = New-Item -ItemType Directory -Path $tamperSub -Force
+            $tampered = Get-RunGitSandboxSetting -ExecutionRoot $tamperSub
+            Assert-Equal 0 @($tampered.ReadRoots).Count 'linked worktree 的子目錄回指不符時唯讀範圍應為空'
+            Assert-Equal 0 $tampered.Environment.Count 'linked worktree 的子目錄回指不符時環境變數應為空'
+            # 路徑含單引號的子目錄：環境變數值不安全，整份設定清空。
+            $quoteDir = Join-Path $sBase "q'uote"
+            $null = New-Item -ItemType Directory -Path $quoteDir -Force
+            $quoteRepo = New-TestGitRepository -Directory $quoteDir
+            $quoteSub = Join-Path $quoteRepo.Root 'sub'
+            $null = New-Item -ItemType Directory -Path $quoteSub -Force
+            $quoted = Get-RunGitSandboxSetting -ExecutionRoot $quoteSub
+            Assert-Equal 0 @($quoted.ReadRoots).Count '含單引號的路徑，唯讀範圍應為空'
+            Assert-Equal 0 $quoted.Environment.Count '含單引號的路徑，環境變數應為空'
+            # 非 git 目錄與不存在的目錄：空設定，不拋例外。
+            $plainDir = Join-Path $sBase 'plain'
+            $null = New-Item -ItemType Directory -Path $plainDir -Force
+            foreach ($target in @($plainDir, (Join-Path $sBase 'absent'))) {
+                $plain = Get-RunGitSandboxSetting -ExecutionRoot $target
+                Assert-Equal 0 @($plain.ReadRoots).Count ($target + ' 唯讀範圍應為空')
+                Assert-Equal 0 $plain.Environment.Count ($target + ' 環境變數應為空')
+            }
+        }
+        Test-Case 'PERM-GIT-ENV Resolve-RunGitEnvironment：GIT_CONFIG_* 追加在既有索引之後（額外設定優先於父行程），既有筆數不合法或父行程已有 GIT_DIR、GIT_WORK_TREE 時整份不套用並警告' {
+            $keys = { param($Result) ,@($Result.Environment.Keys | Sort-Object) }
+            $safe = @{ GIT_CONFIG_COUNT = '1'; GIT_CONFIG_KEY_0 = 'safe.directory'; GIT_CONFIG_VALUE_0 = 'C:/repo' }
+            $dirs = @{ GIT_DIR = 'C:\repo\.git\modules\m'; GIT_WORK_TREE = 'C:\repo\m' }
+            # 沒有既有設定：索引 0、COUNT 為 1，無警告。
+            $fresh = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{}
+            Assert-Equal @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0') (& $keys $fresh)
+            Assert-Equal '1' $fresh.Environment['GIT_CONFIG_COUNT']
+            Assert-Equal 'safe.directory' $fresh.Environment['GIT_CONFIG_KEY_0']
+            Assert-Equal 'C:/repo' $fresh.Environment['GIT_CONFIG_VALUE_0']
+            Assert-Equal 0 @($fresh.Warning).Count
+            # 父行程已有 GIT_CONFIG_COUNT=1：新設定落在索引 1，COUNT 為 2，既有索引 0 不被覆寫。
+            $parentOne = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_COUNT = '1'; GIT_CONFIG_KEY_0 = 'core.autocrlf'; GIT_CONFIG_VALUE_0 = 'false' }
+            Assert-Equal @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1') (& $keys $parentOne)
+            Assert-Equal '2' $parentOne.Environment['GIT_CONFIG_COUNT']
+            Assert-Equal 'safe.directory' $parentOne.Environment['GIT_CONFIG_KEY_1']
+            Assert-Equal 'C:/repo' $parentOne.Environment['GIT_CONFIG_VALUE_1']
+            Assert-Equal 0 @($parentOne.Warning).Count
+            # 預定寫入的索引已有同名鍵：整份不套用並警告（既有索引 0 有效、索引 1 預存 KEY 或 VALUE 任一個）。
+            foreach ($occupied in @('GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1')) {
+                $parentOccupied = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_COUNT = '1'; GIT_CONFIG_KEY_0 = 'core.autocrlf'; GIT_CONFIG_VALUE_0 = 'false'; $occupied = 'pre-existing' }
+                Assert-Equal 0 $parentOccupied.Environment.Count ($occupied + ' 已存在時不得套用任何環境變數')
+                Assert-Equal 1 @($parentOccupied.Warning).Count ($occupied + ' 已存在時應有一則警告')
+                Assert-True ([string]$parentOccupied.Warning[0]).Contains($occupied) '警告應指出被占用的變數'
+                $extraOccupied = Resolve-RunGitEnvironment -Setting $safe -ExtraEnvironment @{ $occupied = 'pre-existing' } -ParentEnvironment @{ GIT_CONFIG_COUNT = '1'; GIT_CONFIG_KEY_0 = 'core.autocrlf'; GIT_CONFIG_VALUE_0 = 'false' }
+                Assert-Equal 0 $extraOccupied.Environment.Count ('額外設定的 ' + $occupied + ' 已存在時不得套用任何環境變數')
+            }
+            # 沒有既有 COUNT 時索引 0 被預存也算占用；預存的是更後面的索引（不在寫入範圍）時照常套用。
+            $zeroOccupied = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_KEY_0 = 'pre-existing' }
+            Assert-Equal 0 $zeroOccupied.Environment.Count 'GIT_CONFIG_KEY_0 已存在時不得套用'
+            $laterOccupied = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_COUNT = '1'; GIT_CONFIG_KEY_0 = 'core.autocrlf'; GIT_CONFIG_VALUE_0 = 'false'; GIT_CONFIG_KEY_2 = 'pre-existing' }
+            Assert-Equal '2' $laterOccupied.Environment['GIT_CONFIG_COUNT'] '寫入範圍之外的預存索引不影響套用'
+            # 鍵存在就算占用，值為空字串者也算：父行程沒有 COUNT 但有空字串的 VALUE_0，或額外設定含空字串的 KEY_0，都整份不套用並警告。
+            $emptyParent = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_VALUE_0 = '' }
+            Assert-Equal 0 $emptyParent.Environment.Count 'GIT_CONFIG_VALUE_0 為空字串時不得套用'
+            Assert-Equal 1 @($emptyParent.Warning).Count 'GIT_CONFIG_VALUE_0 為空字串時應有一則警告'
+            Assert-True ([string]$emptyParent.Warning[0]).Contains('GIT_CONFIG_VALUE_0') '警告應指出被占用的變數'
+            $emptyExtra = Resolve-RunGitEnvironment -Setting $safe -ExtraEnvironment @{ GIT_CONFIG_KEY_0 = '' } -ParentEnvironment @{}
+            Assert-Equal 0 $emptyExtra.Environment.Count '額外設定的 GIT_CONFIG_KEY_0 為空字串時不得套用'
+            Assert-Equal 1 @($emptyExtra.Warning).Count '額外設定的 GIT_CONFIG_KEY_0 為空字串時應有一則警告'
+            Assert-True ([string]$emptyExtra.Warning[0]).Contains('GIT_CONFIG_KEY_0') '警告應指出被占用的變數'
+            $parentThree = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_COUNT = '3' }
+            Assert-Equal '4' $parentThree.Environment['GIT_CONFIG_COUNT']
+            Assert-Equal 'safe.directory' $parentThree.Environment['GIT_CONFIG_KEY_3']
+            # 父行程為 0 筆等同未設定。
+            Assert-Equal 'safe.directory' (Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_COUNT = '0' }).Environment['GIT_CONFIG_KEY_0']
+            # 額外設定與父行程都有時，額外設定優先（子行程環境以額外設定覆蓋父行程）。
+            $extraWins = Resolve-RunGitEnvironment -Setting $safe -ExtraEnvironment @{ GIT_CONFIG_COUNT = '2' } -ParentEnvironment @{ GIT_CONFIG_COUNT = '5' }
+            Assert-Equal '3' $extraWins.Environment['GIT_CONFIG_COUNT']
+            Assert-Equal 'safe.directory' $extraWins.Environment['GIT_CONFIG_KEY_2']
+            # 既有筆數不是非負整數：整份不套用並警告。
+            foreach ($bad in @('abc', '-1', '1.5', '99999999999')) {
+                $invalid = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ GIT_CONFIG_COUNT = $bad }
+                Assert-Equal 0 $invalid.Environment.Count ('GIT_CONFIG_COUNT=' + $bad + ' 不得套用')
+                Assert-Equal 1 @($invalid.Warning).Count ('GIT_CONFIG_COUNT=' + $bad + ' 應有一則警告')
+            }
+            # GIT_DIR 與 GIT_WORK_TREE：無衝突時兩者都套用；父行程或額外設定已有其中任何一個時兩者都不套用。
+            $both = Resolve-RunGitEnvironment -Setting $dirs -ParentEnvironment @{}
+            Assert-Equal @('GIT_DIR', 'GIT_WORK_TREE') (& $keys $both)
+            Assert-Equal 0 @($both.Warning).Count
+            foreach ($existing in @('GIT_DIR', 'GIT_WORK_TREE')) {
+                $parentConflict = Resolve-RunGitEnvironment -Setting $dirs -ParentEnvironment @{ $existing = 'D:\other' }
+                Assert-Equal 0 $parentConflict.Environment.Count ('父行程已有 ' + $existing + ' 時不得套用任何一個')
+                Assert-Equal 1 @($parentConflict.Warning).Count
+                Assert-True ([string]$parentConflict.Warning[0]).Contains($existing) '警告應指出衝突的變數'
+                $extraConflict = Resolve-RunGitEnvironment -Setting $dirs -ExtraEnvironment @{ $existing = 'D:\other' } -ParentEnvironment @{}
+                Assert-Equal 0 $extraConflict.Environment.Count ('額外設定已有 ' + $existing + ' 時不得套用任何一個')
+            }
+            # 只含 safe.directory 的設定（主 checkout 子目錄）遇到父行程已有的 GIT_DIR 或 GIT_WORK_TREE 時同樣整份不套用。
+            foreach ($existing in @('GIT_DIR', 'GIT_WORK_TREE')) {
+                $safeConflict = Resolve-RunGitEnvironment -Setting $safe -ParentEnvironment @{ $existing = 'D:\other' }
+                Assert-Equal 0 $safeConflict.Environment.Count ('safe.directory 設定遇到父行程的 ' + $existing + ' 時不得套用')
+                Assert-Equal 1 @($safeConflict.Warning).Count
+            }
+            # 空設定與無關的父行程變數：不套用也不警告；GIT_DIR 設定不碰 GIT_CONFIG_COUNT。
+            $none = Resolve-RunGitEnvironment -Setting @{} -ParentEnvironment @{ GIT_DIR = 'D:\other' }
+            Assert-Equal 0 $none.Environment.Count
+            Assert-Equal 0 @($none.Warning).Count
+            $dirsWithConfig = Resolve-RunGitEnvironment -Setting $dirs -ParentEnvironment @{ GIT_CONFIG_COUNT = '2' }
+            Assert-Equal @('GIT_DIR', 'GIT_WORK_TREE') (& $keys $dirsWithConfig)
+            # 未提供 ParentEnvironment 時讀目前行程的環境變數。
+            $savedCount = [Environment]::GetEnvironmentVariable('GIT_CONFIG_COUNT')
+            try {
+                [Environment]::SetEnvironmentVariable('GIT_CONFIG_COUNT', '1')
+                $fromProcess = Resolve-RunGitEnvironment -Setting $safe
+                Assert-Equal '2' $fromProcess.Environment['GIT_CONFIG_COUNT']
+                Assert-Equal 'safe.directory' $fromProcess.Environment['GIT_CONFIG_KEY_1']
+            }
+            finally { [Environment]::SetEnvironmentVariable('GIT_CONFIG_COUNT', $savedCount) }
         }
         Test-Case 'EXEC-ARGS exec 引數順序與 --skip-git-repo-check' {
             $last = Join-Path $root 'last.md'

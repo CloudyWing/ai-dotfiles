@@ -118,6 +118,189 @@ function Get-RunProjectDocFile {
     return [string[]]@($files.ToArray())
 }
 
+function Get-RunGitSandboxSetting {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ExecutionRoot
+    )
+
+    # 沙盒內的 git 在下列三種執行目錄會失敗，入口在沙盒外解出所需的唯讀範圍與環境變數，由呼叫端併入權限計畫與子行程環境。
+    #   linked worktree 根目錄：.git 是指標檔，git-dir 與 common-dir 位於執行目錄之外，開放兩者為唯讀即可。
+    #   submodule：除了開放 .git\modules\<name>，沙盒還拒絕 git 依 core.worktree 做的 chdir，需以 GIT_DIR 與 GIT_WORK_TREE 明確指定，git 才不必 chdir。
+    #   repository 的子目錄：沙盒內找不到 repository，開放工作樹根目錄的 .git 後又因目錄擁有者不符被判為 dubious ownership，
+    #     以環境變數只對工作樹根目錄設定 safe.directory；只設 GIT_DIR 不可行，git 會把子目錄當成工作樹根，pathspec 與 HEAD:./path 都不對。
+    #   linked worktree 的子目錄：工作樹根目錄的 .git 指標檔在執行目錄之外，git 的目錄探索讀不到它，同 submodule 以 GIT_DIR 與 GIT_WORK_TREE 明確指定（不需 safe.directory）。
+    # 錨點是 git 回報的工作樹根目錄（show-toplevel），驗證都以錨點為準：
+    #   .git 是目錄：git-dir 必須就是 <錨點>\.git。
+    #   .git 是指標檔且 git-dir 等於 common-dir（submodule）：其 config 的 core.worktree 必須指回錨點。
+    #   .git 是指標檔且兩者不同（linked worktree）：git-dir 必須是 <common-dir>\worktrees\<name>，其 gitdir 回指檔必須指回 <錨點>\.git。
+    # 回指驗證的目的：.git 指標檔可指向任意目錄，只憑 git 解得出路徑會讓不相關 repository 的物件庫進入可讀範圍。
+    # 任何解析或驗證失敗（不是 git 工作目錄、git 不存在、結束碼非 0、執行目錄不在工作樹內、回指不符、探測出錯）都回傳空設定，不拋例外。
+    # 要加入的路徑是磁碟根目錄或含引號、控制字元時：只有唯讀範圍時剔除該路徑；同時有環境變數時整份設定改為空，避免只套用一半。
+    $separators = [char[]]@('\', '/')
+    $unsafePattern = "['`"\x00-\x1f]"
+    $normalize = { param([string]$Value) [IO.Path]::GetFullPath($Value).TrimEnd($separators) }
+    $sameFullPath = { param([string]$Left, [string]$Right) [string]::Equals((& $normalize $Left), (& $normalize $Right), [StringComparison]::OrdinalIgnoreCase) }
+    $emptySetting = { [pscustomobject]@{ ReadRoots = [string[]]@(); Environment = @{} } }
+    try {
+        $output = @(& git -C $ExecutionRoot rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir 2>$null)
+        if ($LASTEXITCODE -ne 0) { return (& $emptySetting) }
+        $paths = @($output | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($paths.Count -ne 3) { return (& $emptySetting) }
+        foreach ($path in $paths) { if (-not [IO.Path]::IsPathFullyQualified($path)) { return (& $emptySetting) } }
+        $anchor = & $normalize $paths[0]
+        $gitDir = & $normalize $paths[1]
+        $commonDir = & $normalize $paths[2]
+        $execution = & $normalize $ExecutionRoot
+        if (-not (Test-RunPathUnder -Path $execution -Root $anchor)) { return (& $emptySetting) }
+        $dotGit = Join-Path $anchor '.git'
+        $isSubmodule = $false
+        $isLinkedWorktree = $false
+        $candidates = @()
+        if (Test-Path -LiteralPath $dotGit -PathType Container) {
+            if (-not (& $sameFullPath $gitDir $dotGit) -or -not (& $sameFullPath $commonDir $dotGit)) { return (& $emptySetting) }
+            $candidates = @($dotGit)
+        }
+        elseif (Test-Path -LiteralPath $dotGit -PathType Leaf) {
+            if (& $sameFullPath $gitDir $commonDir) {
+                # submodule：git-dir 即 common-dir，其 config 的 core.worktree（相對路徑以 git-dir 為基準）必須指回錨點。
+                $configPath = Join-Path $gitDir 'config'
+                if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return (& $emptySetting) }
+                $workTree = @(& git config --file $configPath --get core.worktree 2>$null)
+                if ($LASTEXITCODE -ne 0 -or $workTree.Count -eq 0) { return (& $emptySetting) }
+                $workTreeText = ([string]$workTree[-1]).Trim()
+                if ([string]::IsNullOrWhiteSpace($workTreeText)) { return (& $emptySetting) }
+                if (-not [IO.Path]::IsPathFullyQualified($workTreeText)) { $workTreeText = [IO.Path]::Combine($gitDir, $workTreeText) }
+                if (-not (& $sameFullPath $workTreeText $anchor)) { return (& $emptySetting) }
+                $isSubmodule = $true
+            }
+            else {
+                # linked worktree：git-dir 必須是 <common-dir>\worktrees\<name>，且其 gitdir 回指檔必須指回 <錨點>\.git。
+                $worktreesDir = Split-Path -Path $gitDir -Parent
+                if ([string]::IsNullOrEmpty($worktreesDir) -or -not [string]::Equals((Split-Path -Path $worktreesDir -Leaf), 'worktrees', [StringComparison]::OrdinalIgnoreCase)) { return (& $emptySetting) }
+                $worktreesParent = Split-Path -Path $worktreesDir -Parent
+                if ([string]::IsNullOrEmpty($worktreesParent) -or -not (& $sameFullPath $worktreesParent $commonDir)) { return (& $emptySetting) }
+                $backRefPath = Join-Path $gitDir 'gitdir'
+                if (-not (Test-Path -LiteralPath $backRefPath -PathType Leaf)) { return (& $emptySetting) }
+                $backRef = ([string](Get-Content -LiteralPath $backRefPath -Raw -Encoding UTF8)).Trim()
+                if ([string]::IsNullOrWhiteSpace($backRef)) { return (& $emptySetting) }
+                if (-not [IO.Path]::IsPathFullyQualified($backRef)) { $backRef = [IO.Path]::Combine($gitDir, $backRef) }
+                if (-not (& $sameFullPath $backRef $dotGit)) { return (& $emptySetting) }
+                $isLinkedWorktree = $true
+            }
+            $candidates = @($gitDir, $commonDir)
+        }
+        else { return (& $emptySetting) }
+
+        $environment = @{}
+        if ($isSubmodule) {
+            $environment['GIT_DIR'] = $gitDir
+            $environment['GIT_WORK_TREE'] = $anchor
+        }
+        elseif (-not (& $sameFullPath $anchor $execution)) {
+            if ($isLinkedWorktree) {
+                $environment['GIT_DIR'] = $gitDir
+                $environment['GIT_WORK_TREE'] = $anchor
+            }
+            else {
+                $environment['GIT_CONFIG_COUNT'] = '1'
+                $environment['GIT_CONFIG_KEY_0'] = 'safe.directory'
+                $environment['GIT_CONFIG_VALUE_0'] = $anchor.Replace('\', '/')
+            }
+        }
+        foreach ($name in @($environment.Keys)) {
+            if (([string]$environment[$name]) -match $unsafePattern) { return (& $emptySetting) }
+        }
+
+        $result = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($full in $candidates) {
+            # 與 Get-RunPermissionPlan 的拒絕規則一致：磁碟根目錄、含引號或控制字元的路徑剔除，避免權限計畫因此拋錯而中止派工。
+            if ($full.Length -le 2 -or $full -match $unsafePattern) {
+                if ($environment.Count -gt 0) { return (& $emptySetting) }
+                continue
+            }
+            if (Test-RunPathUnder -Path $full -Root $execution) { continue }
+            if (@($result | Where-Object { [string]::Equals($_, $full, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) { $result.Add($full) }
+        }
+        return [pscustomobject]@{ ReadRoots = [string[]]@($result.ToArray()); Environment = $environment }
+    }
+    catch { return (& $emptySetting) }
+}
+
+function Resolve-RunGitEnvironment {
+    [CmdletBinding()]
+    param(
+        # Get-RunGitSandboxSetting 的 Environment。
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [hashtable]$Setting,
+
+        # 已決定要傳給 Codex 行程的額外環境變數（可能已含同名鍵）。
+        [hashtable]$ExtraEnvironment = @{},
+
+        # 父行程環境變數；未提供時讀取目前行程。測試用。
+        [hashtable]$ParentEnvironment
+    )
+
+    # 把 git 沙盒設定的環境變數併入子行程環境，回傳實際要套用的鍵值與警告。純函式，不寫入任何環境。
+    #   GIT_DIR、GIT_WORK_TREE：父行程或額外設定已有其中任何一個時，不論 Setting 含哪些變數，整份都不套用（只套一半會讓 git 指向錯的 repository），並警告。
+    #   GIT_CONFIG_COUNT：追加而非覆寫。既有筆數 n（額外設定優先於父行程；未設為 0）之後接新項目，COUNT 設為 n+保留筆數；筆數不是非負整數時整份不套用，並警告。
+    #     預定寫入的索引（n 到 n+保留筆數-1）已有 GIT_CONFIG_KEY_k 或 GIT_CONFIG_VALUE_k 時，整份同樣不套用並警告，避免覆寫既有設定；鍵存在就算占用，值為空字串者也算。
+    $applied = @{}
+    $warnings = New-Object 'System.Collections.Generic.List[string]'
+    $readValue = {
+        param([string]$Name)
+        if ($ExtraEnvironment.ContainsKey($Name)) { return [string]$ExtraEnvironment[$Name] }
+        if ($null -ne $ParentEnvironment) {
+            if ($ParentEnvironment.ContainsKey($Name)) { return [string]$ParentEnvironment[$Name] }
+            return $null
+        }
+        return [Environment]::GetEnvironmentVariable($Name)
+    }
+    if ($Setting.Count -eq 0) { return [pscustomobject]@{ Environment = @{}; Warning = [string[]]@() } }
+    $conflicts = @(@('GIT_DIR', 'GIT_WORK_TREE') | Where-Object { -not [string]::IsNullOrEmpty((& $readValue $_)) })
+    if ($conflicts.Count -gt 0) {
+        $warnings.Add('環境變數 ' + ($conflicts -join '、') + ' 已存在，不覆寫也不套用 git 沙盒的環境變數，沙盒內的 git 命令可能失敗')
+        return [pscustomobject]@{ Environment = @{}; Warning = [string[]]@($warnings.ToArray()) }
+    }
+    foreach ($name in @('GIT_DIR', 'GIT_WORK_TREE')) {
+        if ($Setting.ContainsKey($name)) { $applied[$name] = [string]$Setting[$name] }
+    }
+    if ($Setting.ContainsKey('GIT_CONFIG_COUNT')) {
+        $settingCountText = [string]$Setting['GIT_CONFIG_COUNT']
+        $settingCount = 0
+        if ($settingCountText -cnotmatch '^[0-9]{1,6}$' -or -not [int]::TryParse($settingCountText, [ref]$settingCount) -or $settingCount -lt 1) {
+            $warnings.Add('git 沙盒設定的 GIT_CONFIG_COUNT 不合法，不套用 git 沙盒的環境變數，沙盒內的 git 命令可能失敗')
+            return [pscustomobject]@{ Environment = @{}; Warning = [string[]]@($warnings.ToArray()) }
+        }
+        $existingText = (& $readValue 'GIT_CONFIG_COUNT')
+        $existing = 0
+        if (-not [string]::IsNullOrWhiteSpace($existingText)) {
+            $existingText = $existingText.Trim()
+            if ($existingText -cnotmatch '^[0-9]{1,6}$' -or -not [int]::TryParse($existingText, [ref]$existing)) {
+                $warnings.Add('既有的 GIT_CONFIG_COUNT 不是非負整數，不覆寫也不套用 git 沙盒的環境變數，沙盒內的 git 命令可能失敗')
+                return [pscustomobject]@{ Environment = @{}; Warning = [string[]]@($warnings.ToArray()) }
+            }
+        }
+        for ($i = 0; $i -lt $settingCount; $i++) {
+            foreach ($prefix in @('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_')) {
+                $occupiedName = $prefix + ($existing + $i)
+                if ($null -ne (& $readValue $occupiedName)) {
+                    $warnings.Add('環境變數 ' + $occupiedName + ' 已存在，不覆寫也不套用 git 沙盒的環境變數，沙盒內的 git 命令可能失敗')
+                    return [pscustomobject]@{ Environment = @{}; Warning = [string[]]@($warnings.ToArray()) }
+                }
+            }
+        }
+        for ($i = 0; $i -lt $settingCount; $i++) {
+            $applied['GIT_CONFIG_KEY_' + ($existing + $i)] = [string]$Setting['GIT_CONFIG_KEY_' + $i]
+            $applied['GIT_CONFIG_VALUE_' + ($existing + $i)] = [string]$Setting['GIT_CONFIG_VALUE_' + $i]
+        }
+        $applied['GIT_CONFIG_COUNT'] = [string]($existing + $settingCount)
+    }
+    return [pscustomobject]@{ Environment = $applied; Warning = [string[]]@($warnings.ToArray()) }
+}
+
 function Get-RunGitMetadataReadRoot {
     [CmdletBinding()]
     param(
@@ -125,57 +308,8 @@ function Get-RunGitMetadataReadRoot {
         [string]$ExecutionRoot
     )
 
-    # 執行目錄是 linked worktree 或 submodule 時，.git 只是指標檔，git-dir 與 common-dir 位於執行目錄之外，沙盒內的 git 讀不到而失敗。
-    # 在沙盒外以 git 解出這兩個目錄，驗證它們確實回指執行目錄後，只回傳不在執行目錄之下者，供呼叫端以唯讀加入可讀範圍。
-    # 任何解析或驗證失敗（不是 git 工作目錄、git 不存在、結束碼非 0、回指不符、路徑含引號或控制字元、探測出錯）都回傳空陣列，不拋例外。
-    # 執行目錄下的 .git 不是指標檔時（主 checkout 或 repository 的子目錄）不解析：前者不需要，後者在沙盒內仍找不到 repository，開放只會多暴露整個物件庫。
-    # 回指驗證的目的：.git 指標檔可指向任意目錄，只憑 git 解得出路徑會讓不相關 repository 的物件庫進入可讀範圍。
-    $separators = [char[]]@('\', '/')
-    $normalize = { param([string]$Value) [IO.Path]::GetFullPath($Value).TrimEnd($separators) }
-    $sameFullPath = { param([string]$Left, [string]$Right) [string]::Equals((& $normalize $Left), (& $normalize $Right), [StringComparison]::OrdinalIgnoreCase) }
-    $result = New-Object 'System.Collections.Generic.List[string]'
-    try {
-        if (-not (Test-Path -LiteralPath (Join-Path $ExecutionRoot '.git') -PathType Leaf)) { return [string[]]@() }
-        $output = @(& git -C $ExecutionRoot rev-parse --path-format=absolute --git-dir --git-common-dir 2>$null)
-        if ($LASTEXITCODE -ne 0) { return [string[]]@() }
-        $paths = @($output | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-        if ($paths.Count -ne 2 -or -not [IO.Path]::IsPathFullyQualified($paths[0]) -or -not [IO.Path]::IsPathFullyQualified($paths[1])) { return [string[]]@() }
-        $gitDir = & $normalize $paths[0]
-        $commonDir = & $normalize $paths[1]
-        $execution = & $normalize $ExecutionRoot
-        if (& $sameFullPath $gitDir $commonDir) {
-            # submodule：git-dir 即 common-dir，其 config 的 core.worktree（相對路徑以 git-dir 為基準）必須指回執行目錄。
-            $configPath = Join-Path $gitDir 'config'
-            if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return [string[]]@() }
-            $workTree = @(& git config --file $configPath --get core.worktree 2>$null)
-            if ($LASTEXITCODE -ne 0 -or $workTree.Count -eq 0) { return [string[]]@() }
-            $workTreeText = ([string]$workTree[-1]).Trim()
-            if ([string]::IsNullOrWhiteSpace($workTreeText)) { return [string[]]@() }
-            if (-not [IO.Path]::IsPathFullyQualified($workTreeText)) { $workTreeText = [IO.Path]::Combine($gitDir, $workTreeText) }
-            if (-not (& $sameFullPath $workTreeText $execution)) { return [string[]]@() }
-        }
-        else {
-            # linked worktree：git-dir 必須是 <common-dir>\worktrees\<name>，且其 gitdir 回指檔必須指回 <執行目錄>\.git。
-            $worktreesDir = Split-Path -Path $gitDir -Parent
-            if ([string]::IsNullOrEmpty($worktreesDir) -or -not [string]::Equals((Split-Path -Path $worktreesDir -Leaf), 'worktrees', [StringComparison]::OrdinalIgnoreCase)) { return [string[]]@() }
-            $worktreesParent = Split-Path -Path $worktreesDir -Parent
-            if ([string]::IsNullOrEmpty($worktreesParent) -or -not (& $sameFullPath $worktreesParent $commonDir)) { return [string[]]@() }
-            $backRefPath = Join-Path $gitDir 'gitdir'
-            if (-not (Test-Path -LiteralPath $backRefPath -PathType Leaf)) { return [string[]]@() }
-            $backRef = ([string](Get-Content -LiteralPath $backRefPath -Raw -Encoding UTF8)).Trim()
-            if ([string]::IsNullOrWhiteSpace($backRef)) { return [string[]]@() }
-            if (-not [IO.Path]::IsPathFullyQualified($backRef)) { $backRef = [IO.Path]::Combine($gitDir, $backRef) }
-            if (-not (& $sameFullPath $backRef (Join-Path $execution '.git'))) { return [string[]]@() }
-        }
-        foreach ($full in @($gitDir, $commonDir)) {
-            # 與 Get-RunPermissionPlan 的拒絕規則一致：磁碟根目錄、含引號或控制字元的路徑剔除，避免權限計畫因此拋錯而中止派工。
-            if ($full.Length -le 2 -or $full -match "['`"\x00-\x1f]") { continue }
-            if (Test-RunPathUnder -Path $full -Root $execution) { continue }
-            if (@($result | Where-Object { [string]::Equals($_, $full, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) { $result.Add($full) }
-        }
-    }
-    catch { return [string[]]@() }
-    return [string[]]@($result.ToArray())
+    # Get-RunGitSandboxSetting 的唯讀範圍部分；失敗時回傳空陣列，不拋例外。
+    return [string[]]@((Get-RunGitSandboxSetting -ExecutionRoot $ExecutionRoot).ReadRoots)
 }
 
 function Get-RunPermissionPlan {

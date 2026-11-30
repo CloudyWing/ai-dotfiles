@@ -303,6 +303,41 @@ try {
         }
     }
 
+    Test-Case 'E2E-PROMPT-GIT-ENV 環境已設定 GIT_DIR 時 prompt 多一行 git 環境說明（含 --git-dir 與 --work-tree 的明確指定寫法），沒有設定或未傳入旗標時不輸出' {
+        $envPrompt = New-EntryEnvironment -Name 'prompt-git-env'
+        $orderPrompt = New-OrderFile -Environment $envPrompt
+        $texts = & {
+            foreach ($module in @('10-order.ps1', '45-profile-sync.ps1', '70-run.ps1')) { . (Join-Path $moduleRoot $module) }
+            $order = Read-RunDispatchFile -Path $orderPrompt
+            $outDir = Join-Path $envPrompt.ReportRoot 'runs\x'
+            $reportFile = Join-Path $outDir 'r.md'
+            [pscustomobject]@{
+                With = New-RunPrompt -Order $order -OutputDirectory $outDir -ReportPath $reportFile -ReviewerLine 'Codex review' -WorktreeInventoryPath '' -GitDirApplied $true
+                Without = New-RunPrompt -Order $order -OutputDirectory $outDir -ReportPath $reportFile -ReviewerLine 'Codex review' -WorktreeInventoryPath '' -GitDirApplied $false
+                Default = New-RunPrompt -Order $order -OutputDirectory $outDir -ReportPath $reportFile -ReviewerLine 'Codex review' -WorktreeInventoryPath ''
+            }
+        }
+        $withLines = @($texts.With -split "`n" | Where-Object { $_.StartsWith('git 環境：', [StringComparison]::Ordinal) })
+        Assert-Equal 1 $withLines.Count 'GIT_DIR 已設定時應恰有一行 git 環境說明'
+        foreach ($expected in @('GIT_DIR', 'GIT_WORK_TREE', 'git -C <目錄>', '巢狀 repository', '--git-dir=<git 目錄>', '--work-tree=<工作樹目錄>')) {
+            Assert-True $withLines[0].Contains($expected) ('git 環境說明缺少：' + $expected)
+        }
+        Assert-Equal 0 @($texts.Without -split "`n" | Where-Object { $_.StartsWith('git 環境：', [StringComparison]::Ordinal) }).Count '未設定 GIT_DIR 時不得輸出該行'
+        Assert-Equal $texts.Without $texts.Default '未傳旗標時的 prompt 與旗標為 false 相同'
+        Assert-Equal ($texts.Without.Length + $withLines[0].Length + 1) $texts.With.Length '設定 GIT_DIR 時只多這一行'
+    }
+    Test-Case 'E2E-GIT-POINTER-WARNING linked worktree 的 .git 指標檔存在但回指驗證失敗（設定為空）時，stderr 一律印警告，派工照常進行' {
+        $envPointer = New-EntryEnvironment -Name 'pointer-warning'
+        Set-Scenario -Environment $envPointer -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $backRef = Join-Path $envPointer.Repo.Root '.git\worktrees\wt\gitdir'
+        Assert-True (Test-Path -LiteralPath $backRef -PathType Leaf) '前置條件：回指檔存在'
+        [IO.File]::WriteAllText($backRef, (Join-Path $envPointer.Base 'elsewhere\.git').Replace('\', '/') + "`n", (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
+        $runPointer = Invoke-Entry -Environment $envPointer -OrderPath (New-OrderFile -Environment $envPointer)
+        Assert-Success $runPointer
+        Assert-True $runPointer.Stderr.Contains('.git 是指標檔') ('stderr 缺指標檔警告：' + $runPointer.Stderr)
+        Assert-Equal 1 @(@((Get-Call -Environment $envPointer) | Where-Object { $_.subcommand -ceq 'exec' })).Count 'Codex 應照常啟動'
+    }
+
     # ---------- linked worktree 沒有 .local\machine.json ----------
     Test-Case 'E2E-LINKED-WORKTREE 入口位於沒有 machine.json 的 linked worktree 時，從主 checkout 選得到帳號' {
         $e2 = New-EntryEnvironment -Name 'linked'
