@@ -209,6 +209,7 @@ Oracle 只有在比對的兩邊都是 `CHAR`、`NCHAR`、文字常值或 `USER` 
 
 - **禁止 `SELECT *`**：必須明確列出所需欄位，減少 I/O 開銷並避免結構變更時的隱性問題。
 - **例外**：`EXISTS (SELECT 1 FROM ...)` 中的子查詢允許使用 `SELECT 1`。
+- **取每組一筆的排序鍵**：以 `ROW_NUMBER()` 等視窗函式取每組最新或最大的一筆時，`ORDER BY` 必須唯一。排序欄位不唯一時補主鍵當次排序，例如 `ORDER BY CreateDate DESC, LogId DESC`，否則同值時取到哪一筆不固定。
 
 ### 分頁查詢
 
@@ -297,7 +298,7 @@ db.Table.Where(x => x.Time >= input.StartTime && x.Time < input.EndTime);
 | `LEN(x)` | `LENGTH(x)` | 字串長度；`LEN` 不計尾端空白，`LENGTH` 會計入，需要相同結果時用 `CASE WHEN x IS NULL THEN NULL ELSE NVL(LENGTH(RTRIM(x)), 0) END`（全空白字串經 `RTRIM` 後為 NULL；Oracle 的 `''` 即 NULL，原值為 `''` 時結果為 NULL） |
 | `CHARINDEX(sub, x)` | `INSTR(x, sub)` | 子字串位置，注意參數順序相反 |
 | `SUBSTRING(x, s, l)` | `SUBSTR(x, s, l)` | 擷取子字串 |
-| `a + b`（字串） | `a || b` | 字串串接；Oracle 的 `+` 用於數值與日期算術，不能串接字串 |
+| `a + b`（字串） | `a \|\| b` | 字串串接；Oracle 的 `+` 用於數值與日期算術，不能串接字串。`\|\|` 遇到 NULL 回傳另一邊的值，與 `+` 得到 NULL 不同，見 references/oracle.md「語意陷阱」 |
 | `SELECT TOP n ...` | `... FETCH FIRST n ROWS ONLY` | 限制筆數（版本門檻見 references/oracle.md） |
 | `VARCHAR` / `INT` | `VARCHAR2` / `NUMBER(p, 0)` | 常用型別；Oracle 也接受 `VARCHAR`、`INT`，字串一律寫 `VARCHAR2`，整數寫 `NUMBER(p, 0)` |
 

@@ -98,6 +98,8 @@ WHERE KEYWORD = UPPER(:word);
 - **空字串等於 NULL**：Oracle 中 `''` 即 NULL，`col = ''` 的結果為 UNKNOWN，`WHERE` 條件永遠不成立，套上 `NOT` 仍為 UNKNOWN。判斷空值一律用 `IS NULL`。`NVL(col, '') = ''` 同樣為 UNKNOWN（`''` 是 NULL，`NVL` 的預設值也成 NULL）。
 - **DML 不自動提交**：Oracle 的 `INSERT` / `UPDATE` / `DELETE` 執行後需顯式 `COMMIT` 才生效，SQL Server 預設為 autocommit。缺少 `COMMIT` 時，連線結束後變更是否保留由用戶端決定。SQL*Plus 正常結束時預設提交，程序異常中止或用戶端未提交就關閉連線時回滾。程式碼一律明確 `COMMIT` 或 `ROLLBACK`，不依賴連線結束的行為。
 - **`ROWNUM` 在 `ORDER BY` 之前套用**：`SELECT * FROM Orders WHERE ROWNUM <= 10 ORDER BY OrderDate` 先取任意 10 筆再排序，不是排序後的前 10 筆。要取排序後的前 N 筆，先在子查詢排序再於外層套 `ROWNUM`，或改用 `FETCH FIRST n ROWS ONLY`。
+- **`DESC` 排序時 NULL 排在最前面**：Oracle 預設 `ASC` 為 `NULLS LAST`、`DESC` 為 `NULLS FIRST`；SQL Server 把 NULL 視為最小值，`DESC` 時排在最後。以 `ROW_NUMBER() OVER (... ORDER BY col DESC)` 取每組最新一筆而 `col` 可為 NULL 時，會取到 NULL 那一筆，需要時加 `NULLS LAST`。
+- **`||` 遇到 NULL 回傳另一邊的值**：`'D' || NULL` 的結果是 `'D'`；SQL Server 的 `+` 串接在預設設定下遇到 NULL 得到 NULL。以串接結果做比對或 JOIN 時，NULL 欄位會對到只有另一邊內容的值。
 - **日期字串隱式轉換依賴 NLS**：`WHERE OrderDate >= '2024-01-01'` 依賴工作階段（session）的 `NLS_DATE_FORMAT`，不同環境結果不同。明確使用 `TO_DATE('2024-01-01', 'YYYY-MM-DD')` 或 `DATE '2024-01-01'` 字面值。
 
 ## 開發機版本查詢
