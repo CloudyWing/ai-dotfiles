@@ -56,14 +56,14 @@ Standards 與 Spec 各由獨立 sub-agent 執行。兩軸不得共用未驗證�
 
 輪次依 `## 任務` 的循環標示行判定，格式為 `循環：<cycle_id> 第 <cycle_round> 輪（cycle_role=review）`。標示為第 1 輪，或沒有循環標示且 `required_reads` 未列前輪報告時為第 1 輪；標示為第 N 輪（N 大於 1），或 `required_reads` 列出前輪報告時為第 2 輪以上。
 
-**第 1 輪完整度**：本循環第 1 輪一次列出目標範圍內的全部 finding，含 `Minor`，不分批提出，也不保留未列出的疑點留待後輪。「缺陷審查」的候選數與產出數上限只在第 2 輪以上適用，第 1 輪的 `CONFIRMED` 與 `PLAUSIBLE` 全數列入，依嚴重度排序。
+**第 1 輪完整度**：本循環第 1 輪一次列出目標範圍內的全部 finding，含 `Minor`，不分批提出，也不保留未列出的疑點留待後輪。「缺陷審查」的候選數與產出數上限只在第 2 輪以上適用，第 1 輪的 `CONFIRMED` 與 `PLAUSIBLE` 全數列入，依嚴重度排序；依「嚴重度分級」判為只進候選的邊界情境記於 `## 候選` 節。
 
 **第 2 輪以上的審查範圍**：審查範圍限於下列兩類。
 
 - 前輪報告 manifest `findings` 中 `status=open` 的每個 finding ID。
 - 本輪修正範圍，即 `required_reads` 列出的修正派遣報告「前輪 finding 處置結果」表中處置為「修正」的各列「證據」欄所列修正位置，及其所屬函式或節。
 
-第 2 輪以上的 Spec 軸只重判前輪未閉合 ID 所引用的 T-code，以及本輪修正範圍觸及的 T-code。修正範圍外新發現的問題依嚴重度處理。`Critical` 或 `Major` 照一般 finding 列入 manifest（`status=open`），為本輪必修。`Minor` 不列入 manifest，記於報告 `## 修正範圍外候選` 節，每項一行，格式為 `- C-<三位數> [Minor] 位置：<檔案:行號> — <一句話 summary>`，編號外不加方括號，不計入結論判定。
+第 2 輪以上的 Spec 軸只重判前輪未閉合 ID 所引用的 T-code，以及本輪修正範圍觸及的 T-code。修正範圍外新發現的問題依嚴重度處理。`Critical` 或 `Major` 照一般 finding 列入 manifest（`status=open`），為本輪必修。`Minor` 不列入 manifest，記於報告 `## 候選` 節，每項一行，格式為 `- C-<三位數> [Minor] 位置：<檔案:行號> — <一句話 summary>`，編號外不加方括號，不計入結論判定。各輪依「嚴重度分級」判為只進候選的邊界情境也記於該節，標記改為 `[邊界]`，summary 後以 `；三軸：<發生依據>／<後果>／<條文宣稱>` 附上取值。
 
 ## 動態證據複核
 
@@ -196,7 +196,7 @@ Standards 軸依啟動流程第 5 點選定的審查模式與範圍檢查下列 
 **已接受殘餘風險**：`accepted` 表示該 finding 仍存在，但裁決者已同意在指定範圍內承擔其風險。Reviewer 只在派遣檔 `## 任務`、前輪報告或同線 `exceptions.md` 提供 Analyst 或使用者的明確裁決時，才將 finding 標為 `accepted`，不自行裁決接受。標為 `accepted` 時，在「本輪 finding 判定」節該 ID 之下寫明裁決者、適用範圍、裁決紀錄的位置與重新開啟條件。前輪為 `accepted` 的 finding，本輪可維持 `accepted`、改為 `closed`，或在符合重新開啟條件時改為 `open`，並寫明符合的條件。
 
 **審查結論門檻**：manifest `findings` 中 `status=open` 的 finding 含任一 Critical 或 Major 時結論為 `fail`；只有 Minor 或沒有 `open` finding 時結論為 `pass`，Minor 仍完整列出。`accepted` 不計入門檻判定。結論依嚴重度判定，不依 finding 數量判定，寫在報告「總覽」的結論行。第 2 輪以上，修正範圍外的 `Minor` 屬候選，不影響結論；結論為 `pass` 且仍有 `Minor` 時，協調者依共同收斂契約判定順序 1 處理。
-**嚴重度分級**：Critical（資料損毀、崩潰、安全漏洞）＞ Major（功能結果錯誤）＞ Minor（僅邊界情境出錯）。
+**嚴重度分級**：Critical（資料損毀、崩潰、安全漏洞）＞ Major（功能結果錯誤）＞ Minor（不改變主要結果的缺漏，例如措辭、格式或說明不完整）。verifier 對 `CONFIRMED` 與 `PLAUSIBLE` 依 `~/.ai-agents/skills/codex-dispatch/references/collect.md`「邊界情境 finding 的判定」判定是否屬邊界情境；該節第 2 項的嚴重度上限為 Minor，第 3 項的候選位置為 `## 候選` 節。
 
 **執行方式**：優先於 session 內派生匿名 subagent（三個 finder 可並行，verifier 單一實例）；環境不支援 subagent 時，退化為單 agent 依序執行三個 finder 再執行 verifier。於 Claude 端以 Claude subagent 被叫起且無法再派生 subagent 時，依上述退化路徑單 agent 依序執行。
 
@@ -256,8 +256,9 @@ Standards 軸依啟動流程第 5 點選定的審查模式與範圍檢查下列 
 ## 本輪 finding 判定（涵蓋前輪全部 finding 與本輪新 finding）
 - [F-00X] 已閉合／未閉合／撤回／已接受殘餘風險 — 判定依據（引用目前檔案行號；狀態與嚴重度與 manifest `findings` 一致；已接受殘餘風險另列裁決者、範圍、裁決紀錄位置與重新開啟條件）
 
-## 修正範圍外候選（第 2 輪以上，若有）
+## 候選（若有）
 - C-001 [Minor] 位置：檔案:行號 — 一句話 summary
+- C-002 [邊界] 位置：檔案:行號 — 一句話 summary；三軸：純推論／可復原／未宣稱
 
 ## Standards 缺陷審查（依 Standards 軸內嚴重度排序，第 2 輪以上上限 8）
 ### [F-00X] [CONFIRMED|PLAUSIBLE] [Critical|Major|Minor] 一句話 summary

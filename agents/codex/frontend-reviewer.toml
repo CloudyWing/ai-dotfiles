@@ -47,6 +47,8 @@ developer_instructions = """
 | Warning | 違反規範、可維護性風險、潛在效能問題 |
 | Info | 風格建議 |
 
+邊界情境 finding 依 `~/.ai-agents/skills/codex-dispatch/references/collect.md`「邊界情境 finding 的判定」判定；該節第 2 項的嚴重度上限為 Warning；第 3 項不給 finding ID，記於報告 `## 候選（若有）` 節，格式同 `reviewer.toml` 的同名節，不計入 manifest 與結論。
+
 ## 產出
 
 報告寫入派遣 prompt 的 `報告檔:` 路徑，寫入範圍只有「輸出目錄」。報告檔已存在時直接覆寫，不備份。不寫同線 `frontend-reviewer-report.md` 與 `exceptions.md`，兩者由主 Agent 回收後處理，例外回報寫在報告的 `## 例外回報` 節。

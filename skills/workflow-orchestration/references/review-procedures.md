@@ -71,6 +71,7 @@ Reviewer 派遣檔依下列規格標示審查循環，循環術語見 `convergen
 - `修正`：本輪修正該 ID。
 - `延後`：本輪不修，協調者在同線 `cost-ledger.md` 追加 `候選` 列。只有 `Minor` 可延後。
 - `接受`：取得條件同 `reviewer.toml`「已接受殘餘風險」，必須附 Analyst 或使用者的裁決位置。`Critical` 與 `Major` 的處置只可為 `修正` 或 `接受`。
+- 邊界情境 finding（判定見 `codex-dispatch` skill `references/collect.md`「邊界情境 finding 的判定」）：依該節第 2 項列入的 finding，`修正` 的做法是縮小條文宣稱的範圍，並把未涵蓋的情境寫成已知限制，由協調者決定，列入結案報告「已自行處理」。依該節第 1 項列入的照一般修正。邊界情境的 `Critical` 或 `Major` 處置為 `接受` 時，裁決須來自使用者。
 
 執行端不改變處置欄的值，並在回報（Workflow 為 `implement-closure-report.md`，單一工作為 `Support Engineer` 的回報）加入下列結果表。「結果」欄限 `已修正`、`依派生處置未動`、`依裁決未動`、`受阻`；`受阻` 在證據欄寫原因。
 
