@@ -280,6 +280,15 @@ try {
         Assert-True (Test-RunFailoverEligible -Evidence ([pscustomobject]@{ rejection_kind = 'rate-limited'; item_event_count = 0 }))
         Assert-True (-not (Test-RunFailoverEligible -Evidence ([pscustomobject]@{ rejection_kind = 'rate-limited'; item_event_count = 1 })))
     }
+    Test-Case 'RETRY-AFTER-PROGRESS 已有進度後只有帳號層級拒絕（usage-limit、unauthorized）換帳號整筆重跑，test 不換' {
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence $null -TaskType 'review'))
+        Assert-True (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'usage-limit'; item_event_count = 105 }) -TaskType 'review')
+        Assert-True (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'unauthorized'; item_event_count = 3 }) -TaskType 'advise')
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'usage-limit'; item_event_count = 0 }) -TaskType 'review')) '零進度由換帳號資格處理'
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'rate-limited'; item_event_count = 2 }) -TaskType 'review'))
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'model-not-supported'; item_event_count = 2 }) -TaskType 'review'))
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'usage-limit'; item_event_count = 2 }) -TaskType 'test')) 'test 已操作過受測對象'
+    }
 }
 finally {
     $exitCode = Complete-TestRun

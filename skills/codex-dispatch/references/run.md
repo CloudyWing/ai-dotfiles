@@ -79,7 +79,7 @@
 | 結束碼 | `status` | 意義 | 處置 |
 | --- | --- | --- | --- |
 | 0 | `success` | Codex 正常結束且報告存在 | 進入「回收」。`error` 非空時表示健康狀態檔寫入失敗，不影響本次結果，把訊息回報使用者 |
-| 1 | `failed` 或 `rejected` | 執行失敗（含逾時，執行紀錄的 `failure_reason` 為 `timeout`），或服務端拒絕時已有進度 | 讀 `final.stderr_path` 與 `final.events_path` 判斷原因後整筆重跑 |
+| 1 | `failed` 或 `rejected` | 執行失敗（含逾時，執行紀錄的 `failure_reason` 為 `timeout`），或服務端拒絕時已有進度且入口不換帳號（見「帳號」） | 讀 `final.stderr_path` 與 `final.events_path` 判斷原因後整筆重跑 |
 | 1 | `stopped`，或沒有 JSON 輸出 | 執行紀錄或成本列寫入失敗，或入口發生未預期的錯誤 | 讀 stderr 的錯誤訊息；報告若已產生仍保留在輸出目錄，排除原因後重跑 |
 | 2 | `stopped` | 派遣檔無效或引用的路徑不合格 | 依 `error.details` 列出的每個路徑與原因修正派遣檔 |
 | 2 | `stopped` | `error.code` 為 `CodexProfileDrift`：實際要使用的帳號的檔位設定檔與主 checkout 的產生檔不一致（內容不同或連結指向他處），或產生檔與登錄表不一致 | 逐行貼到 pwsh 執行 `error.message` 列出的修正命令（重跑 `Update-CodexProfiles.ps1`、重跑 Setup 或移走帳號目錄內的一般檔案後重建連結），再重跑。入口沒有啟動 Codex，也沒有改任何檔案 |
@@ -190,6 +190,7 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 - 入口依登記順序選第一個可用帳號。已登入、該檔位的設定檔存在，且檔位的主要 model 或任一備援 model 未被記為該帳號不支援，三項都成立才算可用。全部帳號都被記為不支援時，入口取記錄時間最早的帳號以主要 model 實際嘗試一次。
 - 備援 model 取自登錄表該檔位的 `profileSettings.fallbackModels`。帳號的主要 model 已被記為不支援時，入口以 `-c model=<備援 model>` 改用第一個未被記為不支援的備援 model，其餘設定沿用檔位設定檔。
 - 服務端拒絕且尚無任何進度時，拒絕原因為 model not supported 者改試同一帳號的下一個 model，其餘原因改試下一個帳號。同一帳號的同一個 model 不重送。
+- 已有進度後才被拒絕、原因為額度用完（`usage-limit`）或未授權（`unauthorized`）時，入口在下一個帳號整筆重跑，不接續前一次的進度。`test` 已操作過受測對象，不換帳號，以結束碼 1 回報。其餘拒絕原因已有進度時同樣以結束碼 1 回報。
 - 拒絕原因為未授權時，PowerShell 版重新登入命令原文轉給使用者。命令在結果 JSON 的 `attempts[].relogin_command`（每次嘗試各一個）與 `final.relogin_command`（最後一次嘗試），其餘嘗試為 `null`，stderr 不輸出。
 - 帳號因登入檔缺少或為空而被略過時，分兩種情形。全部帳號都被略過、結束碼為 4 時，含重新登入命令的略過摘要寫在 `error.message`，stderr 輸出同一則訊息，命令原文轉給使用者。仍有可用帳號時，入口只在 stderr 列出被略過帳號的名稱與原因代碼，沒有重新登入命令，結果 JSON 的 `attempts` 與 `final` 也只含實際嘗試的帳號。
 - 結束碼 4 且 `error.code` 為 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，入口已以該檔位的執行者離線呼叫選派入口，結果在 `fallback`：`unavailable_executor` 是不可用的執行者 id，`selection` 是選派入口的輸出原文。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；選出 Claude 執行者時沿用同一份派遣檔，依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出。`test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，`selection` 選出 Sonnet，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」另寫派遣檔發動。`fallback` 只在這兩個錯誤碼有值，`CodexAccountsNotRegistered`、`RunMachineConfigUnresolved` 等其他結束碼 4 的錯誤沒有 `fallback`。`fallback.selection` 的處置不取代重新登入命令的回報：帳號因登入失效被略過時，命令仍依上列各項轉給使用者。`fallback` 為 `null` 時，改以 `-Offline <執行者 id>` 手動呼叫選派入口。入口不保存不可用的狀態，下一次新的派工照常先選 Codex。

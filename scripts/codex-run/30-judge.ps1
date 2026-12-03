@@ -274,6 +274,26 @@ function Test-RunFailoverEligible {
     return $null -ne $count -and [int]$count -eq 0
 }
 
+function Test-RunAccountRetryAfterProgress {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowNull()]
+        [object]$Evidence,
+
+        [Parameter(Mandatory)]
+        [string]$TaskType
+    )
+
+    # 已有工作項目進度後才被帳號層級拒絕（額度用完、登入失效）：換下一個帳號整筆重跑。
+    # 每次嘗試有自己的輸出目錄，重跑不接續前一次的進度。test 已操作過受測對象，整筆重跑會從被改過的狀態開始，不換帳號。
+    if ($null -eq $Evidence -or $TaskType -ceq 'test') { return $false }
+    $kind = [string](Get-RunJsonProperty -Object $Evidence -Name 'rejection_kind')
+    if ($kind -cne 'usage-limit' -and $kind -cne 'unauthorized') { return $false }
+    $count = Get-RunJsonProperty -Object $Evidence -Name 'item_event_count'
+    return $null -ne $count -and [int]$count -gt 0
+}
+
 function Get-RunResult {
     [CmdletBinding()]
     param(

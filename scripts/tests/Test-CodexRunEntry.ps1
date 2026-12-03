@@ -519,18 +519,46 @@ try {
     }
 
     # ---------- 負向：執行結果 ----------
-    Test-Case 'E2E-REJECT-WITH-PROGRESS 拒絕但已有 item 進度：不換帳號、結束碼 1、只有一次 exec' {
+    Test-Case 'E2E-REJECT-WITH-PROGRESS 已有 item 進度後被額度拒絕：換下一個帳號整筆重跑，兩次嘗試、兩個輸出目錄、兩列成本帳' {
         $e13 = New-EntryEnvironment -Name 'progress'
         $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit.' } })
         Set-Scenario -Environment $e13 -Account 'acct-a' -Scenario @{ events = $events; exit_code = 1; last_message = $null; report = $null }
         Set-Scenario -Environment $e13 -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
         $run = Invoke-Entry -Environment $e13 -OrderPath (New-OrderFile -Environment $e13)
         Assert-Success $run
+        Assert-Equal 0 $run.ExitCode
+        Assert-Equal 'success' $run.Document.status
+        Assert-Equal @('acct-a', 'acct-b') @($run.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal @('rejected', 'success') @($run.Document.attempts | ForEach-Object { $_.result })
+        Assert-True ((Get-Record -Path $run.Document.attempts[0].record_path).item_event_count -gt 0) '第一次嘗試應記錄已有進度'
+        Assert-Equal 2 (@((Get-Call -Environment $e13) | Where-Object { $_.subcommand -eq 'exec' }).Count) '應有兩次 exec'
+        Assert-Equal 2 (@(Get-ChildItem -LiteralPath (Join-Path $e13.ReportRoot 'runs') -Directory).Count) '每次嘗試各有輸出目錄'
+        Assert-Equal 2 ((Get-LedgerDataRow -Path (Join-Path $e13.ReportRoot 'cost-ledger.md')).Count)
+    }
+    Test-Case 'E2E-UNAUTHORIZED-WITH-PROGRESS 已有 item 進度後登入失效：同樣換下一個帳號整筆重跑' {
+        $e13u = New-EntryEnvironment -Name 'progressauth'
+        $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'unexpected status 401 Unauthorized' } })
+        Set-Scenario -Environment $e13u -Account 'acct-a' -Scenario @{ events = $events; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $e13u -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $run = Invoke-Entry -Environment $e13u -OrderPath (New-OrderFile -Environment $e13u)
+        Assert-Success $run
+        Assert-Equal 0 $run.ExitCode
+        Assert-Equal @('acct-a', 'acct-b') @($run.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal 'unauthorized' $run.Document.attempts[0].rejection_kind
+    }
+    Test-Case 'E2E-RATE-LIMIT-WITH-PROGRESS 已有 item 進度後的非帳號層級拒絕（rate limit）：不換帳號、結束碼 1、只有一次 exec' {
+        $e13r = New-EntryEnvironment -Name 'progressrate'
+        $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'Rate limit reached for requests.' } })
+        Set-Scenario -Environment $e13r -Account 'acct-a' -Scenario @{ events = $events; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $e13r -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $run = Invoke-Entry -Environment $e13r -OrderPath (New-OrderFile -Environment $e13r)
+        Assert-Success $run
         Assert-Equal 1 $run.ExitCode
         Assert-Equal 'rejected' $run.Document.status
+        Assert-Equal 'rate-limited' $run.Document.attempts[0].rejection_kind
         Assert-Equal 1 (@($run.Document.attempts).Count)
-        Assert-Equal 1 (@((Get-Call -Environment $e13) | Where-Object { $_.subcommand -eq 'exec' }).Count) '只應有一次 exec'
-        Assert-Equal 1 ((Get-LedgerDataRow -Path (Join-Path $e13.ReportRoot 'cost-ledger.md')).Count)
+        Assert-Equal 1 (@((Get-Call -Environment $e13r) | Where-Object { $_.subcommand -eq 'exec' }).Count) '只應有一次 exec'
+        Assert-Equal 1 ((Get-LedgerDataRow -Path (Join-Path $e13r.ReportRoot 'cost-ledger.md')).Count)
     }
     Test-Case 'E2E-EXHAUSTED 兩個帳號都被拒：結束碼 4、CodexAccountsExhausted、兩列成本帳，unauthorized 附登入命令' {
         $e14 = New-EntryEnvironment -Name 'exhausted'
@@ -881,6 +909,43 @@ try {
         Assert-True ($selection.dispatchLine.Contains('同家族審查') -and $selection.dispatchLine.Contains('已略過 ' + $reviewId + '（離線）')) $selection.dispatchLine
         Assert-Equal $before (Get-DirectorySnapshot -Root $e33.MachineDirectory) '額度用完不應留下任何狀態檔，下一次派工照常先試 Codex'
     }
+    $progressUsageLimitEvents = @([ordered]@{ type = 'thread.started'; thread_id = 'fx' }, [ordered]@{ type = 'turn.started' },
+        [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit.' } })
+    Test-Case 'E2E-NEXT-EXECUTOR-PROGRESS-HEALTH 已有進度後額度用完、其餘帳號都被健康紀錄排除：結束碼 4、CodexAccountsExhausted，fallback 帶下一位執行者' {
+        $e35 = New-EntryEnvironment -Name 'nextprogresshealth'
+        $profileRoot = New-ProfileRoot -Environment $e35
+        $reviewId = [string](Get-ReviewExecutorNode -ProfileRoot $profileRoot).id
+        # 健康紀錄不帶 model 時對該帳號的每個 model 都相符，acct-b 的主要與備援 model 都被略過。
+        $now = [DateTimeOffset]::UtcNow
+        $healthDocument = [ordered]@{ schema = 'ai-agents.codex-account-health.v1'; entries = @([ordered]@{
+                    account_name = 'acct-b'; codex_home = $e35.HomeB; profile = 'review'; reason_code = 'model-not-supported'
+                    recorded_at_utc = $now.AddHours(-1).ToString('o'); expires_at_utc = $now.AddHours(23).ToString('o')
+                }) }
+        Write-TestUtf8 -Path $e35.Health -Text (ConvertTo-Json -InputObject $healthDocument -Depth 6)
+        Set-Scenario -Environment $e35 -Account 'acct-a' -Scenario @{ events = $progressUsageLimitEvents; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $e35 -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $run = Invoke-Entry -Environment $e35 -OrderPath (New-OrderFile -Environment $e35) -ProfileSourceRoot $profileRoot -EntryScript (New-LinkShimWrapper -Environment $e35)
+        Assert-Success $run
+        Assert-Equal 4 $run.ExitCode
+        Assert-Equal 'CodexAccountsExhausted' $run.Document.error.code
+        Assert-Equal @('acct-a') @($run.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal $reviewId $run.Document.fallback.unavailable_executor
+        Assert-Equal 'selected' $run.Document.fallback.selection.status
+        Assert-Equal 'claude' $run.Document.fallback.selection.executor.platform
+    }
+    Test-Case 'E2E-NEXT-EXECUTOR-PROGRESS-EXHAUSTED 兩個帳號都在已有進度後額度用完：兩次嘗試、結束碼 4，fallback 帶下一位執行者' {
+        $e36 = New-EntryEnvironment -Name 'nextprogressboth'
+        $profileRoot = New-ProfileRoot -Environment $e36
+        Set-Scenario -Environment $e36 -Account 'acct-a' -Scenario @{ events = $progressUsageLimitEvents; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $e36 -Account 'acct-b' -Scenario @{ events = $progressUsageLimitEvents; exit_code = 1; last_message = $null; report = $null }
+        $run = Invoke-Entry -Environment $e36 -OrderPath (New-OrderFile -Environment $e36) -ProfileSourceRoot $profileRoot -EntryScript (New-LinkShimWrapper -Environment $e36)
+        Assert-Success $run
+        Assert-Equal 4 $run.ExitCode
+        Assert-Equal 'CodexAccountsExhausted' $run.Document.error.code
+        Assert-Equal @('acct-a', 'acct-b') @($run.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal 'selected' $run.Document.fallback.selection.status
+        Assert-Equal 2 ((Get-LedgerDataRow -Path (Join-Path $e36.ReportRoot 'cost-ledger.md')).Count)
+    }
     Test-Case 'E2E-NEXT-EXECUTOR-ALL-UNAVAILABLE 全部帳號未登入：結束碼 4、CodexAccountsAllUnavailable，fallback 同樣帶下一位執行者' {
         $e34 = New-EntryEnvironment -Name 'nextunavailable'
         $profileRoot = New-ProfileRoot -Environment $e34
@@ -1148,6 +1213,20 @@ try {
         Assert-Equal 'codex-test' $run.Document.fallback.unavailable_executor
         Assert-Equal 'selected' $run.Document.fallback.selection.status
         Assert-Equal 'sonnet' $run.Document.fallback.selection.executor.id
+    }
+    Test-Case 'E2E-TEST-PROGRESS-NO-RETRY test 已有進度後額度用完：受測對象已被操作過，不換帳號整筆重跑，結束碼 1、只有一次 exec' {
+        $envTest = New-TestTypeEnvironment -Name 'task-test-progress'
+        $null = New-TestAccountHome -Root (Join-Path $envTest.Base 'homes') -Name 'acct-b' -Profile 'test' -Model 'model-b'
+        $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i1'; type = 'mcp_tool_call'; server = 'playwright'; tool = 'browser_click'; status = 'completed' } },
+            [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit.' } })
+        Set-Scenario -Environment $envTest -Account 'acct-a' -Scenario @{ events = $events; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $envTest -Account 'acct-b' -Scenario @{ events = $mcpEvents; exit_code = 0; last_message = '取證完成'; report = "# 測試取證報告`n" }
+        $run = Invoke-Entry -Environment $envTest -OrderPath $envTest.OrderPath
+        Assert-Success $run
+        Assert-Equal 1 $run.ExitCode
+        Assert-Equal 'rejected' $run.Document.status
+        Assert-Equal @('acct-a') @($run.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal 1 (@((Get-Call -Environment $envTest) | Where-Object { $_.subcommand -eq 'exec' }).Count) '只應有一次 exec'
     }
     Test-Case 'E2E-TEST-ENV-SCOPE 其他類型不設定 PLAYWRIGHT_MCP_OUTPUT_DIR，紀錄不含 MCP 欄位' {
         $reviewExec = @((Get-Call -Environment $e1) | Where-Object { $_.subcommand -ceq 'exec' })[0]

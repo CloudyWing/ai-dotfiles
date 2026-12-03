@@ -511,6 +511,7 @@ function Invoke-RunAttempt {
         review_report_check = $reviewCheck
         relogin_command = $reloginCommand
         failover_eligible = (Test-RunFailoverEligible -Evidence $evidence)
+        retry_after_progress = ($result -ceq 'rejected' -and (Test-RunAccountRetryAfterProgress -Evidence $evidence -TaskType ([string]$Order.task_type)))
         health_error = $healthError
     }
     if ($Order.task_setting.mcp) {
@@ -755,6 +756,11 @@ function Invoke-CodexRunMain {
                 if ($lastAttempt.result -ceq 'rejected' -and $lastAttempt.failover_eligible) {
                     $exhausted = $true
                     if ($lastAttempt.rejection_kind -ceq 'model-not-supported') { continue }
+                    break
+                }
+                # 已有進度後被帳號層級拒絕：換 model 無效，改在下一個帳號整筆重跑；沒有下一個帳號時回報 CodexAccountsExhausted。
+                if ($lastAttempt.retry_after_progress) {
+                    $exhausted = $true
                     break
                 }
                 $exhausted = $false

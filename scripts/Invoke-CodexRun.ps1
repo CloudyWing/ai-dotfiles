@@ -5,7 +5,7 @@
 
 .DESCRIPTION
 stdout 輸出單一 ASCII 跳脫的 JSON 結果文件，stderr 輸出診斷行。
-結束碼：0 成功；1 執行完成但結果為失敗，或服務端拒絕但已有進度；2 派遣檔無效、啟動前檢查不合格，或帳號目錄的檔位設定檔與 repo 產生檔不一致（CodexProfileDrift）；
+結束碼：0 成功；1 執行完成但結果為失敗，或服務端拒絕時已有進度且入口不換帳號（額度用完與未授權以外的拒絕，或 test）；2 派遣檔無效、啟動前檢查不合格，或帳號目錄的檔位設定檔與 repo 產生檔不一致（CodexProfileDrift）；
 3 平台、MXC 或 codex 執行檔不可用；4 沒有登記帳號、全部帳號不可用，或所有候選帳號都被服務端拒絕。
 逾時與其他執行失敗同為結束碼 1。
 流程與契約見 skills\codex-dispatch\references\run.md。
