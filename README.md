@@ -132,6 +132,12 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 - 腳本建立 `~/.codex-<名稱>` 目錄、最小的 `config.toml` 與檔位設定檔的連結，並登記到 `~/.ai-agents/.local/machine.json`。重跑只補缺少的部分，加上 `-WhatIf` 可預覽。
 - 建立連結的權限不足時，改以具備建立 Symbolic Link 權限的 pwsh（例如系統管理員身分）重新執行。
 - 有使用 FlaUI.Mcp 時，建立帳號後再執行一次 `Register-McpServer.ps1 -FlaUI`，新帳號才會取得它的設定。
+- 帳號額度用完或方案不含檔位的 model 時，派工會暫時略過該帳號；Agent 選派執行者時，所有帳號都在這種暫時略過的期間內，就改派其他執行者，不先送給 Codex。直接執行派工腳本時，所有帳號都被略過、且其中有帳號是因 model 不支援被略過，仍會實際試一次。額度用完的帳號在服務端給的重設時間後自動恢復（沒有重設時間，或重設時間不晚於記錄當下時，為 1 小時後），方案不支援的 model 在 24 小時後恢復。重新訂閱或額度提前恢復時，執行下列命令立即恢復，加上 `-Account <名稱>` 只清指定帳號，加上 `-WhatIf` 可預覽。細節見 `codex-dispatch` skill `references/run.md`「帳號」。
+
+```powershell
+~\.ai-agents\scripts\Clear-CodexAccountHealth.ps1
+```
+
 - 腳本不執行登入，最後會印出已帶 `CODEX_HOME` 的登入命令，由你自行執行。
 - `-ProjectPath <專案路徑>` 可預先把專案加入該帳號的信任清單。
 - 帳號閒置過久時登入會失效。派工回報 401 時，結果會附上該帳號的重新登入命令。
@@ -303,8 +309,9 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 | `Write-ClaudeRunRecord.ps1` | 為 Claude 審查者與瀏覽器、桌面的測試取證者寫出執行紀錄 |
 | `Update-ExecutorIncomplete.ps1` | 保存各執行者的未完成次數 |
 | `Get-CodexQuota.ps1` | 查詢 Codex 額度，只供顯示與紀錄 |
+| `Clear-CodexAccountHealth.ps1` | 清除派工帳號被暫時略過的記錄，重新訂閱後由使用者執行 |
 
-派工腳本由 Agent 呼叫，用法見 `codex-dispatch` 與 `executor-selection` skill。
+`Clear-CodexAccountHealth.ps1` 由使用者執行，見「Codex 派工環境」的派工帳號；其餘派工腳本供 Agent 使用，用法見 `codex-dispatch` 與 `executor-selection` skill。
 
 **狀態與成本**
 

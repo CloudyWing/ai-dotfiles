@@ -91,7 +91,7 @@
 
 執行紀錄的 `timeout_seconds` 與 `turn_end_grace_seconds` 是該次實際套用的總時限與回合結束寬限（秒），在 Codex 啟動前寫出的紀錄初稿就有值，執行中即可讀取。
 
-執行紀錄的 `limit_reset_raw` 與 `limit_reset_local` 只在 `rejection_kind` 為 `usage-limit` 且服務端訊息含「try again at <月> <日>, <年> <時:分> AM/PM」時有值，其餘為 `null`。`limit_reset_raw` 是訊息中的原始時間字串，`limit_reset_local` 是解析後的 ISO 8601 時間。訊息不含時區，入口視為執行機器的本地時間，因此 `limit_reset_local` 帶本機時區位移。月名、日期、時間無法依這個格式解析時兩欄皆為 `null`，不影響拒絕判定、換帳號與結束碼。加入這兩個欄位之前產生的紀錄沒有它們，面板讀到時視為沒有重設時間。訊息不指出是哪一種額度視窗，兩欄只記錄服務端給的重設時間。
+執行紀錄的 `limit_reset_raw` 與 `limit_reset_local` 只在 `rejection_kind` 為 `usage-limit` 且服務端訊息含「try again at <月> <日>, <年> <時:分> AM/PM」時有值，其餘為 `null`。`limit_reset_raw` 是訊息中的原始時間字串，`limit_reset_local` 是解析後的 ISO 8601 時間。訊息不含時區，入口視為執行機器的本地時間，因此 `limit_reset_local` 帶本機時區位移。月名、日期、時間無法依這個格式解析時兩欄皆為 `null`，不影響拒絕判定、換帳號與結束碼。加入這兩個欄位之前產生的紀錄沒有它們，面板讀到時視為沒有重設時間。訊息不指出是哪一種額度視窗，兩欄只記錄服務端給的重設時間。`limit_reset_local` 晚於記錄當下時，入口以它作為該帳號 usage-limit 健康記錄的到期時間，見「帳號」。
 
 每次嘗試的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`、`<runKey>.record.json`、`<runKey>.events.jsonl`、`<runKey>.stderr.txt`、`<runKey>.last-message.md`。
 
@@ -187,13 +187,15 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 
 ## 帳號
 
-- 入口依登記順序選第一個可用帳號。已登入、該檔位的設定檔存在，且檔位的主要 model 或任一備援 model 未被記為該帳號不支援，三項都成立才算可用。全部帳號都被記為不支援時，入口取記錄時間最早的帳號以主要 model 實際嘗試一次。
+- 入口依登記順序選第一個可用帳號。已登入、該檔位的設定檔存在，且檔位的主要 model 或任一備援 model 未被記為該帳號不支援，三項都成立，且該帳號沒有未過期的 usage-limit 記錄，才算可用。全部帳號都不可用、其中有帳號只因 model 被記為不支援時，入口取這些帳號中記錄時間最早者以主要 model 實際嘗試一次；全部帳號都只因 usage-limit 記錄不可用時不嘗試，直接以 `CodexAccountsAllUnavailable` 回報，不啟動 Codex。
 - 備援 model 取自登錄表該檔位的 `profileSettings.fallbackModels`。帳號的主要 model 已被記為不支援時，入口以 `-c model=<備援 model>` 改用第一個未被記為不支援的備援 model，其餘設定沿用檔位設定檔。
 - 服務端拒絕且尚無任何進度時，拒絕原因為 model not supported 者改試同一帳號的下一個 model，其餘原因改試下一個帳號。同一帳號的同一個 model 不重送。
 - 已有進度後才被拒絕、原因為額度用完（`usage-limit`）或未授權（`unauthorized`）時，入口在下一個帳號整筆重跑，不接續前一次的進度。未授權只在終局失敗訊息本身判為未授權（本文含 401、Unauthorized 或 Unauthorised 字樣，stderr 的時間戳與 ERROR 前綴不算）時才換帳號；過程中其他錯誤行出現的未授權字樣（例如連網搜尋被目標網站拒絕）與逾時，以結束碼 1 回報。`test` 已操作過受測對象，不換帳號，以結束碼 1 回報。其餘拒絕原因已有進度時同樣以結束碼 1 回報。
+- 拒絕原因為 usage-limit 時，不論是否已有進度、任務類型為何，入口都把該帳號寫入健康狀態檔（`machine.json` 同目錄的 `codex-account-health.json`），記錄有效期間入口與選派入口都略過該帳號的全部檔位。到期時間取拒絕訊息附的重設時間，訊息沒有可解析的重設時間或該時間不晚於記錄當下時為 1 小時後。model not supported 的記錄維持 24 小時，只略過該帳號、檔位與 model 的組合；檔位設定檔讀不到主要 model 時，記錄不含 model，該記錄略過該帳號在該檔位上的全部 model。派工成功時，入口清除該帳號的 usage-limit 記錄與該組合的 model not supported 記錄。寫入失敗不影響派遣結果，每次失敗在 stderr 輸出診斷。最後一次嘗試的寫入失敗、且入口沒有其他錯誤（例如 `CodexAccountsExhausted`）時，結果 JSON 的 `error.code` 為 `CodexAccountHealthWriteFailed`；有其他錯誤時以該錯誤為準。
+- 帳號重新訂閱或額度提前恢復時，執行 `pwsh -NoProfile -File scripts\Clear-CodexAccountHealth.ps1` 清除健康記錄，`-Account <名稱,名稱>` 只清指定帳號，`-WhatIf` 只列出將清除的項目。入口與選派入口都接受 `-NowUtc <ISO 8601 時間>`，以指定時間判定記錄是否有效，供測試與診斷使用。
 - 拒絕原因為未授權時，PowerShell 版重新登入命令原文轉給使用者。命令在結果 JSON 的 `attempts[].relogin_command`（每次嘗試各一個）與 `final.relogin_command`（最後一次嘗試），其餘嘗試為 `null`，stderr 不輸出。
 - 帳號因登入檔缺少或為空而被略過時，分兩種情形。全部帳號都被略過、結束碼為 4 時，含重新登入命令的略過摘要寫在 `error.message`，stderr 輸出同一則訊息，命令原文轉給使用者。仍有可用帳號時，入口只在 stderr 列出被略過帳號的名稱與原因代碼，沒有重新登入命令，結果 JSON 的 `attempts` 與 `final` 也只含實際嘗試的帳號。
-- 結束碼 4 且 `error.code` 為 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，入口已以該檔位的執行者離線呼叫選派入口，結果在 `fallback`：`unavailable_executor` 是不可用的執行者 id，`selection` 是選派入口的輸出原文。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；選出 Claude 執行者時沿用同一份派遣檔，依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出。`test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，`selection` 選出 Sonnet，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」另寫派遣檔發動。`fallback` 只在這兩個錯誤碼有值，`CodexAccountsNotRegistered`、`RunMachineConfigUnresolved` 等其他結束碼 4 的錯誤沒有 `fallback`。`fallback.selection` 的處置不取代重新登入命令的回報：帳號因登入失效被略過時，命令仍依上列各項轉給使用者。`fallback` 為 `null` 時，改以 `-Offline <執行者 id>` 手動呼叫選派入口。入口不保存不可用的狀態，下一次新的派工照常先選 Codex。
+- 結束碼 4 且 `error.code` 為 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，入口已以該檔位的執行者離線呼叫選派入口，結果在 `fallback`：`unavailable_executor` 是不可用的執行者 id，`selection` 是選派入口的輸出原文。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；選出 Claude 執行者時沿用同一份派遣檔，依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出。`test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，`selection` 選出 Sonnet，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」另寫派遣檔發動。`fallback` 只在這兩個錯誤碼有值，`CodexAccountsNotRegistered`、`RunMachineConfigUnresolved` 等其他結束碼 4 的錯誤沒有 `fallback`。`fallback.selection` 的處置不取代重新登入命令的回報：帳號因登入失效被略過時，命令仍依上列各項轉給使用者。`fallback` 為 `null` 時，改以 `-Offline <執行者 id>` 手動呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔略過記錄有效期間的 Codex 執行者，記錄到期後恢復選 Codex。
 - 選定帳號後、啟動 Codex 前，入口只讀比對實際要使用的帳號目錄內該檔位的設定檔與主 checkout（`machine.json` 所在 repo）的產生檔（內容相同，CRLF 與 LF 視為相同；若是連結必須指向該產生檔），並確認產生檔等於登錄表預期內容。不一致時以結束碼 2、`CodexProfileDrift` 停止，不改檔，不跳到下一個帳號。換帳號後對新的候選帳號在使用前同樣比對，未使用的候選帳號不一致不阻擋。檔位設定檔的來源是登錄表 `profileSettings`，產生與連結方式見 README「Codex 派工環境」的檔位設定。
 - 入口不做專案信任預檢，也不自動補信任。
 

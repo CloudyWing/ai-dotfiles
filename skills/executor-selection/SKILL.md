@@ -70,7 +70,8 @@ Workflow 的判定單位為 `design.md` 的 Phase。E=是代表該 Phase 的每�
 pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
   [-E <true|false>] [-T <true|false>] [-Tags <標籤,標籤>] [-Prefer <條件,條件>] `
   [-ImplementerFamily <claude|codex>] [-Authorized] [-Offline <執行者 id,執行者 id>] `
-  [-Incomplete <執行者 id:次數,執行者 id:次數>] [-Label <說明>] [-RegistryPath <路徑>] [-Describe]
+  [-Incomplete <執行者 id:次數,執行者 id:次數>] [-Label <說明>] [-RegistryPath <路徑>] `
+  [-MachineConfigPath <machine.json 路徑>] [-NowUtc <ISO 8601 時間>] [-Describe]
 ```
 
 - 以逗號連接 `-Tags`、`-Prefer`、`-Offline` 與 `-Incomplete` 的多個值，不含空白，例如 `-Offline codex-test,codex-factcheck`。`pwsh -File` 與同一行程 `&` 呼叫都適用這個寫法。以空白分隔時，多餘的值會成為位置參數，入口以結束碼 2、錯誤碼 `SelectorParameterBinding` 拒絕。
@@ -78,15 +79,16 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 - 輸出 stdout 單一 JSON 物件（schema `ai-agents.executor-selection.v1`），欄位含 `status`、`executor`、`unmetPreferences`、`candidates`、`skipped`、`requiresUserDecision`、`reason`、`considered` 與 `dispatchLine`。Claude 執行者的 `executor` 含 `model` 與 `selfRepair`（驗證失敗時可否自行修正重跑）；Codex 執行者的 `executor` 含 `profile` 與 `entry`，`entry` 的值為該執行者使用的入口腳本。
 - 輸出 `dispatchLine` 原文作為本輪的 `[派工]` 判定行，不自行改寫。該行格式為 `[派工] 交給 <執行者顯示名>：<做什麼>，<條件的白話說明>`，選中者未滿足優先條件或有執行者被略過時，於行尾以分號附白話說明，對照見「判定行的白話對照」。`type`、`E`、`T` 只用於標註與 JSON 欄位，不出現在判定行。
 - 查詢 `-Describe` 取得登錄表目前的類型、旗標需求、優先條件、未完成次數上限與執行者，不做選擇。
-- 選派入口無副作用，只讀登錄表，不寫檔、不呼叫網路、不查額度。離線狀態與未完成次數一律由呼叫端傳入，入口不保存。
+- 選派入口無副作用，讀取登錄表與帳號健康狀態檔，不寫檔、不呼叫網路、不查額度。健康狀態檔由 `Invoke-CodexRun.ps1` 寫入，選派入口只讀；未完成次數由呼叫端傳入，入口不保存。
+- 健康狀態檔位於 `machine.json` 同目錄。未指定 `-MachineConfigPath` 時，入口解析主 checkout 的 `.local\machine.json`，從線工作樹呼叫也讀主 checkout 那一份；解析不到、檔案不存在或內容無效時視為沒有記錄。輸出的 `labels.health` 記錄實際讀取的路徑與狀態。`-MachineConfigPath` 與 `-NowUtc` 供測試與診斷指定。
 
-選擇演算法如下，結果只由輸入與登錄表決定。
+選擇演算法如下，結果由輸入、登錄表、帳號健康狀態檔與現在時間決定。
 
 1. 過濾出候選：受理該類型、能力涵蓋有效標籤、`when` 全部符合的執行者。
 2. 排序候選：依有效優先條件逐項比較，滿足者在前；第一項相同再比下一項，全部相同時排序值小者在前。結果輸出為 `candidates`。
-3. 依序略過 `-Offline` 列出者（理由 `offline`）與 `-Incomplete` 次數達登錄表 `maxIncomplete` 者（理由 `incomplete-limit`），第一位未被略過者為選中者。被略過者輸出為 `skipped`。
+3. 依序略過 `-Offline` 列出者（理由 `offline`）、檔位在全部登記帳號上都不可用的 Codex 執行者（理由 `account-health`，附 `kinds` 與 `until_utc`；帳號有未過期的 usage-limit 記錄，或檔位的主要 model 與全部備援 model 都有未過期的 model not supported 記錄，該帳號才算不可用），以及 `-Incomplete` 次數達登錄表 `maxIncomplete` 者（理由 `incomplete-limit`），第一位未被略過者為選中者。被略過者輸出為 `skipped`。
 4. 選中者需授權且未提供 `-Authorized` 時為 `needs-authorization`，否則為 `selected`。選中者未滿足的優先條件輸出為 `unmetPreferences`。
-5. 沒有選中者時：沒有候選為 `stopped`（`no-eligible-executor`）；候選全部被略過且至少一位是因未完成次數達上限為 `needs-user-decision`，其餘被略過者可以是離線；全部只因離線被略過為 `stopped`（`offline`）。類型宣告 `skippable` 時，上述三種情形一律為 `omitted`，`reason` 不變。
+5. 沒有選中者時：沒有候選為 `stopped`（`no-eligible-executor`）；候選全部被略過且至少一位是因未完成次數達上限為 `needs-user-decision`，其餘被略過者可以是離線；全部只因離線被略過為 `stopped`（`offline`）；至少一位因帳號健康記錄被略過、且沒有因未完成次數被略過者為 `stopped`（`account-health`），其餘被略過者可以是離線。因未完成次數被略過者與因帳號健康記錄被略過者並存時，依未完成次數判定為 `needs-user-decision`。類型宣告 `skippable` 時，上述四種情形一律為 `omitted`，`reason` 不變。
 
 ### 判定行的白話對照
 
@@ -113,6 +115,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 | 狀態 `stopped` | `停止，沒有可用的執行者` |
 | 未滿足優先條件 `family` | `找不到不同模型家族的執行者，改由同家族審查` |
 | 略過理由 `offline`、`incomplete-limit` | `已略過 <id>（離線）`、`已略過 <id>（未完成次數已達上限）` |
+| 略過理由 `account-health` | `已略過 <id>（帳號額度用完，記錄至 MM/dd HH:mm 到期）`；只有 model-not-supported 時寫「帳號不支援檔位 model」，兩者皆有時寫「帳號額度用完或不支援檔位 model」 |
 
 範例：`[派工] 交給 <執行者顯示名>：改檔，範圍已列明、不需建置測試`。有 `-Label` 時，說明置於動詞之前，例如 `[派工] 交給 <執行者顯示名>：P3 重構，改檔，範圍需自行探索、需要建置測試`。
 
@@ -140,11 +143,11 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 離線的政策由 `rules/claude/30-dispatch.md`「離線改派」規定，本節補充執行方式。
 
-- 判定離線的唯一來源是服務端拒絕，額度數值不參與。拒絕包含 usage-limit、401、model not supported、rate limit，以及尚無 item 進度即以未分類錯誤終局失敗者。model not supported 表示該帳號的方案不含檔位設定的 model，停用訂閱的帳號也以此訊息呈現，視為該帳號不可用。
-- 派工時不指定 `-CodexHome`。`Invoke-CodexRun.ps1` 依 `machine.json` `codex_accounts` 登記順序選第一個可用帳號，遭服務端拒絕且尚無 item 進度時自動改試下一個帳號；已有進度後才因額度用完或未授權被拒時（`test` 除外），在下一個帳號整筆重跑。重試只限換帳號，同一帳號不重送。帳號回報 model not supported 後記入帳號健康狀態檔，24 小時內略過該帳號與檔位 model 的組合。細節見 `codex-dispatch` skill `references/run.md`「帳號」。
+- 判定離線的唯一來源是服務端拒絕，額度數值不參與。拒絕包含 usage-limit、401、model not supported、rate limit，以及尚無 item 進度即以未分類錯誤終局失敗者。其中只有 usage-limit 與尚無進度時的 model not supported 由 `Invoke-CodexRun.ps1` 寫入帳號健康狀態檔，記錄有效期間選派入口與派工入口依下一項的範圍略過；其餘拒絕不寫入，只在當次派工換帳號。model not supported 表示該帳號的方案不含檔位設定的 model，停用訂閱的帳號也以此訊息呈現，視為該帳號在該檔位上的該 model 不可用。
+- 派工時不指定 `-CodexHome`。`Invoke-CodexRun.ps1` 依 `machine.json` `codex_accounts` 登記順序選第一個可用帳號，遭服務端拒絕且尚無 item 進度時自動改試下一個帳號；已有進度後才因額度用完或未授權被拒時（`test` 除外），在下一個帳號整筆重跑。重試只限換帳號，同一帳號不重送。帳號在尚無進度時回報 model not supported 後記入帳號健康狀態檔，24 小時內略過該帳號與檔位 model 的組合，該帳號仍可用其他備援 model。帳號被 usage-limit 拒絕時，不論是否已有進度、任務類型為何都記入健康狀態檔，略過該帳號的全部檔位。全部帳號都在 usage-limit 記錄期間內時，入口不啟動 Codex，直接回報 `CodexAccountsAllUnavailable`。細節見 `codex-dispatch` skill `references/run.md`「帳號」。
 - 帳號不支援檔位的主要 model 時，`Invoke-CodexRun.ps1` 改用登錄表 `profileSettings.fallbackModels` 中第一個未被記為不支援的備援 model，執行紀錄與結果 JSON 的 `model` 記錄實際使用的 model，`model_source` 記錄它是檔位的主要 model（`primary`）或備援 model（`fallback`）。備援 model 也都不支援時才略過該帳號。
 - `Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，結果 JSON 的 `fallback.selection` 已是選派入口以該執行者離線重新選出的結果，直接依其 `status` 與 `dispatchLine` 處置；`fallback` 為 `null` 時，由主 Agent 把不可用的 Codex 執行者 id 以逗號連接傳入 `-Offline` 重新呼叫選派入口。Codex 不可用時 `factcheck`、`review` 由登錄表中受理該類型的 Claude 執行者承接，`generate` 回傳 `stopped`，宣告 `skippable` 的類型回傳 `omitted`。經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，選出 Sonnet，依「Claude 測試取證者派生契約」承接；不含這兩類操作的測試取證（`build-test`）本來就不走 Codex，由呼叫端標註 `build-test` 選到 Claude 執行者。
-- 不可用的狀態不保存，也不採信拒絕訊息附的恢復時間。下一次新的派工不帶 `-Offline`，照常先選 Codex，被拒才再換。
+- 下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔判定；記錄到期後自動恢復選 Codex。帳號重新訂閱或額度提前恢復時，執行 `pwsh -NoProfile -File scripts\Clear-CodexAccountHealth.ps1` 清除記錄（`-Account <名稱>` 只清指定帳號，`-WhatIf` 只列出將清除的項目）。
 
 ## Claude 取證者派生契約
 

@@ -1,6 +1,7 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-14
+superseded-by: 0050
 ---
 
 # ADR-0038：以本機健康狀態檔略過不支援檔位 model 的派工帳號
