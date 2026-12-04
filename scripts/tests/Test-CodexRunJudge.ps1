@@ -283,11 +283,28 @@ try {
     Test-Case 'RETRY-AFTER-PROGRESS 已有進度後只有帳號層級拒絕（usage-limit、unauthorized）換帳號整筆重跑，test 不換' {
         Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence $null -TaskType 'review'))
         Assert-True (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'usage-limit'; item_event_count = 105 }) -TaskType 'review')
-        Assert-True (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'unauthorized'; item_event_count = 3 }) -TaskType 'advise')
+        Assert-True (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'unauthorized'; terminal_account_kind = 'unauthorized'; item_event_count = 3 }) -TaskType 'advise')
         Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'usage-limit'; item_event_count = 0 }) -TaskType 'review')) '零進度由換帳號資格處理'
         Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'rate-limited'; item_event_count = 2 }) -TaskType 'review'))
         Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'model-not-supported'; item_event_count = 2 }) -TaskType 'review'))
         Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence ([pscustomobject]@{ rejection_kind = 'usage-limit'; item_event_count = 2 }) -TaskType 'test')) 'test 已操作過受測對象'
+    }
+    Test-Case 'RETRY-AFTER-PROGRESS-UNAUTHORIZED-TERMINAL 已有進度時，未授權只在終局失敗訊息為 401 時換帳號；過程中的 401 錯誤行與逾時不換' {
+        $progressItem = [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }
+        $terminal = Get-Evidence -Name 'auth-terminal' -Event @([ordered]@{ type = 'turn.started' }, $progressItem, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'unexpected status 401 Unauthorized' } }) -ExitCode 1
+        Assert-Equal 'unauthorized' $terminal.rejection_kind
+        Assert-Equal 'unauthorized' $terminal.terminal_account_kind
+        Assert-True (Test-RunAccountRetryAfterProgress -Evidence $terminal -TaskType 'review') '終局 401 應換帳號'
+        $midStream = Get-Evidence -Name 'auth-midstream' -Event @([ordered]@{ type = 'turn.started' }, $progressItem, [ordered]@{ type = 'error'; message = 'web search failed: 401 Unauthorized' },
+            [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'stream disconnected before completion' } }) -ExitCode 1
+        Assert-Equal 'unauthorized' $midStream.rejection_kind
+        Assert-True ($null -eq $midStream.terminal_account_kind) '終局訊息不是 401'
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence $midStream -TaskType 'factcheck')) '過程中的 401 不換帳號'
+        # 逾時：入口終止行程，判讀時不帶結束碼，事件流沒有終局失敗事件。
+        $timedOut = Get-Evidence -Name 'auth-timeout' -Event @([ordered]@{ type = 'turn.started' }, $progressItem, [ordered]@{ type = 'error'; message = 'mcp: 401 Unauthorized' })
+        Assert-Equal 'unauthorized' $timedOut.rejection_kind
+        Assert-True ($null -eq $timedOut.terminal_account_kind) '逾時沒有終局訊息'
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence $timedOut -TaskType 'review')) '逾時不換帳號'
     }
 }
 finally {

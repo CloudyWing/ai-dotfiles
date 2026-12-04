@@ -546,6 +546,20 @@ try {
         Assert-Equal @('acct-a', 'acct-b') @($run.Document.attempts | ForEach-Object { $_.account })
         Assert-Equal 'unauthorized' $run.Document.attempts[0].rejection_kind
     }
+    Test-Case 'E2E-UNAUTHORIZED-MIDSTREAM-WITH-PROGRESS 已有進度、過程中出現 401 錯誤行但終局失敗不是 401：不換帳號、結束碼 1、只有一次 exec' {
+        $e13m = New-EntryEnvironment -Name 'progressmidauth'
+        $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } },
+            [ordered]@{ type = 'error'; message = 'web search failed: 401 Unauthorized' }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'stream disconnected before completion' } })
+        Set-Scenario -Environment $e13m -Account 'acct-a' -Scenario @{ events = $events; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $e13m -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $run = Invoke-Entry -Environment $e13m -OrderPath (New-OrderFile -Environment $e13m)
+        Assert-Success $run
+        Assert-Equal 1 $run.ExitCode
+        Assert-Equal 'rejected' $run.Document.status
+        Assert-Equal 'unauthorized' $run.Document.attempts[0].rejection_kind
+        Assert-Equal @('acct-a') @($run.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal 1 (@((Get-Call -Environment $e13m) | Where-Object { $_.subcommand -eq 'exec' }).Count) '只應有一次 exec'
+    }
     Test-Case 'E2E-RATE-LIMIT-WITH-PROGRESS 已有 item 進度後的非帳號層級拒絕（rate limit）：不換帳號、結束碼 1、只有一次 exec' {
         $e13r = New-EntryEnvironment -Name 'progressrate'
         $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'Rate limit reached for requests.' } })
@@ -1332,6 +1346,29 @@ try {
         Assert-Equal 2 $runBt.ExitCode
         Assert-Equal 'RunEvidenceChangedBetweenAttempts' $runBt.Document.error.code
         Assert-Equal 1 (@(@((Get-Call -Environment $envBt) | Where-Object { $_.subcommand -ceq 'exec' })).Count) '第二個帳號不得啟動'
+    }
+    Test-Case 'E2E-ADVISE-RETRY-AFTER-PROGRESS 顧問已有進度後額度用完：在下一個帳號整筆重跑，evidence 基準沿用第一次，最後報告取自第二次且題號齊備' {
+        $envRp = New-AdviseEnvironment -Name 'advise-progress'
+        $null = New-TestAccountHome -Root (Join-Path $envRp.Base 'homes') -Name 'acct-b' -Profile 'advisor' -Model 'model-b'
+        $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit.' } })
+        $answer = "## Q1`n建議採 A。`n`n## Q2`n不需要。`n"
+        Set-Scenario -Environment $envRp -Account 'acct-a' -Scenario @{ events = $events; exit_code = 1; last_message = "## Q1`n寫到一半" }
+        Set-Scenario -Environment $envRp -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = $answer }
+        $runRp = Invoke-Entry -Environment $envRp -OrderPath (New-AdviseOrderFile -Environment $envRp)
+        Assert-Success $runRp
+        Assert-Equal 0 $runRp.ExitCode
+        Assert-Equal @('acct-a', 'acct-b') @($runRp.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal @('rejected', 'success') @($runRp.Document.attempts | ForEach-Object { $_.result })
+        Assert-Equal 2 (@(@((Get-Call -Environment $envRp) | Where-Object { $_.subcommand -ceq 'exec' })).Count)
+        $recordA = Get-Record -Path $runRp.Document.attempts[0].record_path
+        $recordB = Get-Record -Path $runRp.Document.final.record_path
+        Assert-True ($recordA.item_event_count -gt 0) '第一次嘗試應記錄已有進度'
+        Assert-True ($recordA.output_dir -cne $recordB.output_dir) '兩次嘗試各有輸出目錄'
+        Assert-Equal $recordA.evidence.sha256 $recordB.evidence.sha256 'evidence 基準沿用第一次'
+        Assert-Equal $recordB.evidence.sha256 $recordB.evidence.sha256_end
+        Assert-Equal $answer ([IO.File]::ReadAllText($runRp.Document.final.report_path).Replace("`r`n", "`n"))
+        Assert-Equal 'checked' $runRp.Document.final.question_check
+        Assert-Equal 0 (@($runRp.Document.final.missing_question_ids).Count)
     }
     Test-Case 'E2E-ADVISE-MISSING-QUESTION 報告缺少題號：結束碼 1、failed、questions-missing、結果列出缺少的題號，不自動重跑' {
         $envMiss = New-AdviseEnvironment -Name 'advise-miss'

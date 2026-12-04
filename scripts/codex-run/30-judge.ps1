@@ -251,6 +251,8 @@ function Get-RunEventEvidence {
         limit_reset_raw = if ($null -ne $limitReset) { $limitReset.raw } else { $null }
         limit_reset_local = if ($null -ne $limitReset) { $limitReset.local } else { $null }
         item_event_count = $itemCount
+        # 只依終局失敗訊息判定的帳號層級拒絕種類；過程中其他錯誤行的 401 不算。被入口終止（逾時）的執行沒有終局訊息，為 null。
+        terminal_account_kind = Get-RunAccountRejectionKind -Text $terminalMessage
         completed = $completed
         usage = [pscustomobject]$usageResult
         last_event_type = $lastType
@@ -287,9 +289,11 @@ function Test-RunAccountRetryAfterProgress {
 
     # 已有工作項目進度後才被帳號層級拒絕（額度用完、登入失效）：換下一個帳號整筆重跑。
     # 每次嘗試有自己的輸出目錄，重跑不接續前一次的進度。test 已操作過受測對象，整筆重跑會從被改過的狀態開始，不換帳號。
+    # 未授權只在終局失敗訊息本身是 401 時才算，過程中（例如連網搜尋或 MCP）出現的 401 錯誤行與逾時不換帳號。
     if ($null -eq $Evidence -or $TaskType -ceq 'test') { return $false }
     $kind = [string](Get-RunJsonProperty -Object $Evidence -Name 'rejection_kind')
     if ($kind -cne 'usage-limit' -and $kind -cne 'unauthorized') { return $false }
+    if ($kind -ceq 'unauthorized' -and [string](Get-RunJsonProperty -Object $Evidence -Name 'terminal_account_kind') -cne 'unauthorized') { return $false }
     $count = Get-RunJsonProperty -Object $Evidence -Name 'item_event_count'
     return $null -ne $count -and [int]$count -gt 0
 }
