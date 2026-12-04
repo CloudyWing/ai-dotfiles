@@ -7,7 +7,10 @@ $ErrorActionPreference = 'Stop'
 $scriptPath = (Resolve-Path (Join-Path $PSScriptRoot '..\Select-DispatchExecutor.ps1')).Path
 $registryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\dispatch\executor-registry.json')).Path
 $libraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\executor-registry.ps1')).Path
+$healthLibraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\codex-account-health.ps1')).Path
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('select-executor-' + [guid]::NewGuid().ToString('N'))
+# 預設不讀真實帳號健康狀態檔：未指定 -MachineConfigPath 時一律指向不存在的 machine.json。
+$noMachinePath = Join-Path $tempRoot 'no-machine\machine.json'
 $hostPath = (Get-Process -Id $PID).Path
 $failed = 0
 $passed = 0
@@ -33,9 +36,10 @@ function ConvertTo-QuotedArgument {
 }
 
 function Invoke-Selector {
-    param([string[]]$Arguments = @(), [string]$Registry, [string]$WorkingDirectory)
+    param([string[]]$Arguments = @(), [string]$Registry, [string]$WorkingDirectory, [switch]$NoDefaultMachine)
 
     $all = @('-NoProfile', '-NonInteractive', '-File', $scriptPath) + $Arguments
+    if (-not $NoDefaultMachine -and @($Arguments) -notcontains '-MachineConfigPath') { $all += @('-MachineConfigPath', $noMachinePath) }
     if (-not [string]::IsNullOrWhiteSpace($Registry)) { $all += @('-RegistryPath', $Registry) }
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $hostPath
@@ -168,6 +172,7 @@ try {
     # 檔案編碼與靜態性質
     $text = [IO.File]::ReadAllText($scriptPath)
     $libraryText = [IO.File]::ReadAllText($libraryPath)
+    $healthLibraryText = [IO.File]::ReadAllText($healthLibraryPath)
     Test-Case S01 {
         $bytes = [IO.File]::ReadAllBytes($scriptPath)
         $tokens = $null; $errors = $null
@@ -176,20 +181,30 @@ try {
     }
     Test-Case S02 { $text -match '(?m)^#Requires -Version 7\.0' -and $text -match '(?m)^Set-StrictMode -Version Latest' }
     Test-Case S03 {
-        # 選派入口與其唯一載入的共用函式檔都不寫檔、不呼叫網路、不讀取環境變數。
+        # 選派入口與其載入的兩個共用函式檔都不寫檔、不呼叫網路、不讀取環境變數。
         $forbidden = 'Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|Tee-Object|Export-|Invoke-WebRequest|Invoke-RestMethod|\$env:|GetEnvironmentVariable|WriteAllText|>>'
-        $text -notmatch $forbidden -and $libraryText -notmatch $forbidden
+        $text -notmatch $forbidden -and $libraryText -notmatch $forbidden -and $healthLibraryText -notmatch $forbidden
     }
     Test-Case S06 {
-        # 選派入口只 dot-source 一個檔：以 $PSScriptRoot 為基準的 lib\executor-registry.ps1；共用函式檔本身不 dot-source 任何檔，也不含頂層陳述（只定義函式）。
+        # 選派入口只 dot-source 兩個檔：以 $PSScriptRoot 為基準的 lib\executor-registry.ps1 與 lib\codex-account-health.ps1；
+        # 兩個共用函式檔本身不 dot-source 任何檔，也不含頂層陳述（只定義函式）。選派入口不內嵌到期判定與共用函式的定義。
+        $dotSourceFilter = { param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot }
         $selectorAst = [Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$null, [ref]$null)
-        $dotSources = @($selectorAst.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot }, $true))
+        $dotSources = @($selectorAst.FindAll($dotSourceFilter, $true))
         $libraryAst = [Management.Automation.Language.Parser]::ParseFile($libraryPath, [ref]$null, [ref]$null)
-        $libraryDotSources = @($libraryAst.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot }, $true))
+        $libraryDotSources = @($libraryAst.FindAll($dotSourceFilter, $true))
         $libraryTopLevel = @($libraryAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
-        $dotSources.Count -eq 1 -and $dotSources[0].Extent.Text -ceq '. $script:RegistryLibraryPath' -and
+        $healthAst = [Management.Automation.Language.Parser]::ParseFile($healthLibraryPath, [ref]$null, [ref]$null)
+        $healthDotSources = @($healthAst.FindAll($dotSourceFilter, $true))
+        $healthTopLevel = @($healthAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
+        $healthFunctionNames = @($healthAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+        $selectorFunctionNames = @($selectorAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+        $dotSources.Count -eq 2 -and $dotSources[0].Extent.Text -ceq '. $script:RegistryLibraryPath' -and $dotSources[1].Extent.Text -ceq '. $script:HealthLibraryPath' -and
         $text -match [regex]::Escape("`$script:RegistryLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\executor-registry.ps1'") -and
+        $text -match [regex]::Escape("`$script:HealthLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\codex-account-health.ps1'") -and
         $text -notmatch '(?im)^\s*(Import-Module|using\s+module)' -and $libraryDotSources.Count -eq 0 -and $libraryTopLevel.Count -eq 0 -and
+        $healthDotSources.Count -eq 0 -and $healthTopLevel.Count -eq 0 -and $healthFunctionNames.Count -gt 0 -and
+        $text -notmatch 'expires_at_utc' -and @($selectorFunctionNames | Where-Object { $healthFunctionNames -contains $_ }).Count -eq 0 -and
         $text -notmatch 'function (Read-ExecutorRegistry|ConvertTo-ExecutorRegistry|ConvertTo-ValidatedRegistry)\b'
     }
     Test-Case S07 {
@@ -206,6 +221,11 @@ try {
             Set-Content -LiteralPath (Join-Path $isolated 'lib\executor-registry.ps1') -Value 'function Read-ExecutorRegistry { ' -Encoding utf8
             $broken = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
             Copy-Item -LiteralPath $libraryPath -Destination (Join-Path $isolated 'lib\executor-registry.ps1') -Force
+            # 帳號健康記錄共用函式檔不存在或有語法錯誤時，以 SelectorHealthLibraryUnavailable 結束碼 1 明確失敗，stdout 為空。
+            $healthMissing = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
+            Set-Content -LiteralPath (Join-Path $isolated 'lib\codex-account-health.ps1') -Value 'function Get-CodexHealthContext { ' -Encoding utf8
+            $healthBroken = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
+            Copy-Item -LiteralPath $healthLibraryPath -Destination (Join-Path $isolated 'lib\codex-account-health.ps1') -Force
             $otherDirectory = Join-Path $tempRoot 'other-cwd'
             $null = New-Item -ItemType Directory -Path $otherDirectory -Force
             $loaded = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath -WorkingDirectory $otherDirectory
@@ -213,6 +233,8 @@ try {
         finally { $script:scriptPath = $saved }
         $missing.ExitCode -eq 1 -and $missing.StdErr.StartsWith('SelectorRegistryLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($missing.StdOut) -and
         $broken.ExitCode -eq 1 -and $broken.StdErr.StartsWith('SelectorRegistryLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($broken.StdOut) -and
+        $healthMissing.ExitCode -eq 1 -and $healthMissing.StdErr.StartsWith('SelectorHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($healthMissing.StdOut) -and
+        $healthBroken.ExitCode -eq 1 -and $healthBroken.StdErr.StartsWith('SelectorHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($healthBroken.StdOut) -and
         $loaded.ExitCode -eq 0 -and $loaded.Json.executor.id -ceq 'sonnet'
     }
     Test-Case S04 {
@@ -936,8 +958,9 @@ try {
     # 決定性
     Test-Case X01 {
         foreach ($case in @('-Type edit -E true -T false -Label 範例', '-Type review -ImplementerFamily claude -Offline codex-review', '-Type advise -ImplementerFamily claude', '-Type test -Tags browse -Offline codex-test', '-Type edit -E true -T false -EscalateFrom haiku')) {
-            $first = Invoke-Selector -Arguments (Split-Args $case)
-            $second = Invoke-Selector -Arguments (Split-Args $case)
+            # 現在時間是輸入之一：固定 -NowUtc 後兩次輸出才會相同。
+            $first = Invoke-Selector -Arguments ((Split-Args $case) + @('-NowUtc', '2026-12-04T00:00:00Z'))
+            $second = Invoke-Selector -Arguments ((Split-Args $case) + @('-NowUtc', '2026-12-04T00:00:00Z'))
             if ($first.StdOut -cne $second.StdOut -or $first.ExitCode -ne $second.ExitCode) { throw "輸出不一致：$case" }
         }
         $a = Invoke-Selector -Arguments @('-Describe')
@@ -1110,6 +1133,252 @@ try {
         $switchedBack = New-RegistryCopy 'entry-switch-back' { param($r) (Get-ExecutorNode $r 'codex-review').entry = 'scripts/Invoke-Other.ps1' }
         $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude') -Registry $switchedBack
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and $r.Json.executor.entry -ceq 'scripts/Invoke-Other.ps1' -and $r.Json.dispatchLine -ceq '[派工] 交給 Codex review：審查'
+    }
+    # 帳號健康記錄：選派入口唯讀讀取 machine.json 同目錄的 codex-account-health.json，到期自動恢復。
+    $healthNow = '2026-12-04T00:00:00Z'
+    $reviewFallbackModel = 'gpt-5.6-terra'
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
+    function New-HealthEnvironment {
+        param([string]$Name, [string[]]$AccountName = @('acct-a', 'acct-b'), [string]$RawHealthText)
+
+        # 在 tempRoot 下建 health-<Name>\machine.json 與各帳號目錄（review 檔位的主要 model 為 gpt-6.2-sol，test 檔位為 gpt-6.1-terra）。
+        $root = Join-Path $tempRoot ('health-' + $Name)
+        $null = New-Item -ItemType Directory -Path $root -Force
+        $accounts = @()
+        foreach ($item in $AccountName) {
+            # 登記帳號的 codex_home 以 GetFullPath 正規化（展開 8.3 短檔名），健康記錄也以正規化後的路徑比對。
+            $accountHome = [IO.Path]::GetFullPath((Join-Path $root $item))
+            $null = New-Item -ItemType Directory -Path $accountHome -Force
+            [IO.File]::WriteAllText((Join-Path $accountHome 'review.config.toml'), "model = `"gpt-6.2-sol`"`n", $utf8NoBom)
+            [IO.File]::WriteAllText((Join-Path $accountHome 'test.config.toml'), "model = `"gpt-6.1-terra`"`n", $utf8NoBom)
+            $accounts += [ordered]@{ name = $item; codex_home = $accountHome }
+        }
+        $machine = Join-Path $root 'machine.json'
+        [IO.File]::WriteAllText($machine, ([ordered]@{ schema = 'ai-agents.machine.v1'; codex_accounts = @($accounts) } | ConvertTo-Json -Depth 5), $utf8NoBom)
+        $healthPath = Join-Path $root 'codex-account-health.json'
+        if ($PSBoundParameters.ContainsKey('RawHealthText')) { [IO.File]::WriteAllText($healthPath, $RawHealthText, $utf8NoBom) }
+        return [pscustomobject]@{ Root = $root; Machine = $machine; Health = $healthPath; Accounts = $accounts }
+    }
+    function New-HealthEntry {
+        param($Environment, [string]$Account, [string]$Reason, [string]$Profile = 'review', [string]$Model = 'gpt-6.2-sol', [string]$ExpiresUtc = '2026-12-04T01:00:00Z')
+
+        $accountHome = @($Environment.Accounts | Where-Object { $_.name -eq $Account })[0].codex_home
+        return [ordered]@{
+            account_name = $Account; codex_home = $accountHome; profile = $Profile; model = $(if ($Reason -ceq 'usage-limit') { $null } else { $Model }); reason_code = $Reason
+            recorded_at_utc = '2026-12-03T23:00:00Z'; expires_at_utc = $ExpiresUtc; evidence = [ordered]@{ test = 'fixture' }
+        }
+    }
+    function Write-HealthEntries {
+        param($Environment, [object[]]$Entry)
+
+        [IO.File]::WriteAllText($Environment.Health, ([ordered]@{ schema = 'ai-agents.codex-account-health.v1'; entries = @($Entry) } | ConvertTo-Json -Depth 6), $utf8NoBom)
+    }
+    function Invoke-HealthSelect {
+        param($Environment, [string]$ExtraArguments = '', [string]$TypeArguments = '-Type review -ImplementerFamily claude')
+
+        return Invoke-Selector -Arguments ((Split-Args $TypeArguments) + (Split-Args $ExtraArguments) + @('-MachineConfigPath', $Environment.Machine, '-NowUtc', $healthNow))
+    }
+    function Get-DirectoryListing {
+        param([string]$Path)
+
+        return (Get-ChildItem -LiteralPath $Path -Recurse -Force | Sort-Object FullName | ForEach-Object { '{0}|{1}|{2}' -f $_.FullName, $(if ($_.PSIsContainer) { 0 } else { $_.Length }), $(if ($_.PSIsContainer) { 0 } else { $_.LastWriteTimeUtc.Ticks }) }) -join "`n"
+    }
+    Test-Case H01 {
+        # 沒有健康狀態檔：不略過，labels.health 為 absent、來源為參數。
+        $e = New-HealthEnvironment 'h01'
+        $r = Invoke-HealthSelect $e
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and @($r.Json.skipped).Count -eq 0 -and
+        $r.Json.labels.health.state -ceq 'absent' -and $r.Json.labels.health.source -ceq 'param' -and $r.Json.labels.health.path -ceq $e.Health
+    }
+    Test-Case H02 {
+        # usage-limit 在全部登記帳號上有效：Codex 執行者略過，原因為 account-health，until_utc 取各帳號到期時間的最小值，改由 Claude 執行者承接。
+        $e = New-HealthEnvironment 'h02'
+        Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit' -ExpiresUtc '2026-12-04T05:00:00Z'), (New-HealthEntry $e 'acct-b' 'usage-limit' -ExpiresUtc '2026-12-04T03:00:00Z'))
+        $r = Invoke-HealthSelect $e
+        $skip = @($r.Json.skipped)
+        $r.ExitCode -eq 0 -and $r.Json.executor.platform -ceq 'claude' -and $skip.Count -eq 1 -and $skip[0].id -ceq 'codex-review' -and $skip[0].reason -ceq 'account-health' -and
+        (@($skip[0].kinds) -join ',') -ceq 'usage-limit' -and $r.StdOut -match '"until_utc":\s*"2026-12-04T03:00:00Z"' -and $r.Json.labels.health.state -ceq 'ok' -and
+        $r.Json.dispatchLine.Contains('已略過 codex-review（帳號額度用完，記錄至 ') -and $r.Json.dispatchLine -notmatch '離線'
+    }
+    Test-Case H03 {
+        # 只有部分帳號 usage-limit：仍有可用帳號，不略過。
+        $e = New-HealthEnvironment 'h03'
+        Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit'))
+        $r = Invoke-HealthSelect $e
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and @($r.Json.skipped).Count -eq 0
+    }
+    Test-Case H04 {
+        # 到期時間等於現在視為已過期，晚一秒仍有效。
+        $edge = New-HealthEnvironment 'h04a'
+        Write-HealthEntries $edge @((New-HealthEntry $edge 'acct-a' 'usage-limit' -ExpiresUtc $healthNow), (New-HealthEntry $edge 'acct-b' 'usage-limit' -ExpiresUtc $healthNow))
+        $later = New-HealthEnvironment 'h04b'
+        Write-HealthEntries $later @((New-HealthEntry $later 'acct-a' 'usage-limit' -ExpiresUtc '2026-12-04T00:00:01Z'), (New-HealthEntry $later 'acct-b' 'usage-limit' -ExpiresUtc '2026-12-04T00:00:01Z'))
+        $rEdge = Invoke-HealthSelect $edge
+        $rLater = Invoke-HealthSelect $later
+        $rEdge.Json.executor.id -ceq 'codex-review' -and @($rEdge.Json.skipped).Count -eq 0 -and @($rLater.Json.skipped).Count -eq 1 -and $rLater.Json.executor.platform -ceq 'claude'
+    }
+    Test-Case H05 {
+        # model-not-supported：主要 model 被擋但備援 model 可用時不略過；兩個 model 都被擋才略過，判定行寫不支援檔位 model。
+        $primaryOnly = New-HealthEnvironment 'h05a'
+        Write-HealthEntries $primaryOnly @((New-HealthEntry $primaryOnly 'acct-a' 'model-not-supported'), (New-HealthEntry $primaryOnly 'acct-b' 'model-not-supported'))
+        $both = New-HealthEnvironment 'h05b'
+        Write-HealthEntries $both @(
+            (New-HealthEntry $both 'acct-a' 'model-not-supported'), (New-HealthEntry $both 'acct-a' 'model-not-supported' -Model $reviewFallbackModel),
+            (New-HealthEntry $both 'acct-b' 'model-not-supported'), (New-HealthEntry $both 'acct-b' 'model-not-supported' -Model $reviewFallbackModel))
+        $r1 = Invoke-HealthSelect $primaryOnly
+        $r2 = Invoke-HealthSelect $both
+        $skip = @($r2.Json.skipped)
+        $r1.Json.executor.id -ceq 'codex-review' -and @($r1.Json.skipped).Count -eq 0 -and
+        $skip.Count -eq 1 -and (@($skip[0].kinds) -join ',') -ceq 'model-not-supported' -and $r2.Json.dispatchLine.Contains('已略過 codex-review（帳號不支援檔位 model，記錄至 ')
+    }
+    Test-Case H06 {
+        # 一個帳號 usage-limit、另一個帳號 model 全擋：略過，kinds 兩類都列出，判定行寫額度用完或不支援檔位 model。
+        $e = New-HealthEnvironment 'h06'
+        Write-HealthEntries $e @(
+            (New-HealthEntry $e 'acct-a' 'usage-limit'),
+            (New-HealthEntry $e 'acct-b' 'model-not-supported'), (New-HealthEntry $e 'acct-b' 'model-not-supported' -Model $reviewFallbackModel))
+        $r = Invoke-HealthSelect $e
+        $skip = @($r.Json.skipped)
+        $skip.Count -eq 1 -and (@($skip[0].kinds) -join ',') -ceq 'model-not-supported,usage-limit' -and $r.Json.dispatchLine.Contains('已略過 codex-review（帳號額度用完或不支援檔位 model，記錄至 ')
+    }
+    Test-Case H07 {
+        # 健康狀態檔無法解析：視為沒有記錄，labels.health.state 為 invalid，不阻擋派工。
+        $e = New-HealthEnvironment 'h07' -RawHealthText '{ not json'
+        $r = Invoke-HealthSelect $e
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and $r.Json.labels.health.state -ceq 'invalid' -and @($r.Json.skipped).Count -eq 0
+    }
+    Test-Case H08 {
+        # machine.json 不存在或沒有登記帳號：視為沒有記錄，state 為 machine-unreadable，結束碼仍為 0。
+        $missing = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
+        $noAccount = New-HealthEnvironment 'h08' -AccountName @()
+        $empty = Invoke-HealthSelect $noAccount
+        $missing.ExitCode -eq 0 -and $missing.Json.labels.health.state -ceq 'machine-unreadable' -and $missing.Json.executor.id -ceq 'codex-review' -and
+        $empty.ExitCode -eq 0 -and $empty.Json.labels.health.state -ceq 'machine-unreadable' -and $empty.Json.executor.id -ceq 'codex-review'
+    }
+    Test-Case H09 {
+        # -Offline 先於帳號健康判定：同一執行者同時符合時略過原因為 offline；-Incomplete 達上限的執行者同時被健康記錄擋住時原因為 account-health。
+        $e = New-HealthEnvironment 'h09'
+        Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit'), (New-HealthEntry $e 'acct-b' 'usage-limit'))
+        $offline = Invoke-HealthSelect $e '-Offline codex-review'
+        $incomplete = Invoke-HealthSelect $e '-Incomplete codex-review:3'
+        @($offline.Json.skipped).Count -eq 1 -and $offline.Json.skipped[0].reason -ceq 'offline' -and $null -eq $offline.Json.skipped[0].PSObject.Properties['kinds'] -and
+        @($incomplete.Json.skipped).Count -eq 1 -and $incomplete.Json.skipped[0].reason -ceq 'account-health'
+    }
+    Test-Case H10 {
+        # usage-limit 以帳號為單位，不分檔位：記錄寫在 review 檔位，test 檔位的 Codex 執行者同樣被略過。
+        $e = New-HealthEnvironment 'h10'
+        Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit' -Profile 'review'), (New-HealthEntry $e 'acct-b' 'usage-limit' -Profile 'review'))
+        $r = Invoke-HealthSelect $e -TypeArguments '-Type test -Tags browse'
+        $r.ExitCode -eq 0 -and @($r.Json.skipped | Where-Object { $_.id -ceq 'codex-test' -and $_.reason -ceq 'account-health' }).Count -eq 1
+    }
+    Test-Case H11 {
+        # -NowUtc 無法解析：結束碼 2，錯誤碼 SelectorNowInvalid，stdout 為空。
+        $e = New-HealthEnvironment 'h11'
+        $r = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-MachineConfigPath', $e.Machine, '-NowUtc', 'not-a-time'))
+        $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorNowInvalid') -and [string]::IsNullOrWhiteSpace($r.StdOut)
+    }
+    Test-Case H12 {
+        # 選派入口不寫檔：執行前後健康狀態檔的位元組與目錄內容完全相同（已到期的項目不被清除）。
+        $e = New-HealthEnvironment 'h12'
+        Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit' -ExpiresUtc '2026-12-03T00:00:00Z'), (New-HealthEntry $e 'acct-b' 'usage-limit'))
+        $before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($e.Health))
+        $listing = Get-DirectoryListing $e.Root
+        $null = Invoke-HealthSelect $e
+        $before -ceq [Convert]::ToBase64String([IO.File]::ReadAllBytes($e.Health)) -and $listing -ceq (Get-DirectoryListing $e.Root)
+    }
+    Test-Case H13 {
+        # 未指定 -MachineConfigPath 時以純檔案讀取解出主 checkout：獨立 repo 與連結 worktree 都指向主 checkout 的 .local\machine.json，
+        # 解不出時（沒有 .git）labels.health.source 為 none、state 為 unresolved。測試使用隔離複本，不讀真實 repo 的狀態檔。
+        function New-SelectorCopy {
+            param([string]$Directory)
+
+            $null = New-Item -ItemType Directory -Path (Join-Path $Directory 'scripts\lib') -Force
+            Copy-Item -LiteralPath $scriptPath -Destination (Join-Path $Directory 'scripts\Select-DispatchExecutor.ps1')
+            Copy-Item -LiteralPath $libraryPath -Destination (Join-Path $Directory 'scripts\lib\executor-registry.ps1')
+            Copy-Item -LiteralPath $healthLibraryPath -Destination (Join-Path $Directory 'scripts\lib\codex-account-health.ps1')
+            return (Join-Path $Directory 'scripts\Select-DispatchExecutor.ps1')
+        }
+        $main = Join-Path $tempRoot 'default-main'
+        $null = New-Item -ItemType Directory -Path (Join-Path $main '.git\worktrees\wt1') -Force
+        [IO.File]::WriteAllText((Join-Path $main '.git\worktrees\wt1\commondir'), "..\..`n", $utf8NoBom)
+        $null = New-Item -ItemType Directory -Path (Join-Path $main '.local') -Force
+        $mainScript = New-SelectorCopy $main
+        $linked = Join-Path $tempRoot 'default-linked'
+        $linkedScript = New-SelectorCopy $linked
+        [IO.File]::WriteAllText((Join-Path $linked '.git'), ('gitdir: ' + (Join-Path $main '.git\worktrees\wt1') + "`n"), $utf8NoBom)
+        $bare = Join-Path $tempRoot 'default-bare'
+        $bareScript = New-SelectorCopy $bare
+        $e = New-HealthEnvironment 'default-env'
+        Copy-Item -LiteralPath $e.Machine -Destination (Join-Path $main '.local\machine.json')
+        $saved = $script:scriptPath
+        try {
+            $arguments = @('-Type', 'review', '-ImplementerFamily', 'claude', '-NowUtc', $healthNow)
+            $script:scriptPath = $mainScript
+            $inMain = Invoke-Selector -Arguments $arguments -Registry $registryPath -NoDefaultMachine
+            $script:scriptPath = $linkedScript
+            $inLinked = Invoke-Selector -Arguments $arguments -Registry $registryPath -NoDefaultMachine
+            $script:scriptPath = $bareScript
+            $inBare = Invoke-Selector -Arguments $arguments -Registry $registryPath -NoDefaultMachine
+        }
+        finally { $script:scriptPath = $saved }
+        $expected = Join-Path $main '.local\codex-account-health.json'
+        $inMain.ExitCode -eq 0 -and $inMain.Json.labels.health.source -ceq 'resolved' -and $inMain.Json.labels.health.path -ceq $expected -and $inMain.Json.labels.health.state -ceq 'absent' -and
+        $inLinked.ExitCode -eq 0 -and $inLinked.Json.labels.health.source -ceq 'resolved' -and $inLinked.Json.labels.health.path -ceq $expected -and
+        $inBare.ExitCode -eq 0 -and $inBare.Json.labels.health.source -ceq 'none' -and $inBare.Json.labels.health.state -ceq 'unresolved'
+    }
+    Test-Case H14 {
+        # -MachineConfigPath 為裸檔名（工作目錄即 machine.json 所在目錄）：解析成完整路徑後讀同目錄狀態檔，正常選派；指向磁碟機根目錄（沒有父目錄）時降級為 machine-unreadable，不中止。
+        $e = New-HealthEnvironment 'h14'
+        Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit'), (New-HealthEntry $e 'acct-b' 'usage-limit'))
+        $bare = Invoke-Selector -Arguments (@('-Type', 'review', '-ImplementerFamily', 'claude', '-MachineConfigPath', 'machine.json', '-NowUtc', $healthNow)) -WorkingDirectory $e.Root
+        $dotted = Invoke-Selector -Arguments (@('-Type', 'review', '-ImplementerFamily', 'claude', '-MachineConfigPath', '.\machine.json', '-NowUtc', $healthNow)) -WorkingDirectory $e.Root
+        $driveRoot = Invoke-Selector -Arguments (@('-Type', 'review', '-ImplementerFamily', 'claude', '-MachineConfigPath', [IO.Path]::GetPathRoot($e.Root), '-NowUtc', $healthNow))
+        $bare.ExitCode -eq 0 -and $bare.Json.executor.platform -ceq 'claude' -and @($bare.Json.skipped).Count -eq 1 -and $bare.Json.skipped[0].reason -ceq 'account-health' -and
+        $bare.Json.labels.health.state -ceq 'ok' -and $bare.Json.labels.health.source -ceq 'param' -and ([IO.Path]::GetFullPath($bare.Json.labels.health.path) -ieq [IO.Path]::GetFullPath($e.Health)) -and
+        $dotted.ExitCode -eq 0 -and $dotted.Json.labels.health.state -ceq 'ok' -and @($dotted.Json.skipped).Count -eq 1 -and
+        $driveRoot.ExitCode -eq 0 -and $driveRoot.Json.labels.health.state -ceq 'machine-unreadable' -and $driveRoot.Json.executor.id -ceq 'codex-review' -and
+        $null -eq $driveRoot.Json.labels.health.path -and $driveRoot.StdOut -match '"health":\s*\{[^}]*"path":\s*null'
+    }
+    Test-Case H15 {
+        # 健康記錄只影響 Codex 執行者：同一組參數下，Claude 執行者（survey）的選中者、候選清單與略過清單在有記錄與無記錄時完全相同。
+        $withRecords = New-HealthEnvironment 'h15a'
+        Write-HealthEntries $withRecords @((New-HealthEntry $withRecords 'acct-a' 'usage-limit'), (New-HealthEntry $withRecords 'acct-b' 'usage-limit'), (New-HealthEntry $withRecords 'acct-a' 'model-not-supported'))
+        $noRecords = New-HealthEnvironment 'h15b'
+        $a = Invoke-HealthSelect $withRecords -TypeArguments '-Type survey'
+        $b = Invoke-HealthSelect $noRecords -TypeArguments '-Type survey'
+        $a.ExitCode -eq 0 -and $b.ExitCode -eq 0 -and $a.Json.executor.platform -ceq 'claude' -and $a.Json.executor.id -ceq $b.Json.executor.id -and
+        ((ConvertTo-Json -InputObject @($a.Json.candidates) -Depth 6) -ceq (ConvertTo-Json -InputObject @($b.Json.candidates) -Depth 6)) -and
+        @($a.Json.skipped).Count -eq 0 -and @($b.Json.skipped).Count -eq 0 -and $a.Json.labels.health.state -ceq 'ok' -and $b.Json.labels.health.state -ceq 'absent'
+    }
+    Test-Case H16 {
+        # labels.health.nowUtc 為注入的 -NowUtc（毫秒精度 UTC 文字）；未注入時為系統時鐘附近的時間。
+        $e = New-HealthEnvironment 'h16'
+        $injected = Invoke-HealthSelect $e
+        $clockBefore = [DateTimeOffset]::UtcNow
+        $clock = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-MachineConfigPath', $e.Machine))
+        $clockAfter = [DateTimeOffset]::UtcNow
+        # ConvertFrom-Json 會把時間字串轉成 DateTime，注入值以原始 stdout 文字比對。
+        $clockNow = [DateTimeOffset]$clock.Json.labels.health.nowUtc
+        $injected.ExitCode -eq 0 -and $injected.StdOut -match '"nowUtc":\s*"2026-12-04T00:00:00\.000Z"' -and $clock.ExitCode -eq 0 -and $clockNow -ge $clockBefore.AddSeconds(-2) -and $clockNow -le $clockAfter.AddSeconds(2)
+    }
+    Test-Case H17 {
+        # 狀態檔 schema 錯誤、缺必填欄位、項目不是物件時：與沒有狀態檔相同的選派結果（選中者、候選清單、略過清單），labels.health.state 為 invalid。
+        $baseline = New-HealthEnvironment 'h17base'
+        $expected = Invoke-HealthSelect $baseline
+        $wrongSchema = New-HealthEnvironment 'h17a' -RawHealthText '{"schema":"ai-agents.codex-account-health.v9","entries":[]}'
+        $missingField = New-HealthEnvironment 'h17b'
+        $partial = New-HealthEntry $missingField 'acct-a' 'usage-limit'
+        $partial.Remove('profile')
+        Write-HealthEntries $missingField @($partial, (New-HealthEntry $missingField 'acct-b' 'usage-limit'))
+        $notObject = New-HealthEnvironment 'h17c' -RawHealthText '{"schema":"ai-agents.codex-account-health.v1","entries":["x"]}'
+        $noEntries = New-HealthEnvironment 'h17d' -RawHealthText '{"schema":"ai-agents.codex-account-health.v1"}'
+        $ok = $expected.ExitCode -eq 0 -and $expected.Json.labels.health.state -ceq 'absent'
+        foreach ($case in @($wrongSchema, $missingField, $notObject, $noEntries)) {
+            $r = Invoke-HealthSelect $case
+            $ok = $ok -and $r.ExitCode -eq 0 -and $r.Json.labels.health.state -ceq 'invalid' -and $r.Json.executor.id -ceq $expected.Json.executor.id -and @($r.Json.skipped).Count -eq 0 -and
+            ((ConvertTo-Json -InputObject @($r.Json.candidates) -Depth 6) -ceq (ConvertTo-Json -InputObject @($expected.Json.candidates) -Depth 6))
+        }
+        $ok
     }
     # 結束碼與 stderr 格式彙整
     Test-Case Z01 {

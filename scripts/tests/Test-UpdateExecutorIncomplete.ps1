@@ -89,7 +89,7 @@ try {
     }
     Test-Case 'INC-SELECTOR 輸出值可直接作為選派入口的 -Incomplete' {
         $shown = Invoke-Incomplete ($common + @('-Action', 'Show', '-Task', 'impl'))
-        $output = @(& pwsh -NoProfile -File $selector -Type edit -E true -T false -Incomplete $shown.Json.incomplete_argument 2>&1)
+        $output = @(& pwsh -NoProfile -File $selector -Type edit -E true -T false -Incomplete $shown.Json.incomplete_argument -MachineConfigPath (Join-Path (Get-TestTempRoot) 'no-machine\machine.json') 2>&1)
         Assert-Equal 0 $LASTEXITCODE (($output | ForEach-Object { [string]$_ }) -join "`n")
         $selection = (($output | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json
         Assert-True ($selection.status -in @('selected', 'needs-user-decision', 'stopped'))

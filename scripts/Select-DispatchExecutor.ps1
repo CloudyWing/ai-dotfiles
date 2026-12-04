@@ -10,15 +10,20 @@ scripts\dispatch\executor-registry.json，依固定演算法選出執行者並�
 
 演算法：受理該類型、硬能力涵蓋有效標籤且條件全部符合的執行者為候選（必要條件）；
 候選依優先條件逐項比較，滿足者在前，第一項相同再比下一項，全部相同時排序值小者在前；
-依序略過 -Offline 列出者與未完成次數達登錄表 maxIncomplete 者，第一位未被略過者為選中者。
+依序略過 -Offline 列出者、帳號健康記錄有效期間內在全部登記帳號上都不可用的 Codex 執行者（reason 為 account-health）、
+未完成次數達登錄表 maxIncomplete 者，第一位未被略過者為選中者。
 
 登錄表的讀取與結構驗證載入同目錄 lib\executor-registry.ps1（產生器、Setup、帳號建立與派工前比對共用同一份）。
-腳本與該檔都不寫檔、不呼叫網路、不讀取環境變數，同輸入與同登錄表的輸出完全相同。
+帳號健康記錄（usage-limit 與 model-not-supported，到期自動恢復）的唯讀判定載入同目錄 lib\codex-account-health.ps1
+（派工入口共用同一份）。健康狀態檔取 machine.json 同目錄的 codex-account-health.json；未指定 -MachineConfigPath 時以純檔案讀取
+解出主 checkout 的 machine.json，解不出時視為沒有記錄。
+腳本與這兩個檔都不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程，輸出由輸入、登錄表、讀到的檔案與現在時間決定。
 
 結束碼：0 為 selected；10 為 needs-user-decision；20 為 needs-authorization；21 為 omitted（類型宣告 skippable 且沒有可選候選，含候選因未完成次數達上限而用盡）；22 為 stopped；
 2 為標註無效；3 為登錄表不存在或無效；
-1 為內部錯誤，或 lib\executor-registry.ps1 不存在或無法載入（SelectorRegistryLibraryUnavailable）。
-標註無效與登錄表無效時，stderr 首段格式為「Code：訊息」。
+1 為內部錯誤，或 lib\executor-registry.ps1 不存在或無法載入（SelectorRegistryLibraryUnavailable），
+或 lib\codex-account-health.ps1 不存在或無法載入（SelectorHealthLibraryUnavailable）。
+標註無效與登錄表無效時，stderr 首段格式為「Code：訊息」。-NowUtc 無法解析為 SelectorNowInvalid，結束碼 2。
 結束碼 2 的錯誤碼含 SelectorParameterBinding：多值參數以空白分隔時，多餘的值會成為位置參數，
 腳本以此錯誤碼回報；-Tags、-Prefer、-Offline 與 -Incomplete 的多個值請以逗號連接且不含空白。
 
@@ -48,7 +53,7 @@ scripts\dispatch\executor-registry.json，依固定演算法選出執行者並�
 使用者已授權 gated 執行者。
 
 .PARAMETER Offline
-經服務端拒絕且確認不可用的執行者 id，可用逗號分隔多個。
+經服務端拒絕且確認不可用的執行者 id，可用逗號分隔多個。帳號健康記錄有效期間內的略過由本腳本自行讀取，不必列入。
 
 .PARAMETER Incomplete
 同一任務內各執行者已累計的未完成次數，格式為 id:次數，可用逗號分隔多個，同一 id 只能出現一次。
@@ -62,6 +67,13 @@ scripts\dispatch\executor-registry.json，依固定演算法選出執行者並�
 
 .PARAMETER RegistryPath
 登錄表路徑，預設為 scripts\dispatch\executor-registry.json。
+
+.PARAMETER MachineConfigPath
+machine.json 的路徑，帳號健康狀態檔取同目錄的 codex-account-health.json。預設為主 checkout 的 .local\machine.json
+（以純檔案讀取解析，從線工作樹執行時也指向主 checkout）；解析不到時視為沒有記錄。測試與診斷時指定。
+
+.PARAMETER NowUtc
+判定健康記錄是否有效的現在時間（ISO 8601 字串），預設為系統時鐘。測試與診斷用，無法解析時以 SelectorNowInvalid 結束碼 2 拒絕。
 
 .PARAMETER Describe
 輸出登錄表的標籤詞彙、類型、旗標需求與執行者摘要，不做選擇。
@@ -81,6 +93,8 @@ param(
     [string]$EscalateFrom,
     [string]$Label,
     [string]$RegistryPath,
+    [string]$MachineConfigPath,
+    [string]$NowUtc,
     [switch]$Describe,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$RemainingArgument
@@ -93,6 +107,8 @@ $script:SelectionSchema = 'ai-agents.executor-selection.v1'
 $script:DescribeSchema = 'ai-agents.executor-describe.v1'
 $script:DeepFlagProvided = $PSBoundParameters.ContainsKey('Deep')
 $script:EscalateFromProvided = $PSBoundParameters.ContainsKey('EscalateFrom')
+$script:NowUtcProvided = $PSBoundParameters.ContainsKey('NowUtc')
+$script:MachineConfigPathProvided = $PSBoundParameters.ContainsKey('MachineConfigPath')
 # 優先條件 family：執行者家族不等於實作者家族。判定行以白話說明。
 $script:FamilyPreference = 'family'
 $script:PreferenceCaptions = @{ family = '找不到不同模型家族的執行者，改由同家族審查' }
@@ -100,9 +116,13 @@ $script:PreferenceCaptions = @{ family = '找不到不同模型家族的執行�
 $script:TypeVerbs = @{ edit = '改檔'; survey = '盤點取證'; design = '設計起草'; test = '測試取證'; generate = '產生影像'; factcheck = '事實查核'; review = '審查'; advise = '提供顧問意見' }
 $script:FlagPhrases = @{ 'E=True' = '範圍已列明'; 'E=False' = '範圍需自行探索'; 'T=True' = '需要建置測試'; 'T=False' = '不需建置測試' }
 $script:SkipReasonPhrases = @{ offline = '離線'; 'incomplete-limit' = '未完成次數已達上限' }
+$script:HealthReasonCode = 'account-health'
+# 帳號健康記錄的略過原因（判定行附註）。kinds 含 usage-limit 時為額度用完，只有 model-not-supported 時為不支援檔位 model。
+$script:HealthKindPhrases = @{ 'usage-limit' = '帳號額度用完'; 'model-not-supported' = '帳號不支援檔位 model'; both = '帳號額度用完或不支援檔位 model' }
 
-# 登錄表的讀取與結構驗證在 lib\executor-registry.ps1，這是本腳本唯一載入的檔案，以本腳本所在位置為基準，
-# 不受呼叫端工作目錄影響。檔案不存在或無法解析時以 SelectorRegistryLibraryUnavailable 結束碼 1 結束。
+# 本腳本只載入兩個共用函式檔，皆以本腳本所在位置為基準，不受呼叫端工作目錄影響：
+# 登錄表的讀取與結構驗證在 lib\executor-registry.ps1，檔案不存在或無法解析時以 SelectorRegistryLibraryUnavailable 結束碼 1 結束；
+# 帳號健康記錄的唯讀判定在 lib\codex-account-health.ps1，檔案不存在或無法載入時以 SelectorHealthLibraryUnavailable 結束碼 1 結束。
 $script:RegistryLibraryPath = Join-Path -Path $PSScriptRoot -ChildPath 'lib\executor-registry.ps1'
 try {
     if (-not (Test-Path -LiteralPath $script:RegistryLibraryPath -PathType Leaf)) { throw ('檔案不存在：{0}' -f $script:RegistryLibraryPath) }
@@ -110,6 +130,17 @@ try {
 }
 catch {
     $loadMessage = 'SelectorRegistryLibraryUnavailable：無法載入登錄表共用函式檔 {0}：{1}' -f $script:RegistryLibraryPath, $_.Exception.Message
+    if ($MyInvocation.InvocationName -eq '.') { throw $loadMessage }
+    [Console]::Error.WriteLine($loadMessage)
+    exit 1
+}
+$script:HealthLibraryPath = Join-Path -Path $PSScriptRoot -ChildPath 'lib\codex-account-health.ps1'
+try {
+    if (-not (Test-Path -LiteralPath $script:HealthLibraryPath -PathType Leaf)) { throw ('檔案不存在：{0}' -f $script:HealthLibraryPath) }
+    . $script:HealthLibraryPath
+}
+catch {
+    $loadMessage = 'SelectorHealthLibraryUnavailable：無法載入帳號健康記錄共用函式檔 {0}：{1}' -f $script:HealthLibraryPath, $_.Exception.Message
     if ($MyInvocation.InvocationName -eq '.') { throw $loadMessage }
     [Console]::Error.WriteLine($loadMessage)
     exit 1
@@ -180,8 +211,15 @@ function Test-PreferenceMet {
     return ($Executor.Tags -contains $Preference)
 }
 
+function ConvertTo-HealthUntilText {
+    param($Value)
+
+    if ($null -eq $Value) { return $null }
+    return ([DateTimeOffset]$Value).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+}
+
 function Get-ExecutorSelection {
-    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string]$ImplementerFamily, [bool]$IsAuthorized, [string[]]$OfflineIds, $IncompleteCounts)
+    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string]$ImplementerFamily, [bool]$IsAuthorized, [string[]]$OfflineIds, $IncompleteCounts, $HealthContext)
 
     $reasons = @{}
     $ranked = New-Object 'System.Collections.Generic.List[object]'
@@ -199,6 +237,7 @@ function Get-ExecutorSelection {
     $chosen = $null
     $skipped = @()
     $hitIncompleteLimit = $false
+    $hitHealth = $false
     foreach ($candidate in $candidates) {
         $id = $candidate.Executor.Id
         if ($null -ne $chosen) { $reasons[$id] = 'eligible-lower-priority'; continue }
@@ -206,6 +245,18 @@ function Get-ExecutorSelection {
             $reasons[$id] = 'offline'
             $skipped += , ([ordered]@{ id = $id; reason = 'offline' })
             continue
+        }
+        # 帳號健康記錄：Codex 執行者的檔位在全部登記帳號上都不可用時視同離線略過，Claude 執行者不受影響。
+        if ($candidate.Executor.Platform -eq 'codex' -and $null -ne $HealthContext) {
+            $fallbackModels = @()
+            if ($null -ne $candidate.Executor.ProfileSettings -and $candidate.Executor.ProfileSettings.Contains('fallbackModels')) { $fallbackModels = @($candidate.Executor.ProfileSettings['fallbackModels']) }
+            $block = Get-CodexExecutorHealthBlock -Account @($HealthContext.accounts) -Entry @($HealthContext.entries) -Profile $candidate.Executor.Profile -FallbackModel $fallbackModels
+            if ([bool]$block.blocked) {
+                $reasons[$id] = $script:HealthReasonCode
+                $skipped += , ([ordered]@{ id = $id; reason = $script:HealthReasonCode; kinds = @($block.kinds); until_utc = (ConvertTo-HealthUntilText -Value $block.until_utc) })
+                $hitHealth = $true
+                continue
+            }
         }
         if ($IncompleteCounts.ContainsKey($id) -and $IncompleteCounts[$id] -ge $Registry.MaxIncomplete) {
             $reasons[$id] = 'incomplete-limit'
@@ -223,7 +274,7 @@ function Get-ExecutorSelection {
     }
     elseif ($candidates.Count -eq 0) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = 'no-eligible-executor' }
     elseif ($hitIncompleteLimit) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'needs-user-decision' }); $reason = 'all-candidates-exhausted' }
-    else { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = 'offline' }
+    else { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = $(if ($hitHealth) { $script:HealthReasonCode } else { 'offline' }) }
 
     $considered = @()
     foreach ($executor in @($Registry.Executors)) {
@@ -283,7 +334,15 @@ function Get-DispatchLine {
     if (@($Selection.Skipped).Count -gt 0) {
         $items = @($Selection.Skipped | ForEach-Object {
                 $reason = $_.reason
-                if ($script:SkipReasonPhrases.ContainsKey($reason)) { $reason = $script:SkipReasonPhrases[$reason] }
+                if ($reason -eq $script:HealthReasonCode) {
+                    $phraseKey = if (@($_.kinds) -contains 'usage-limit' -and @($_.kinds) -contains 'model-not-supported') { 'both' } elseif (@($_.kinds) -contains 'usage-limit') { 'usage-limit' } else { 'model-not-supported' }
+                    $reason = $script:HealthKindPhrases[$phraseKey]
+                    if (-not [string]::IsNullOrWhiteSpace([string]$_.until_utc)) {
+                        $until = [DateTimeOffset]::Parse([string]$_.until_utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal)
+                        $reason += '，記錄至 ' + $until.ToLocalTime().ToString('MM/dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) + ' 到期'
+                    }
+                }
+                elseif ($script:SkipReasonPhrases.ContainsKey($reason)) { $reason = $script:SkipReasonPhrases[$reason] }
                 '{0}（{1}）' -f $_.id, $reason
             })
         $line += '；已略過 ' + ($items -join '、')
@@ -362,6 +421,16 @@ function Invoke-Selector {
         return [pscustomobject]@{ Json = (ConvertTo-AsciiJson -Json ((Get-DescribeDocument -Registry $registry) | ConvertTo-Json -Depth 6)); ExitCode = 0 }
     }
 
+    # 帳號健康記錄判定用的現在時間：未提供時為系統時鐘，提供時須為可解析的 ISO 8601 時間。
+    $now = [DateTimeOffset]::UtcNow
+    if ($script:NowUtcProvided) {
+        $parsedNow = [DateTimeOffset]::MinValue
+        if ([string]::IsNullOrWhiteSpace($NowUtc) -or -not [DateTimeOffset]::TryParse($NowUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedNow)) {
+            throw (New-SelectorError -Code 'SelectorNowInvalid' -Message ('-NowUtc 必須是可解析的 ISO 8601 時間：{0}' -f $NowUtc) -ExitCode 2)
+        }
+        $now = $parsedNow
+    }
+
     if ([string]::IsNullOrWhiteSpace($Type) -or -not $registry.Types.Contains($Type)) {
         throw (New-SelectorError -Code 'SelectorTypeInvalid' -Message ('未知的任務類型：{0}。可用類型：{1}' -f $Type, (@($registry.Types.Keys) -join ', ')) -ExitCode 2)
     }
@@ -437,7 +506,21 @@ function Invoke-Selector {
     $incompleteLookup = @{}
     foreach ($id in $incompleteCounts.Keys) { $incompleteLookup[$id] = $incompleteCounts[$id] }
 
-    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -ImplementerFamily $ImplementerFamily -IsAuthorized ([bool]$Authorized) -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup
+    # 健康狀態檔取 machine.json 同目錄的 codex-account-health.json。路徑解不出、machine.json 不可讀、狀態檔不存在或內容無效時視為沒有記錄。
+    $healthSource = 'none'
+    $healthPath = $null
+    if ($script:MachineConfigPathProvided -and -not [string]::IsNullOrWhiteSpace($MachineConfigPath)) {
+        $healthSource = 'param'
+        $healthPath = $MachineConfigPath
+    }
+    else {
+        $resolvedPath = Resolve-CodexMainMachineConfigPath -StartDirectory $PSScriptRoot
+        if (-not [string]::IsNullOrWhiteSpace($resolvedPath)) { $healthSource = 'resolved'; $healthPath = $resolvedPath }
+    }
+    $healthContext = $null
+    if ($null -ne $healthPath) { $healthContext = Get-CodexHealthContext -MachineConfigPath $healthPath -NowUtc $now }
+
+    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -ImplementerFamily $ImplementerFamily -IsAuthorized ([bool]$Authorized) -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup -HealthContext $healthContext
 
     $labels = [ordered]@{}
     foreach ($flag in @($registry.Flags)) { if ($flags.ContainsKey($flag)) { $labels[$flag] = $flags[$flag] } }
@@ -447,6 +530,12 @@ function Invoke-Selector {
     $labels['authorized'] = [bool]$Authorized
     $labels['offline'] = @($offlineIds)
     $labels['incomplete'] = $incompleteCounts
+    $labels['health'] = [ordered]@{
+        source = $healthSource
+        state = $(if ($null -ne $healthContext) { [string]$healthContext.state } else { 'unresolved' })
+        path = $(if ($null -ne $healthContext -and -not [string]::IsNullOrEmpty([string]$healthContext.path)) { [string]$healthContext.path } else { $null })
+        nowUtc = $now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+    }
 
     $executorNode = $null
     if ($null -ne $selection.Executor) {
