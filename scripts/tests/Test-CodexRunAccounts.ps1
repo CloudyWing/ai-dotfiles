@@ -247,6 +247,119 @@ try {
         $again = Open-RunAccountLock -LockPath $lockFile -MaxAttempts 2 -DelayMilliseconds 10
         $again.Stream.Dispose()
     }
+    # usage-limit：帳號層級、可由重設時間決定到期，與 model-not-supported 互不影響。每個案例使用獨立的 machine.json 與狀態檔。
+    $usageNow = [DateTimeOffset]::Parse('2026-12-04T00:00:00Z', [Globalization.CultureInfo]::InvariantCulture)
+    $newUsageEnvironment = {
+        param([string]$Name)
+        $envRoot = New-TestDirectory -Name $Name
+        $homes = Join-Path $envRoot 'homes'
+        $first = New-TestAccountHome -Root $homes -Name 'acct-a' -Profile 'review' -Model 'gpt-a'
+        $second = New-TestAccountHome -Root $homes -Name 'acct-b' -Profile 'review' -Model 'gpt-b'
+        $null = New-TestAccountHome -Root $homes -Name 'acct-a' -Profile 'test' -Model 'gpt-a'
+        $null = New-TestAccountHome -Root $homes -Name 'acct-b' -Profile 'test' -Model 'gpt-b'
+        $machine = New-TestMachineConfig -Directory (Join-Path $envRoot '.local') -Account @(@{ name = 'acct-a'; codex_home = $first }, @{ name = 'acct-b'; codex_home = $second })
+        return [pscustomobject]@{ Machine = $machine; Health = Join-Path $envRoot '.local\codex-account-health.json'; HomeA = $first; HomeB = $second }
+    }
+    $registerUsage = {
+        param($Env, [string]$Account, [string]$Home_, [string]$Expires = '2026-12-04T01:00:00Z', [string]$Basis = 'default', [string]$Profile = 'review')
+        return Register-RunAccountHealth -AccountName $Account -CodexHome $Home_ -Profile $Profile -Model 'gpt-a' -ReasonCode 'usage-limit' -MachineConfigPath $Env.Machine -NowUtc $usageNow `
+            -ExpiresAtUtc ([DateTimeOffset]::Parse($Expires, [Globalization.CultureInfo]::InvariantCulture)) -ExpiresBasis $Basis -Evidence ([ordered]@{ dispatch_slug = 'x' })
+    }
+    Test-Case 'USAGE-LIMIT-REGISTER usage-limit 記錄含 reason_code、傳入的到期時間與 expires_basis，並保留觸發的檔位與 model' {
+        $e = & $newUsageEnvironment 'ul-register'
+        $null = & $registerUsage $e 'acct-a' $e.HomeA '2026-12-04T05:30:00Z' 'server-reset'
+        $document = Get-Content -LiteralPath $e.Health -Raw | ConvertFrom-Json
+        $saved = @($document.entries)[0]
+        Assert-Equal 'usage-limit' $saved.reason_code
+        Assert-Equal 'server-reset' $saved.expires_basis
+        Assert-Equal 'review' $saved.profile
+        Assert-Equal 'gpt-a' $saved.model
+        Assert-True (([DateTimeOffset]$saved.expires_at_utc) -eq [DateTimeOffset]::Parse('2026-12-04T05:30:00Z', [Globalization.CultureInfo]::InvariantCulture)) ('expires_at_utc 為 ' + $saved.expires_at_utc)
+        # model-not-supported 項目不寫 expires_basis。
+        $null = Register-RunAccountHealth -AccountName 'acct-b' -CodexHome $e.HomeB -Profile 'review' -Model 'gpt-b' -ReasonCode 'model-not-supported' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        $other = @((Get-Content -LiteralPath $e.Health -Raw | ConvertFrom-Json).entries | Where-Object { $_.reason_code -ceq 'model-not-supported' })[0]
+        Assert-True ($null -eq $other.PSObject.Properties['expires_basis']) 'model-not-supported 不應有 expires_basis'
+        Assert-True ((([DateTimeOffset]$other.expires_at_utc) - ([DateTimeOffset]$other.recorded_at_utc)).TotalHours -eq 24) 'model-not-supported 仍為 24 小時'
+    }
+    Test-Case 'USAGE-LIMIT-EXPIRY 重設時間大於記錄時間時採用（不設上限），否則為記錄時間加 1 小時' {
+        $future = Get-RunUsageLimitExpiry -LimitResetLocal '2026-12-04T05:30:00+00:00' -NowUtc $usageNow
+        Assert-Equal 'server-reset' $future.basis
+        Assert-True ($future.expires_at_utc -eq [DateTimeOffset]::Parse('2026-12-04T05:30:00Z', [Globalization.CultureInfo]::InvariantCulture)) '應採用重設時間'
+        $far = Get-RunUsageLimitExpiry -LimitResetLocal '2026-12-11T05:30:00+00:00' -NowUtc $usageNow
+        Assert-Equal 'server-reset' $far.basis
+        Assert-True (($far.expires_at_utc - $usageNow).TotalDays -gt 7) '重設時間在 7 天後也應採用，不設上限'
+        foreach ($case in @($null, '', 'not a time', '2026-12-03T23:00:00+00:00', '2026-12-04T00:00:00+00:00')) {
+            $default = Get-RunUsageLimitExpiry -LimitResetLocal $case -NowUtc $usageNow
+            Assert-Equal 'default' $default.basis ('輸入 [' + $case + '] 應為預設')
+            Assert-True (($default.expires_at_utc - $usageNow).TotalMinutes -eq 60) ('輸入 [' + $case + '] 應為記錄時間加 1 小時')
+        }
+    }
+    Test-Case 'USAGE-LIMIT-SKIP 有效的 usage-limit 讓該帳號被略過，帳號層級：換任何檔位結果相同；原因為 UsageLimitRecorded 並附記錄與到期時間' {
+        $e = & $newUsageEnvironment 'ul-skip'
+        $null = & $registerUsage $e 'acct-a' $e.HomeA
+        foreach ($profile in @('review', 'test')) {
+            $selection = Get-RunAccountCandidate -Profile $profile -MachineConfigPath $e.Machine -NowUtc $usageNow
+            Assert-Equal @('acct-b') (& $nameOf $selection.candidates) ('檔位 ' + $profile)
+            Assert-Equal @('UsageLimitRecorded') @($selection.skipped | ForEach-Object { $_.reason_code })
+            $detail = [string]@($selection.skipped)[0].detail
+            Assert-True ($detail.Contains('額度用完') -and $detail.Contains('2026-12-04T00:00:00') -and $detail.Contains('2026-12-04T01:00:00')) ('detail 為 ' + $detail)
+        }
+        $expired = Get-RunAccountCandidate -Profile 'review' -MachineConfigPath $e.Machine -NowUtc $usageNow.AddHours(2)
+        Assert-Equal @('acct-a', 'acct-b') (& $nameOf $expired.candidates)
+        Assert-Equal 0 @($expired.skipped).Count
+        $summary = Format-RunAccountSkippedSummary -Skipped $selection.skipped
+        Assert-True $summary.Contains('acct-a:UsageLimitRecorded:') '略過摘要應含帳號與原因'
+    }
+    Test-Case 'USAGE-LIMIT-ALL-SKIPPED 全部帳號都有效 usage-limit 時沒有候選，也不取最早者覆寫' {
+        $e = & $newUsageEnvironment 'ul-all'
+        $null = & $registerUsage $e 'acct-a' $e.HomeA '2026-12-04T03:00:00Z'
+        $null = & $registerUsage $e 'acct-b' $e.HomeB '2026-12-04T02:00:00Z'
+        $selection = Get-RunAccountCandidate -Profile 'review' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        Assert-Equal 0 @($selection.candidates).Count
+        Assert-Equal @('UsageLimitRecorded', 'UsageLimitRecorded') @($selection.skipped | ForEach-Object { $_.reason_code })
+    }
+    Test-Case 'HEALTH-MIXED 一個帳號 usage-limit、另一個帳號 model-not-supported 全擋時，只對後者做最早者覆寫' {
+        $e = & $newUsageEnvironment 'ul-mixed'
+        $null = & $registerUsage $e 'acct-a' $e.HomeA '2026-12-04T03:00:00Z'
+        $null = Register-RunAccountHealth -AccountName 'acct-b' -CodexHome $e.HomeB -Profile 'review' -Model 'gpt-b' -ReasonCode 'model-not-supported' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        $selection = Get-RunAccountCandidate -Profile 'review' -MachineConfigPath $e.Machine -NowUtc $usageNow.AddMinutes(1)
+        Assert-Equal @('acct-b') (& $nameOf $selection.candidates)
+        Assert-True ([bool]@($selection.candidates)[0].health_override) '應為 health_override'
+        Assert-Equal @('UsageLimitRecorded') @($selection.skipped | ForEach-Object { $_.reason_code })
+    }
+    Test-Case 'USAGE-LIMIT-SAME-KEY 同帳號再次記錄 usage-limit 取代原項目，檔內只有一筆；model-not-supported 項目不受影響' {
+        $e = & $newUsageEnvironment 'ul-samekey'
+        $null = Register-RunAccountHealth -AccountName 'acct-a' -CodexHome $e.HomeA -Profile 'review' -Model 'gpt-a' -ReasonCode 'model-not-supported' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        $null = & $registerUsage $e 'acct-a' $e.HomeA '2026-12-04T01:00:00Z'
+        $null = & $registerUsage $e 'acct-a' $e.HomeA '2026-12-04T04:00:00Z' 'server-reset' 'test'
+        $entries = @((Get-Content -LiteralPath $e.Health -Raw | ConvertFrom-Json).entries)
+        Assert-Equal 1 @($entries | Where-Object { $_.reason_code -ceq 'usage-limit' }).Count
+        Assert-Equal 1 @($entries | Where-Object { $_.reason_code -ceq 'model-not-supported' }).Count
+        $usage = @($entries | Where-Object { $_.reason_code -ceq 'usage-limit' })[0]
+        Assert-Equal 'server-reset' $usage.expires_basis
+        Assert-Equal 'test' $usage.profile
+    }
+    Test-Case 'USAGE-LIMIT-CLEAR-ON-SUCCESS Clear-RunAccountHealth 同時移除符合 4 鍵的 model-not-supported 項目與同帳號 usage-limit 項目，找不到時不寫檔' {
+        $e = & $newUsageEnvironment 'ul-clear'
+        $null = & $registerUsage $e 'acct-a' $e.HomeA '2026-12-04T03:00:00Z'
+        $null = Register-RunAccountHealth -AccountName 'acct-a' -CodexHome $e.HomeA -Profile 'review' -Model 'gpt-a' -ReasonCode 'model-not-supported' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        $null = & $registerUsage $e 'acct-b' $e.HomeB '2026-12-04T03:00:00Z'
+        $null = Clear-RunAccountHealth -AccountName 'acct-a' -CodexHome $e.HomeA -Profile 'review' -Model 'gpt-a' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        $left = @((Get-Content -LiteralPath $e.Health -Raw | ConvertFrom-Json).entries)
+        Assert-Equal @('acct-b') @($left | ForEach-Object { $_.account_name })
+        $before = (Get-Item -LiteralPath $e.Health).LastWriteTimeUtc.Ticks
+        Start-Sleep -Milliseconds 50
+        $null = Clear-RunAccountHealth -AccountName 'acct-a' -CodexHome $e.HomeA -Profile 'review' -Model 'gpt-a' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        Assert-Equal $before (Get-Item -LiteralPath $e.Health).LastWriteTimeUtc.Ticks
+    }
+    Test-Case 'USAGE-LIMIT-SKIP-REASON-TEXT 略過摘要的 UsageLimitRecorded 不附登入命令' {
+        $e = & $newUsageEnvironment 'ul-summary'
+        $null = & $registerUsage $e 'acct-a' $e.HomeA
+        $null = & $registerUsage $e 'acct-b' $e.HomeB
+        $selection = Get-RunAccountCandidate -Profile 'review' -MachineConfigPath $e.Machine -NowUtc $usageNow
+        $summary = Format-RunAccountSkippedSummary -Skipped $selection.skipped
+        Assert-True ($summary.Contains('UsageLimitRecorded') -and -not $summary.Contains('codex login')) $summary
+    }
     Test-Case 'NO-LEGACY-REFERENCE 帳號模組不引用現行模組，也不讀取 CODEX_HOME 環境變數' {
         $text = Get-Content -LiteralPath (Join-Path $moduleRoot '40-accounts.ps1') -Raw
         Assert-True (-not [regex]::IsMatch($text, 'scripts/dispatch|dispatch-evidence|common-runtime|\$env:CODEX_HOME\s*(?!=\s*'')')) '發現不允許的引用'

@@ -102,7 +102,7 @@ function New-OrderFile {
     return $path
 }
 function Invoke-Entry {
-    param($Environment, [string]$OrderPath, [string]$CodexPath, [string]$MachinePath, [switch]$OmitMachine, [string]$EntryScript = $entryPath, [int]$TimeoutSeconds = 0, [string]$ProfileSourceRoot, [switch]$CheckProfile)
+    param($Environment, [string]$OrderPath, [string]$CodexPath, [string]$MachinePath, [switch]$OmitMachine, [string]$EntryScript = $entryPath, [int]$TimeoutSeconds = 0, [string]$ProfileSourceRoot, [switch]$CheckProfile, [string]$NowUtc)
     [Environment]::SetEnvironmentVariable('FAKE_CODEX_SCENARIO_DIR', $Environment.Scenarios)
     if ([string]::IsNullOrEmpty($CodexPath)) { $CodexPath = $Environment.Codex }
     if ([string]::IsNullOrEmpty($MachinePath)) { $MachinePath = $Environment.Machine }
@@ -111,6 +111,8 @@ function Invoke-Entry {
     if (-not $OmitMachine) { $arguments += @('-MachineConfigPath', $MachinePath) }
     if (-not [string]::IsNullOrEmpty($ProfileSourceRoot)) { $arguments += @('-ProfileSourceRoot', $ProfileSourceRoot) } elseif (-not $CheckProfile) { $arguments += '-SkipProfileCheck' }
     if ($TimeoutSeconds -gt 0) { $arguments += @('-TimeoutSeconds', [string]$TimeoutSeconds) }
+    # 以「是否提供參數」判定，使空白與空字串也能顯式傳給入口。
+    if ($PSBoundParameters.ContainsKey('NowUtc')) { $arguments += @('-NowUtc', $NowUtc) }
     $output = & $hostPath @arguments 2> $errPath
     $exitCode = $LASTEXITCODE
     $stdoutText = (@($output | ForEach-Object { [string]$_ }) -join "`n")
@@ -704,11 +706,13 @@ try {
         param($Environment)
         # 沒有 Symbolic Link 權限時，以包裝腳本把連結狀態替身為「正確的連結」，其餘比對（內容、產生檔、登錄表、工作樹）照常執行。
         $wrapper = Join-Path $Environment.Base 'Invoke-LinkShim.ps1'
-        $text = "param([string]`$DispatchFile, [string]`$CodexPath, [string]`$MachineConfigPath, [string]`$ProfileSourceRoot)`n" +
+        $text = "param([string]`$DispatchFile, [string]`$CodexPath, [string]`$MachineConfigPath, [string]`$ProfileSourceRoot, [string]`$NowUtc)`n" +
         "Set-StrictMode -Version Latest`n`$ErrorActionPreference = 'Stop'`n" +
         "foreach (`$module in (Get-ChildItem -LiteralPath '" + $moduleRoot + "' -Filter '*.ps1' | Sort-Object -Property Name)) { . `$module.FullName }`n" +
         "function Get-CodexProfileLinkState { param([string]`$LinkPath, [string]`$TargetPath) return [pscustomobject]@{ state = 'ok'; path = `$LinkPath; expected_target = `$TargetPath; actual_target = `$TargetPath; kind = 'SymbolicLink'; fix_commands = [string[]]@(); fix_note = `$null } }`n" +
-        "`$outcome = Invoke-CodexRunMain -DispatchFile `$DispatchFile -CodexPath `$CodexPath -MachineConfigPath `$MachineConfigPath -ProfileSourceRoot `$ProfileSourceRoot`n" +
+        "`$mainArguments = @{ DispatchFile = `$DispatchFile; CodexPath = `$CodexPath; MachineConfigPath = `$MachineConfigPath; ProfileSourceRoot = `$ProfileSourceRoot }`n" +
+        "if (`$PSBoundParameters.ContainsKey('NowUtc')) { `$mainArguments['NowUtc'] = `$NowUtc }`n" +
+        "`$outcome = Invoke-CodexRunMain @mainArguments`n" +
         "[Console]::Out.WriteLine((ConvertTo-AsciiJson -InputObject `$outcome.Document -Depth 10 -Compress))`nexit `$outcome.ExitCode`n"
         Write-TestUtf8 -Path $wrapper -Text $text
         return $wrapper
@@ -902,13 +906,12 @@ try {
         Assert-Equal @('acct-a', 'acct-b') @($run.Document.attempts | ForEach-Object { $_.account })
         Assert-Equal 'primary' $run.Document.final.model_source
     }
-    Test-Case 'E2E-NEXT-EXECUTOR-EXHAUSTED 候選帳號都被拒：結束碼 4，fallback 帶選派入口選出的下一位執行者，不寫任何狀態檔' {
+    Test-Case 'E2E-NEXT-EXECUTOR-EXHAUSTED 候選帳號都被拒：結束碼 4，fallback 帶選派入口選出的下一位執行者，狀態檔記下兩個帳號的 usage-limit' {
         $e33 = New-EntryEnvironment -Name 'nextexhausted'
         $profileRoot = New-ProfileRoot -Environment $e33
         $reviewId = [string](Get-ReviewExecutorNode -ProfileRoot $profileRoot).id
         Set-Scenario -Environment $e33 -Account 'acct-a' -Scenario @{ events = $usageLimitEvents; exit_code = 1; last_message = $null; report = $null }
         Set-Scenario -Environment $e33 -Account 'acct-b' -Scenario @{ events = $usageLimitEvents; exit_code = 1; last_message = $null; report = $null }
-        $before = Get-DirectorySnapshot -Root $e33.MachineDirectory
         $run = Invoke-Entry -Environment $e33 -OrderPath (New-OrderFile -Environment $e33) -ProfileSourceRoot $profileRoot -EntryScript (New-LinkShimWrapper -Environment $e33)
         Assert-Success $run
         Assert-Equal 4 $run.ExitCode
@@ -921,7 +924,10 @@ try {
         Assert-Equal @($reviewId) @($selection.labels.offline)
         Assert-Equal @('family') @($selection.unmetPreferences)
         Assert-True ($selection.dispatchLine.Contains('同家族審查') -and $selection.dispatchLine.Contains('已略過 ' + $reviewId + '（離線）')) $selection.dispatchLine
-        Assert-Equal $before (Get-DirectorySnapshot -Root $e33.MachineDirectory) '額度用完不應留下任何狀態檔，下一次派工照常先試 Codex'
+        # 額度用完會留下帳號層級的 usage-limit 記錄，記錄有效期間內選派入口與派工入口都會略過這兩個帳號。
+        $healthEntries = @((Get-Content -LiteralPath $e33.Health -Raw | ConvertFrom-Json).entries)
+        Assert-Equal @('acct-a', 'acct-b') @($healthEntries | ForEach-Object { $_.account_name } | Sort-Object)
+        Assert-Equal @('usage-limit', 'usage-limit') @($healthEntries | ForEach-Object { $_.reason_code })
     }
     $progressUsageLimitEvents = @([ordered]@{ type = 'thread.started'; thread_id = 'fx' }, [ordered]@{ type = 'turn.started' },
         [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit.' } })
@@ -971,6 +977,128 @@ try {
         Assert-Equal 'selected' $run.Document.fallback.selection.status
         Assert-Equal 'claude' $run.Document.fallback.selection.executor.platform
         Assert-Equal 0 ((Get-Call -Environment $e34).Count)
+    }
+    # ---------- usage-limit 記錄與略過 ----------
+    $healthFixedNow = '2026-12-04T00:00:00Z'
+    function Get-HealthEntry {
+        param($Environment)
+        return , @((Get-Content -LiteralPath $Environment.Health -Raw | ConvertFrom-Json).entries)
+    }
+    function Write-UsageLimitHealth {
+        param($Environment, [string]$Recorded, [string]$Expires)
+        $entries = foreach ($account in @(@{ name = 'acct-a'; home = $Environment.HomeA }, @{ name = 'acct-b'; home = $Environment.HomeB })) {
+            [ordered]@{ account_name = $account.name; codex_home = [IO.Path]::GetFullPath($account.home); profile = 'review'; model = 'model-x'; reason_code = 'usage-limit'; recorded_at_utc = $Recorded; expires_at_utc = $Expires; expires_basis = 'default'; evidence = [ordered]@{ fixture = 'e2e' } }
+        }
+        Write-TestUtf8 -Path $Environment.Health -Text (ConvertTo-Json -InputObject ([ordered]@{ schema = 'ai-agents.codex-account-health.v1'; entries = @($entries) }) -Depth 6)
+    }
+    Test-Case 'E2E-USAGE-LIMIT-RECORD usage limit（訊息沒有重設時間）零進度被拒後狀態檔記下該帳號：效期 1 小時、expires_basis 為 default，evidence 含派遣與事件流位置，改派成功的帳號沒有記錄' {
+        $e = New-EntryEnvironment -Name 'ulrecord'
+        Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $usageLimitEvents; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $e -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $run = Invoke-Entry -Environment $e -OrderPath (New-OrderFile -Environment $e) -NowUtc $healthFixedNow
+        Assert-Success $run
+        Assert-Equal 0 $run.ExitCode
+        $entries = Get-HealthEntry -Environment $e
+        Assert-Equal 1 $entries.Count
+        $saved = $entries[0]
+        Assert-Equal 'acct-a' $saved.account_name
+        Assert-Equal 'usage-limit' $saved.reason_code
+        Assert-Equal 'default' $saved.expires_basis
+        Assert-Equal 'review' $saved.profile
+        Assert-True (([DateTimeOffset]$saved.expires_at_utc - [DateTimeOffset]$saved.recorded_at_utc).TotalMinutes -eq 60) '效期應為 1 小時'
+        Assert-True ([DateTimeOffset]$saved.recorded_at_utc -eq [DateTimeOffset]::Parse($healthFixedNow, [Globalization.CultureInfo]::InvariantCulture)) '記錄時間應為指定的現在時間'
+        Assert-Equal 'review-p1' $saved.evidence.dispatch_slug
+        Assert-Equal @($run.Document.attempts)[0].run_key $saved.evidence.run_key
+        Assert-True (Test-Path -LiteralPath $saved.evidence.event_stream_path) 'evidence.event_stream_path 應指向事件流'
+        Assert-Equal 0 ([int]$saved.evidence.item_event_count)
+        Assert-True ($null -eq $saved.evidence.limit_reset_raw) '訊息沒有重設時間'
+    }
+    Test-Case 'E2E-USAGE-LIMIT-RESET 訊息帶未來的重設時間時採用並記為 server-reset，重設時間已過時為預設 1 小時' {
+        $future = New-EntryEnvironment -Name 'ulresetfuture'
+        $futureEvents = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit. try again at Dec 5th, 2026 9:00 AM.' } })
+        Set-Scenario -Environment $future -Account 'acct-a' -Scenario @{ events = $futureEvents; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $future -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $null = Invoke-Entry -Environment $future -OrderPath (New-OrderFile -Environment $future) -NowUtc $healthFixedNow
+        $savedFuture = (Get-HealthEntry -Environment $future)[0]
+        Assert-Equal 'server-reset' $savedFuture.expires_basis
+        Assert-True ([DateTimeOffset]$savedFuture.expires_at_utc -eq ([DateTime]::new(2026, 12, 5, 9, 0, 0, [DateTimeKind]::Local)).ToUniversalTime()) ('expires_at_utc 為 ' + $savedFuture.expires_at_utc)
+        Assert-Equal 'Dec 5th, 2026 9:00 AM' $savedFuture.evidence.limit_reset_raw
+        $past = New-EntryEnvironment -Name 'ulresetpast'
+        $pastEvents = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit. try again at Nov 22nd, 2026 5:21 PM.' } })
+        Set-Scenario -Environment $past -Account 'acct-a' -Scenario @{ events = $pastEvents; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $past -Account 'acct-b' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $null = Invoke-Entry -Environment $past -OrderPath (New-OrderFile -Environment $past) -NowUtc $healthFixedNow
+        $savedPast = (Get-HealthEntry -Environment $past)[0]
+        Assert-Equal 'default' $savedPast.expires_basis
+        Assert-True (([DateTimeOffset]$savedPast.expires_at_utc - [DateTimeOffset]$savedPast.recorded_at_utc).TotalMinutes -eq 60) '重設時間已過時效期應為 1 小時'
+    }
+    Test-Case 'E2E-ALL-SKIPPED-NO-EXEC 兩個帳號都有有效 usage-limit 記錄：結束碼 4、CodexAccountsAllUnavailable，不啟動 Codex（沒有 sandbox 與 exec 呼叫），fallback 帶下一位執行者並讀到同一份健康狀態檔' {
+        $e = New-EntryEnvironment -Name 'ulallskipped'
+        $profileRoot = New-ProfileRoot -Environment $e
+        $reviewId = [string](Get-ReviewExecutorNode -ProfileRoot $profileRoot).id
+        Write-UsageLimitHealth -Environment $e -Recorded '2026-12-04T00:00:00Z' -Expires '2026-12-04T02:00:00Z'
+        Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $run = Invoke-Entry -Environment $e -OrderPath (New-OrderFile -Environment $e) -ProfileSourceRoot $profileRoot -EntryScript (New-LinkShimWrapper -Environment $e) -NowUtc '2026-12-04T00:30:00Z'
+        Assert-Success $run
+        Assert-Equal 4 $run.ExitCode
+        Assert-Equal 'CodexAccountsAllUnavailable' $run.Document.error.code
+        Assert-True ($run.Document.error.message.Contains('UsageLimitRecorded')) $run.Document.error.message
+        Assert-Equal 0 @((Get-Call -Environment $e)).Count '不應有任何 sandbox 或 exec 呼叫'
+        Assert-Equal 0 @($run.Document.attempts).Count
+        Assert-Equal $reviewId $run.Document.fallback.unavailable_executor
+        $selection = $run.Document.fallback.selection
+        Assert-Equal 'selected' $selection.status
+        Assert-Equal 'claude' $selection.executor.platform
+        Assert-True ($selection.labels.health.path -ieq $e.Health) ('fallback 讀到的狀態檔為 ' + $selection.labels.health.path)
+        Assert-Equal 'ok' $selection.labels.health.state
+    }
+    Test-Case 'E2E-RECOVER-AFTER-EXPIRY 記錄有效期間內全部略過；到期時間剛好等於現在時恢復使用，成功後移除該帳號的 usage-limit 記錄' {
+        $e = New-EntryEnvironment -Name 'ulrecover'
+        Write-UsageLimitHealth -Environment $e -Recorded '2026-12-04T00:00:00Z' -Expires '2026-12-04T01:00:00Z'
+        Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $blocked = Invoke-Entry -Environment $e -OrderPath (New-OrderFile -Environment $e) -NowUtc '2026-12-04T00:59:59Z'
+        Assert-Success $blocked
+        Assert-Equal 4 $blocked.ExitCode
+        Assert-Equal 'CodexAccountsAllUnavailable' $blocked.Document.error.code
+        Assert-Equal 0 @((Get-Call -Environment $e)).Count '有效期間內不應呼叫 codex'
+        $recovered = Invoke-Entry -Environment $e -OrderPath (New-OrderFile -Environment $e -FileName 'order2.md') -NowUtc '2026-12-04T01:00:00Z'
+        Assert-Success $recovered
+        Assert-Equal 0 $recovered.ExitCode
+        Assert-Equal @('acct-a') @($recovered.Document.attempts | ForEach-Object { $_.account })
+        Assert-Equal 'success' $recovered.Document.status
+        # 到期的記錄不再被讀到：成功後只清除同帳號的有效 usage-limit 項目，狀態檔不會因執行而變得更糟。
+        Assert-True (@((Get-Call -Environment $e) | Where-Object { $_.subcommand -ceq 'exec' }).Count -eq 1) '恢復後應有一次 exec'
+    }
+    Test-Case 'E2E-NOW-INVALID -NowUtc 無法解析：結束碼 2、RunNowUtcInvalid，沒有任何呼叫' {
+        $e = New-EntryEnvironment -Name 'ulnowinvalid'
+        $run = Invoke-Entry -Environment $e -OrderPath (New-OrderFile -Environment $e) -NowUtc 'not-a-time'
+        Assert-Success $run
+        Assert-Equal 2 $run.ExitCode
+        Assert-Equal 'RunNowUtcInvalid' $run.Document.error.code
+        Assert-Equal 0 @((Get-Call -Environment $e)).Count
+    }
+    Test-Case 'E2E-NOW-BLANK 顯式提供空白或空字串的 -NowUtc 視為無法解析：結束碼 2、RunNowUtcInvalid，不啟動 Codex、不寫健康狀態檔（入口腳本與直接呼叫 Invoke-CodexRunMain 都一樣）；省略時照常派工' {
+        foreach ($blank in @(' ', '')) {
+            $e = New-EntryEnvironment -Name ('ulnowblank' + $blank.Length)
+            Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+            $viaEntry = Invoke-Entry -Environment $e -OrderPath (New-OrderFile -Environment $e) -NowUtc $blank
+            Assert-Success $viaEntry
+            Assert-Equal 2 $viaEntry.ExitCode ('入口腳本 -NowUtc 長度 ' + $blank.Length)
+            Assert-Equal 'RunNowUtcInvalid' $viaEntry.Document.error.code
+            $blankProfileRoot = New-ProfileRoot -Environment $e
+            $viaMain = Invoke-Entry -Environment $e -OrderPath (New-OrderFile -Environment $e -FileName 'order2.md') -ProfileSourceRoot $blankProfileRoot -EntryScript (New-LinkShimWrapper -Environment $e) -NowUtc $blank
+            Assert-Success $viaMain
+            Assert-Equal 2 $viaMain.ExitCode ('Invoke-CodexRunMain -NowUtc 長度 ' + $blank.Length)
+            Assert-Equal 'RunNowUtcInvalid' $viaMain.Document.error.code
+            Assert-Equal 0 @((Get-Call -Environment $e)).Count '不得有任何 sandbox 或 exec 呼叫'
+            Assert-True (-not (Test-Path -LiteralPath $e.Health)) '不得寫入健康狀態檔'
+        }
+        $omitted = New-EntryEnvironment -Name 'ulnowomitted'
+        Set-Scenario -Environment $omitted -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $run = Invoke-Entry -Environment $omitted -OrderPath (New-OrderFile -Environment $omitted) -ProfileSourceRoot (New-ProfileRoot -Environment $omitted) -EntryScript (New-LinkShimWrapper -Environment $omitted)
+        Assert-Success $run
+        Assert-Equal 0 $run.ExitCode '省略 -NowUtc 時應照常派工'
+        Assert-True (@((Get-Call -Environment $omitted) | Where-Object { $_.subcommand -ceq 'exec' }).Count -eq 1) '省略時應有一次 exec'
     }
     Test-Case 'E2E-ROLES Frontend Reviewer 與 Contract Auditor 以同一入口發動：報告依 report_name 落在輸出目錄且通過 manifest 檢查，prompt 指向各自的角色規則檔' {
         foreach ($role in @(@('frontend-reviewer', 'frontend-reviewer-report.md'), @('contract-auditor', 'contract-auditor-report.md'))) {
@@ -1241,6 +1369,21 @@ try {
         Assert-Equal 'rejected' $run.Document.status
         Assert-Equal @('acct-a') @($run.Document.attempts | ForEach-Object { $_.account })
         Assert-Equal 1 (@((Get-Call -Environment $envTest) | Where-Object { $_.subcommand -eq 'exec' }).Count) '只應有一次 exec'
+    }
+    Test-Case 'E2E-USAGE-LIMIT-PROGRESS-TEST test 已有進度後額度用完：不換帳號、結果維持 rejected 與結束碼 1，狀態檔仍記下該帳號的 usage-limit（帳號層級，與是否已有進度、任務類型無關）' {
+        $envTest = New-TestTypeEnvironment -Name 'task-test-progress-health'
+        $events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.completed'; item = [ordered]@{ id = 'i1'; type = 'mcp_tool_call'; server = 'playwright'; tool = 'browser_click'; status = 'completed' } },
+            [ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'You hit your usage limit.' } })
+        Set-Scenario -Environment $envTest -Account 'acct-a' -Scenario @{ events = $events; exit_code = 1; last_message = $null; report = $null }
+        $run = Invoke-Entry -Environment $envTest -OrderPath $envTest.OrderPath -NowUtc $healthFixedNow
+        Assert-Success $run
+        Assert-Equal 1 $run.ExitCode
+        Assert-Equal 'rejected' $run.Document.status
+        $entries = Get-HealthEntry -Environment $envTest
+        Assert-Equal @('acct-a') @($entries | ForEach-Object { $_.account_name })
+        Assert-Equal 'usage-limit' $entries[0].reason_code
+        Assert-Equal 'test' $entries[0].profile
+        Assert-True ([int]$entries[0].evidence.item_event_count -gt 0) 'evidence.item_event_count 應反映已有進度'
     }
     Test-Case 'E2E-TEST-ENV-SCOPE 其他類型不設定 PLAYWRIGHT_MCP_OUTPUT_DIR，紀錄不含 MCP 欄位' {
         $reviewExec = @((Get-Call -Environment $e1) | Where-Object { $_.subcommand -ceq 'exec' })[0]

@@ -25,6 +25,9 @@ machine.json 的絕對路徑，測試與診斷用。預設為主 checkout 的 .l
 .PARAMETER SkipProfileCheck
 略過派工前的檔位設定檔比對，測試與診斷用。略過時 stderr 會留下一行紀錄。
 
+.PARAMETER NowUtc
+判定帳號健康記錄是否有效、計算 usage-limit 到期時間時使用的現在時間（ISO 8601），測試與診斷用。預設為系統時鐘；無法解析時以 RunNowUtcInvalid 結束碼 2 拒絕。
+
 .PARAMETER TimeoutSeconds
 單次 codex 執行的總時限（秒），預設 1800。逾時時終止整棵行程樹，結果為 failed、failure_reason 為 timeout。
 #>
@@ -42,7 +45,9 @@ param(
 
     [string]$ProfileSourceRoot,
 
-    [switch]$SkipProfileCheck
+    [switch]$SkipProfileCheck,
+
+    [string]$NowUtc
 )
 
 Set-StrictMode -Version Latest
@@ -55,7 +60,17 @@ foreach ($module in (Get-ChildItem -LiteralPath $moduleRoot -Filter '*.ps1' | So
 }
 
 try {
-    $outcome = Invoke-CodexRunMain -DispatchFile $DispatchFile -CodexPath $CodexPath -MachineConfigPath $MachineConfigPath -TimeoutSeconds $TimeoutSeconds -ProfileSourceRoot $ProfileSourceRoot -SkipProfileCheck:$SkipProfileCheck
+    # -NowUtc 只在呼叫端提供時轉傳，使 Invoke-CodexRunMain 能分辨「省略」與「顯式提供空白或無法解析的值」，後者以 RunNowUtcInvalid 拒絕。
+    $mainArguments = @{
+        DispatchFile       = $DispatchFile
+        CodexPath          = $CodexPath
+        MachineConfigPath  = $MachineConfigPath
+        TimeoutSeconds     = $TimeoutSeconds
+        ProfileSourceRoot  = $ProfileSourceRoot
+        SkipProfileCheck   = $SkipProfileCheck
+    }
+    if ($PSBoundParameters.ContainsKey('NowUtc')) { $mainArguments['NowUtc'] = $NowUtc }
+    $outcome = Invoke-CodexRunMain @mainArguments
     [Console]::Out.WriteLine((ConvertTo-AsciiJson -InputObject $outcome.Document -Depth 10 -Compress))
     exit $outcome.ExitCode
 }

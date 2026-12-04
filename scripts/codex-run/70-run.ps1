@@ -168,7 +168,9 @@ function Invoke-RunAttempt {
         [Parameter(Mandatory)][int]$TurnEndGraceSeconds,
         [AllowNull()][AllowEmptyString()][string]$ExecutorDisplay,
         # 同一次發動第一次嘗試的 evidence 雜湊。之後的嘗試以此為基準，evidence 在嘗試之間被改或被刪時停止，不以新內容重跑。
-        [AllowNull()][AllowEmptyString()][string]$EvidenceBaselineSha256
+        [AllowNull()][AllowEmptyString()][string]$EvidenceBaselineSha256,
+        # 記錄 usage-limit 到期時間時使用的現在時間。未提供時用系統時鐘，測試與診斷時指定。
+        [Nullable[DateTimeOffset]]$NowUtc = $null
     )
 
     # 一個帳號搭配一個 model 的一次嘗試，各自有獨立的 runKey、輸出目錄、紀錄與成本列。
@@ -419,12 +421,21 @@ function Invoke-RunAttempt {
 
     $healthError = $null
     try {
-        if ($result -ceq 'rejected' -and $evidence.rejection_kind -ceq 'model-not-supported' -and (Test-RunFailoverEligible -Evidence $evidence)) {
-            $null = Register-RunAccountHealth -AccountName $Candidate.name -CodexHome $Candidate.codex_home -Profile $Order.profile -Model $Candidate.model -ReasonCode 'model-not-supported' -MachineConfigPath $MachineConfigPath `
+        # 記錄與清除使用同一個現在時間；未提供 -NowUtc 時為系統時鐘。
+        $recordNow = if ($null -ne $NowUtc) { [DateTimeOffset]$NowUtc } else { [DateTimeOffset]::UtcNow }
+        if ($result -ceq 'rejected' -and $evidence.rejection_kind -ceq 'usage-limit') {
+            # usage-limit 是帳號層級的拒絕，與是否已有進度、任務類型無關，一律記錄。到期取拒絕訊息的重設時間，沒有時為預設 1 小時。
+            $expiry = Get-RunUsageLimitExpiry -LimitResetLocal ([string]$evidence.limit_reset_local) -NowUtc $recordNow
+            $null = Register-RunAccountHealth -AccountName $Candidate.name -CodexHome $Candidate.codex_home -Profile $Order.profile -Model $Candidate.model -ReasonCode 'usage-limit' -MachineConfigPath $MachineConfigPath -NowUtc $recordNow `
+                -ExpiresAtUtc $expiry.expires_at_utc -ExpiresBasis $expiry.basis `
+                -Evidence ([ordered]@{ dispatch_slug = $Order.dispatch_slug; run_key = $runKey; event_stream_path = $eventsPath; limit_reset_raw = $evidence.limit_reset_raw; limit_reset_local = $evidence.limit_reset_local; item_event_count = $evidence.item_event_count })
+        }
+        elseif ($result -ceq 'rejected' -and $evidence.rejection_kind -ceq 'model-not-supported' -and (Test-RunFailoverEligible -Evidence $evidence)) {
+            $null = Register-RunAccountHealth -AccountName $Candidate.name -CodexHome $Candidate.codex_home -Profile $Order.profile -Model $Candidate.model -ReasonCode 'model-not-supported' -MachineConfigPath $MachineConfigPath -NowUtc $recordNow `
                 -Evidence ([ordered]@{ dispatch_slug = $Order.dispatch_slug; run_key = $runKey; event_stream_path = $eventsPath })
         }
         elseif ($result -ceq 'success') {
-            $null = Clear-RunAccountHealth -AccountName $Candidate.name -CodexHome $Candidate.codex_home -Profile $Order.profile -Model $Candidate.model -MachineConfigPath $MachineConfigPath
+            $null = Clear-RunAccountHealth -AccountName $Candidate.name -CodexHome $Candidate.codex_home -Profile $Order.profile -Model $Candidate.model -MachineConfigPath $MachineConfigPath -NowUtc $recordNow
         }
     }
     catch {
@@ -599,11 +610,14 @@ function Get-RunProfileExecutor {
 function Get-RunFallbackSelection {
     param(
         [Parameter(Mandatory)][string]$TaskType,
-        [Parameter(Mandatory)][string]$UnavailableExecutorId
+        [Parameter(Mandatory)][string]$UnavailableExecutorId,
+        [AllowNull()][AllowEmptyString()][string]$MachineConfigPath,
+        [AllowNull()][AllowEmptyString()][string]$NowUtc
     )
 
     # 全部帳號不可用時，以選派入口取得下一位執行者，協調者不必手動帶 -Offline 重新呼叫。
-    # 實作者家族固定為 claude（Codex 不承擔實作）。不寫任何狀態，下一次新的派工照常先選 Codex。
+    # 實作者家族固定為 claude（Codex 不承擔實作）。選派入口只讀不寫；健康記錄有效期間選派入口會略過被擋的執行者，到期或手動清除後才恢復選 Codex。
+    # 帶入本次使用的 machine.json 路徑（與測試指定的現在時間），使選派入口讀到同一份帳號健康狀態，而不是另行解析路徑。
     # 選派入口無法執行或輸出不是 JSON 時回傳 $null，呼叫端照常回報原錯誤。
     try {
         $selectorPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'Select-DispatchExecutor.ps1'
@@ -613,6 +627,8 @@ function Get-RunFallbackSelection {
         # 不含瀏覽器或桌面操作的測試（build-test）本來就不走本入口，由呼叫端以標籤選到 Claude 執行者。
         $selectorArguments = @('-Type', $TaskType, '-ImplementerFamily', 'claude', '-Offline', $UnavailableExecutorId)
         if ($TaskType -ceq 'test') { $selectorArguments += @('-Tags', 'browse') }
+        if (-not [string]::IsNullOrWhiteSpace($MachineConfigPath)) { $selectorArguments += @('-MachineConfigPath', $MachineConfigPath) }
+        if (-not [string]::IsNullOrWhiteSpace($NowUtc)) { $selectorArguments += @('-NowUtc', $NowUtc) }
         $output = @(& $hostPath -NoProfile -NonInteractive -File $selectorPath @selectorArguments 2>$null)
         $text = ($output | ForEach-Object { [string]$_ }) -join "`n"
         if ([string]::IsNullOrWhiteSpace($text)) { throw ('選派入口沒有輸出，結束碼 ' + $LASTEXITCODE) }
@@ -645,7 +661,10 @@ function Invoke-CodexRunMain {
         [string]$ProfileSourceRoot,
 
         # 略過派工前的檔位設定檔比對。測試與診斷用；略過時於 stderr 留下一行紀錄。
-        [switch]$SkipProfileCheck
+        [switch]$SkipProfileCheck,
+
+        # 判定帳號健康記錄是否有效、計算 usage-limit 到期時間時使用的現在時間（ISO 8601）。測試與診斷用，預設為系統時鐘。
+        [string]$NowUtc
     )
 
     # 回傳 ExitCode 與 Document（ai-agents.codex-run-result.v1）。診斷行寫 stderr，結果文件由入口輸出到 stdout。
@@ -657,9 +676,17 @@ function Invoke-CodexRunMain {
     $errorInfo = $null
     $status = 'stopped'
     $exitCode = 1
+    $machinePath = $null
+    $nowOverride = $null
     try {
         if (-not [OperatingSystem]::IsWindows()) {
             throw (New-RunError -Code 'RunPlatformUnsupported' -Message '新入口只支援 Windows（MXC 沙盒）。' -ExitCode 3)
+        }
+        # 只依「呼叫端是否提供 -NowUtc」判定，不依值是否為空白：顯式提供空白或無法解析的值一律拒絕，與選派入口一致。
+        if ($PSBoundParameters.ContainsKey('NowUtc')) {
+            $parsedNow = if ([string]::IsNullOrWhiteSpace($NowUtc)) { $null } else { ConvertTo-RunHealthTime -Value $NowUtc }
+            if ($null -eq $parsedNow) { throw (New-RunError -Code 'RunNowUtcInvalid' -Message ('-NowUtc 無法解析為 ISO 8601 時間：' + $NowUtc) -ExitCode 2) }
+            $nowOverride = $parsedNow
         }
         $dispatchPath = [IO.Path]::GetFullPath($DispatchFile)
         $order = Read-RunDispatchFile -Path $dispatchPath
@@ -674,7 +701,8 @@ function Invoke-CodexRunMain {
         $profileExecutor = Get-RunProfileExecutor -Profile $order.profile -RegistryPath (Get-CodexProfileRegistryPath -RepoRoot $profileRoot)
         $fallbackModels = if ($null -ne $profileExecutor) { [string[]]@($profileExecutor.FallbackModels) } else { [string[]]@() }
         $executorDisplay = if ($null -ne $profileExecutor) { [string]$profileExecutor.Display } else { $null }
-        $selection = Get-RunAccountCandidate -Profile $order.profile -MachineConfigPath $machinePath -FallbackModel $fallbackModels
+        $selection = if ($null -ne $nowOverride) { Get-RunAccountCandidate -Profile $order.profile -MachineConfigPath $machinePath -FallbackModel $fallbackModels -NowUtc $nowOverride }
+        else { Get-RunAccountCandidate -Profile $order.profile -MachineConfigPath $machinePath -FallbackModel $fallbackModels }
         if (@($selection.candidates).Count -eq 0 -and -not $SkipProfileCheck) {
             # 已登入的帳號因檔位設定檔缺失而被排除時，這是本機檔位設定問題，不是 Codex 帳號全數不可用；
             # 以 CodexProfileDrift 回報修正命令，避免呼叫端誤判為 Codex 離線而改派。
@@ -719,7 +747,7 @@ function Invoke-CodexRunMain {
             $settled = $false
             foreach ($model in @($candidate.models)) {
                 $attemptCandidate = [pscustomobject]@{ name = $candidate.name; codex_home = $candidate.codex_home; model = $model; primary_model = $candidate.primary_model }
-                $lastAttempt = Invoke-RunAttempt -Order $order -Candidate $attemptCandidate -CodexPath $codex -MachineConfigPath $machinePath -DispatchSha256 $dispatchSha -IsGitRepository $isGit -TimeoutSeconds $TimeoutSeconds -TurnEndGraceSeconds $TurnEndGraceSeconds -ExecutorDisplay $executorDisplay -EvidenceBaselineSha256 $evidenceBaseline
+                $lastAttempt = Invoke-RunAttempt -Order $order -Candidate $attemptCandidate -CodexPath $codex -MachineConfigPath $machinePath -DispatchSha256 $dispatchSha -IsGitRepository $isGit -TimeoutSeconds $TimeoutSeconds -TurnEndGraceSeconds $TurnEndGraceSeconds -ExecutorDisplay $executorDisplay -EvidenceBaselineSha256 $evidenceBaseline -NowUtc $nowOverride
                 if ($order.task_setting.evidence_only -and [string]::IsNullOrEmpty($evidenceBaseline)) { $evidenceBaseline = [string]$lastAttempt.evidence.sha256 }
                 $attempts.Add([ordered]@{
                         run_key = $lastAttempt.run_key
@@ -790,7 +818,7 @@ function Invoke-CodexRunMain {
         }
         $status = 'stopped'
         if (($errorInfo.code -ceq 'CodexAccountsAllUnavailable' -or $errorInfo.code -ceq 'CodexAccountsExhausted') -and $null -ne $profileExecutor -and -not [string]::IsNullOrWhiteSpace($taskType)) {
-            $fallback = Get-RunFallbackSelection -TaskType $taskType -UnavailableExecutorId $profileExecutor.Id
+            $fallback = Get-RunFallbackSelection -TaskType $taskType -UnavailableExecutorId $profileExecutor.Id -MachineConfigPath $machinePath -NowUtc $NowUtc
         }
         $pathDetails = @(@($errorInfo.details) | Where-Object { $_ -is [pscustomobject] -and $null -ne $_.PSObject.Properties['path'] })
         if ($pathDetails.Count -gt 0) {
