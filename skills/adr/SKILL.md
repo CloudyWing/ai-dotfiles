@@ -25,7 +25,7 @@ policy.allow_implicit_invocation: true
 
 - 建檔前必須取得使用者在對話中對該候選的同意，一般回覆即可。未取得同意不得建立檔案。由子代理或子 Session 承接撰寫時，同意由協調者向使用者取得，傳達方式依協調者取得同意的時點決定。派生或啟動之前已取得的，在 brief 附上使用者的原話。子代理派生之後才取得的，由派生它的協調者把使用者的原話直接傳給該子代理，或重新派生並在 brief 附上原話；子代理與協調者在同一個 Session，不經轉述。子 Session 啟動之後才取得的，不論候選何時提出，由協調 Session 依 `rules/claude/20-coordination.md`「授權期限」的轉述條件傳達，轉述成立即視為已取得同意，修改 brief 檔案不算傳達。執行者沒有收到使用者的原話，也沒有收到成立的轉述時，不得建檔。
 - 先讀取 `docs/adr/` 的檔名，取目前最大四位數序號加一；不存在時從 `0001` 開始。
-- 在 repo 根目錄執行 `git check-ignore -q docs/adr/0000-check.md`（檔案不必存在）判定 ADR 是否進版控，以檔案路徑判定使 `docs/adr/` 與 `docs/adr/*.md` 兩種排除寫法都能命中。結束碼 0 為本機 ADR，照常建立，但進版控的文件與程式碼註解不引用其路徑或編號，見 `doc-placement` skill L3；結束碼 1 為進版控；非 Git 專案沒有版控，不套用引用限制。
+- 在 repo 根目錄執行 `git check-ignore -q docs/adr/0000-check.md`（檔案不必存在）判定 ADR 是否進版控，以檔案路徑判定使 `docs/adr/` 與 `docs/adr/*.md` 兩種排除寫法都能命中。結束碼 0 為本機 ADR，照常建立，但進版控的文件、程式碼註解、XML 文件、commit 訊息與 PR 描述不引用其路徑或編號，見 `doc-placement` skill L3；結束碼 1 為進版控；非 Git 專案沒有版控，不套用引用限制。
 - 使用 `~/.ai-agents/templates/adr/0000-template.md` 的 frontmatter，`status` 為 `accepted` 或 `superseded`，`date` 填決定日，格式為 `yyyy-MM-dd`。補記既有決定時填決定日，並在來源註明是補記。尚未決定的事不成文。
 - 未被推翻的 ADR 刪除 frontmatter 的 `superseded-by` 欄，不保留空值。
 - 正文的 `Context`、`Decision` 與 `Consequences` 各以 1 至 3 句話完成，清單項目不計入句數。`Decision` 寫選了什麼、沒選什麼、為什麼，被捨棄的選項以清單列出，每項一句。欄位名稱、門檻數值、函式名稱與表格不寫入，改以路徑指向規則檔、skill 或程式。
