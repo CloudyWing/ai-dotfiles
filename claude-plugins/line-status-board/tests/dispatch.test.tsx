@@ -98,6 +98,44 @@ test('Z2a account state joins the existing quota rows instead of a new block', (
   expect(accountExtra({ Name: 'x', Unsupported: [] }, now)).toBe(null)
 })
 
+test('usage-limit-display account row shows the recorded recovery time between the last dispatch and the unsupported models', () => {
+  const localStamp = (at: Date) => `${pad2(at.getMonth() + 1)}/${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+  const pad2 = (value: number) => String(value).padStart(2, '0')
+  const rowFor = (account: Record<string, unknown>, limited = false) => {
+    const value = documentWith({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [], ...account }], totalCount: 0, warnings: [], error: null })
+    value.quota = [limited ? { Name: 'acct-a', State: 'unknown', ErrorKind: 'limit-reached' } : { Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
+    return buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now).quota.rows[0]
+  }
+  const until = new Date(now.getTime() + 3 * 3600000)
+  const untilText = new Date(until.getTime()).toISOString()
+  // 伺服器重設時間：額度用完 · 恢復 MM/dd HH:mm（約 N 後）。
+  expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: 'server-reset' }).extra)).toBe(`額度用完 · 恢復 ${localStamp(until)}（約 3 小時後）`)
+  // 預設估計：改為「預估恢復」。
+  expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: 'default' }).extra)).toBe(`額度用完 · 預估恢復 ${localStamp(until)}（約 3 小時後）`)
+  // 只有 server-reset 才寫「恢復」；basis 為 null、缺欄位或未知字串時一律為「預估恢復」。
+  const estimated = `額度用完 · 預估恢復 ${localStamp(until)}（約 3 小時後）`
+  expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: null }).extra)).toBe(estimated)
+  expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText }).extra)).toBe(estimated)
+  expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: 'unknown-basis' }).extra)).toBe(estimated)
+  // 順序：上次派工、額度用完、不支援。
+  const full = rowFor({ LastResult: 'rejected', LastRejectionKind: 'usage-limit', LastEndedUtc: '2026-11-16T11:00:00Z', LastLimitResetLocal: '2026-11-22T17:21:00', UsageLimitUntilUtc: untilText, UsageLimitBasis: 'server-reset', Unsupported: [{ Profile: 'review', Model: 'model-x' }] }, true)
+  expect(segmentsText(full.extra)).toBe(`上次派工被拒絕（額度用完） · 1 小時前 · 額度用完 · 恢復 ${localStamp(until)}（約 3 小時後） · 不支援 model-x`)
+  expect(segmentsText(full.extra)).not.toMatch(/重設 /)
+  expect(full.extra?.map(item => item.tone)).toEqual(['attention', 'normal', 'attention', 'normal', 'attention'])
+  // 額度用完的帳號列不出現「不支援」字樣。
+  expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: 'server-reset' }).extra)).not.toMatch(/不支援/)
+  // 沒有額度用完段落時，既有的「重設」段落照舊。
+  expect(segmentsText(rowFor({ LastResult: 'rejected', LastRejectionKind: 'usage-limit', LastEndedUtc: '2026-11-16T11:00:00Z', LastLimitResetLocal: '2099-11-22T17:21:00' }, true).extra)).toMatch(/重設 11\/22 17:21/)
+  // 時間已過、無法解析、型別不符或為 null 時不加入，帳號列與現行相同。
+  for (const value of ['2026-11-16T11:00:00Z', now.toISOString(), 'not a time', null, undefined, 123]) {
+    expect(rowFor({ UsageLimitUntilUtc: value, UsageLimitBasis: 'default' }).extra ?? null).toBe(null)
+  }
+  expect(accountExtra({ Name: 'x', Unsupported: [], UsageLimitUntilUtc: null, UsageLimitBasis: null }, now)).toBe(null)
+})
+test('usage-limit-display lenient parse keeps the account when the new fields have the wrong type', () => {
+  const parsed = parseDispatch({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [], UsageLimitUntilUtc: 123, UsageLimitBasis: { a: 1 } }, { Name: 'acct-b', Unsupported: [], UsageLimitUntilUtc: '2026-11-16T15:00:00Z', UsageLimitBasis: 'default' }, { Name: 'acct-c', Unsupported: [] }], totalCount: 0, warnings: [], error: null })
+  expect(parsed?.accounts.map(item => [item.Name, item.UsageLimitUntilUtc ?? null, item.UsageLimitBasis ?? null])).toEqual([['acct-a', null, null], ['acct-b', '2026-11-16T15:00:00Z', 'default'], ['acct-c', null, null]])
+})
 test('quota-reset-display limit-reached account row shows the server reset time only while it is in the future', () => {
   // 重設時間不含時區，以本地時間解析；測試以本地時間建構 now，避免依賴執行機器的時區。
   const quotaRow = (nowAt: Date, resetLocal: string | null, kind = 'usage-limit') => {

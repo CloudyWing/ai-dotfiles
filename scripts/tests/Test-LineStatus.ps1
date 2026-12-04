@@ -361,6 +361,9 @@ exit 0
     $healthEntries = @(
         @{ account_name = 'acct-b'; codex_home = 'C:\x'; profile = 'review'; model = 'model-x'; reason_code = 'model-not-supported'; recorded_at_utc = '2026-11-16T00:00:00Z'; expires_at_utc = '2026-11-17T00:00:00Z' },
         @{ account_name = 'acct-b'; codex_home = 'C:\x'; profile = 'test'; model = 'model-old'; reason_code = 'model-not-supported'; recorded_at_utc = '2026-11-14T00:00:00Z'; expires_at_utc = '2026-11-15T00:00:00Z' },
+        @{ account_name = 'acct-b'; codex_home = 'C:\x'; reason_code = 'usage-limit'; expires_basis = 'server-reset'; recorded_at_utc = '2026-11-16T10:00:00Z'; expires_at_utc = '2026-11-16T15:30:00Z' },
+        @{ account_name = 'acct-b'; codex_home = 'C:\x'; reason_code = 'usage-limit'; expires_basis = 'default'; recorded_at_utc = '2026-11-16T09:00:00Z'; expires_at_utc = '2026-11-16T14:00:00Z' },
+        @{ account_name = 'acct-a'; codex_home = 'C:\x'; reason_code = 'usage-limit'; expires_basis = 'default'; recorded_at_utc = '2026-11-15T00:00:00Z'; expires_at_utc = '2026-11-15T01:00:00Z' },
         @{ account_name = 'acct-z'; profile = 'review'; expires_at_utc = '2026-11-17T00:00:00Z' },
         @{ profile = 'broken' }
     )
@@ -390,6 +393,7 @@ exit 0
     $accountB = @($summary.accounts | Where-Object { $_.Name -eq 'ACCT-B' })[0]
     $accountUnused = @($summary.accounts | Where-Object { $_.Name -eq 'acct-unused' })[0]
     Test-Case D12 { @($summary.accounts).Count -eq 3 -and $accountA.LastResult -eq 'success' -and $accountA.LastEndedUtc -eq '2026-11-16T11:57:00Z' -and @($accountA.Unsupported).Count -eq 0 -and $accountB.LastResult -eq 'rejected' -and $accountB.LastRejectionKind -eq 'usage-limit' -and @($accountB.Unsupported).Count -eq 1 -and $accountB.Unsupported[0].Model -eq 'model-x' -and $accountB.Unsupported[0].Profile -eq 'review' -and $null -eq $accountUnused.LastResult -and @($accountUnused.Unsupported).Count -eq 0 }
+    Test-Case D12-USAGE-LIMIT { $accountB.UsageLimitUntilUtc -eq '2026-11-16T15:30:00Z' -and $accountB.UsageLimitBasis -eq 'server-reset' -and @($accountB.Unsupported).Count -eq 1 -and $accountB.Unsupported[0].Model -eq 'model-x' -and $null -eq $accountA.UsageLimitUntilUtc -and $null -eq $accountA.UsageLimitBasis -and $null -eq $accountUnused.UsageLimitUntilUtc -and $null -eq $accountUnused.UsageLimitBasis }
     # 紀錄內的時間帶 +08:00 位移，輸出為同一時刻在本機時區的 ISO 文字。
     $expectedReset = ([DateTimeOffset]::Parse('2026-11-22T17:21:00+08:00')).LocalDateTime.ToString('yyyy-MM-ddTHH:mm:sszzz', [System.Globalization.CultureInfo]::InvariantCulture)
     Test-Case D12b { $byKey['run-rejected'].LimitResetLocal -eq $expectedReset -and $null -eq $byKey['run-ok'].LimitResetLocal -and $accountB.LastLimitResetLocal -eq $expectedReset -and $null -eq $accountA.LastLimitResetLocal -and $null -eq $accountUnused.LastLimitResetLocal }
@@ -414,12 +418,13 @@ exit 0
     $noLimitKey = @{}
     foreach ($item in @($noLimit.runs)) { $noLimitKey[$item.RunKey] = $item }
     Test-Case D14 { $null -eq $noLimit.timeoutSeconds -and $null -eq $noLimit.turnEndGraceSeconds -and @($noLimit.warnings).Count -eq 2 -and $noLimitKey['run-overdue'].State -eq 'running' -and $null -eq $noLimitKey['run-overdue'].LimitSource -and $noLimitKey['run-own-limit'].State -eq 'overdue' -and -not $noLimitKey.ContainsKey('run-abandoned') -and $noLimitKey['run-only-silent'].State -eq 'overdue' -and $noLimitKey['run-only-silent'].LimitSource -eq 'record' -and $noLimitKey['run-only-timeout'].State -eq 'running' -and @($noLimit.accounts[0].Unsupported).Count -eq 0 -and $noLimit.accounts[0].LastResult -eq 'rejected' }
+    Test-Case D14-WARNING-NOTE { @($noLimit.warnings) -contains '帳號狀態檔無法讀取，未顯示不支援的 model，也未顯示額度用完的資訊' -and $null -eq $noLimit.accounts[0].UsageLimitUntilUtc -and $null -eq $noLimit.accounts[0].UsageLimitBasis }
     $dispatchMachine = Join-Path $tempRoot 'machine.json'
     [IO.File]::WriteAllText($dispatchMachine, (@{ codex_accounts = @(@{ name = 'acct-a'; codex_home = 'C:\x' }) } | ConvertTo-Json -Depth 4), $noBom)
     $raw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot "$dispatchMain;$dispatchTree" -ForceWorkRoot $dispatchTree -MachineConfigPath $dispatchMachine -SkipQuota -AsJson
     $code = $LASTEXITCODE
     $dispatchJson = ($raw -join "`n") | ConvertFrom-Json
-    Test-Case D15 { $code -eq 0 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and $dispatchJson.dispatch.totalCount -eq 18 -and $dispatchJson.dispatch.timeoutSeconds -eq 1800 -and @($dispatchJson.dispatch.accounts).Count -eq 1 -and $dispatchJson.dispatch.accounts[0].Name -eq 'acct-a' -and @($dispatchJson.dispatch.accounts[0].Unsupported).Count -eq 0 -and $null -eq $dispatchJson.dispatch.error -and @($dispatchJson.lines).Count -eq 0 }
+    Test-Case D15 { $code -eq 0 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and $dispatchJson.dispatch.totalCount -eq 18 -and $dispatchJson.dispatch.timeoutSeconds -eq 1800 -and @($dispatchJson.dispatch.accounts).Count -eq 1 -and $dispatchJson.dispatch.accounts[0].Name -eq 'acct-a' -and @($dispatchJson.dispatch.accounts[0].Unsupported).Count -eq 0 -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitUntilUtc') -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitBasis') -and $null -eq $dispatchJson.dispatch.accounts[0].UsageLimitUntilUtc -and $null -eq $dispatchJson.dispatch.error -and @($dispatchJson.lines).Count -eq 0 }
     $rawText = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot "$dispatchMain;$dispatchTree" -MachineConfigPath $dispatchMachine -SkipQuota
     $textCode = $LASTEXITCODE
     Test-Case D16 { $textCode -eq 0 -and ($rawText -join "`n") -match '== Dispatch \(18\)' -and ($rawText -join "`n") -match 'line-main' }

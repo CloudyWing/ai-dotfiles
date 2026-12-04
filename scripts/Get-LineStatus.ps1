@@ -12,7 +12,8 @@ codex_accounts 各帳號的額度摘要。
 
 另彙整 Invoke-CodexRun.ps1 在各 work-root 的 report\<lineSlug>\runs\ 寫出的執行紀錄：
 執行中、已超過時限（最後活動在 24 小時內）與最近結束的派工，以及各登記帳號最近一次的結果與
-codex-account-health.json 中未過期的不支援 model 項目。
+codex-account-health.json 中未過期的記錄。記錄分兩種顯示：帳號不支援檔位 model 的項目放在帳號的 Unsupported，
+帳號額度用完的項目以 UsageLimitUntilUtc 與 UsageLimitBasis 呈現（取同帳號到期最晚者；Basis 為 server-reset 或 default）。
 
 腳本不寫入任何檔案。Git 以 --no-optional-locks 執行，避免 status 更新 index。
 執行紀錄只讀 *.record.json 與同名 events.jsonl 的最後寫入時間，不讀事件內容與報告。
@@ -950,6 +951,7 @@ function Get-AccountHealthEntryList {
                 Profile      = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'profile')
                 Model        = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'model')
                 ReasonCode   = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'reason_code')
+                ExpiresBasis = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'expires_basis')
                 ExpiresAtUtc = ConvertTo-IsoUtcText -Value $expires
             })
     }
@@ -1068,7 +1070,7 @@ function Get-DispatchSummary {
         $health = @(Get-AccountHealthEntryList -Path $HealthPath -NowUtc $NowUtc)
     }
     catch {
-        $warnings.Add('帳號狀態檔無法讀取，未顯示不支援的 model')
+        $warnings.Add('帳號狀態檔無法讀取，未顯示不支援的 model，也未顯示額度用完的資訊')
     }
 
     $accounts = @(foreach ($accountName in $AccountNames) {
@@ -1077,6 +1079,8 @@ function Get-DispatchSummary {
                     Sort-Object -Property @{ Expression = { if ($null -eq $_.EndedUtc) { $_.RecordUpdatedUtc } else { $_.EndedUtc } }; Descending = $true } |
                     Select-Object -First 1)
             $lastRun = if ($last.Count -gt 0) { $last[0] } else { $null }
+            $accountHealth = @($health | Where-Object { [string]::Equals([string]$_.Account, $accountName, [StringComparison]::OrdinalIgnoreCase) })
+            $usageLimit = @($accountHealth | Where-Object { [string]$_.ReasonCode -ceq 'usage-limit' } | Sort-Object -Property ExpiresAtUtc -Descending | Select-Object -First 1)
             [pscustomobject][ordered]@{
                 Name              = $accountName
                 LastResult        = if ($null -ne $lastRun) { $lastRun.Result } else { $null }
@@ -1084,8 +1088,10 @@ function Get-DispatchSummary {
                 LastRejectionKind = if ($null -ne $lastRun) { $lastRun.RejectionKind } else { $null }
                 LastLimitResetLocal = if ($null -ne $lastRun) { $lastRun.LimitResetLocal } else { $null }
                 LastEndedUtc      = if ($null -ne $lastRun) { if ($null -eq $lastRun.EndedUtc) { $lastRun.RecordUpdatedUtc } else { $lastRun.EndedUtc } } else { $null }
-                Unsupported       = @($health | Where-Object { [string]::Equals([string]$_.Account, $accountName, [StringComparison]::OrdinalIgnoreCase) } |
+                Unsupported       = @($accountHealth | Where-Object { [string]$_.ReasonCode -cne 'usage-limit' } |
                         ForEach-Object { [pscustomobject][ordered]@{ Profile = $_.Profile; Model = $_.Model; ExpiresAtUtc = $_.ExpiresAtUtc } })
+                UsageLimitUntilUtc = if ($usageLimit.Count -gt 0) { $usageLimit[0].ExpiresAtUtc } else { $null }
+                UsageLimitBasis   = if ($usageLimit.Count -gt 0) { $usageLimit[0].ExpiresBasis } else { $null }
             }
         })
 

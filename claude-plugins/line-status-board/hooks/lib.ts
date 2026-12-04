@@ -706,7 +706,7 @@ export const WAITING_FUTURE_TOLERANCE_MS = REFRESH_MS
 export const WAITING_TOOL_NAMES = ['Bash', 'PowerShell', 'Write', 'Edit', 'NotebookEdit', 'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Skill']
 export type DispatchRun = { RunKey: string; LineSlug: string; State: string; LimitSource?: string | null; DispatchSlug?: string | null; TaskType?: string | null; Profile?: string | null; Account?: string | null; Model?: string | null; WorkRoot?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; TerminatedByEntry?: string | null; Error?: string | null }
 export type DispatchUnsupported = { Profile?: string | null; Model?: string | null }
-export type DispatchAccount = { Name: string; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[] }
+export type DispatchAccount = { Name: string; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null }
 export type Dispatch = { runs: DispatchRun[]; accounts: DispatchAccount[]; totalCount: number; warnings: string[]; error: string | null; errorDetail?: string | null }
 export type WaitingKind = 'permission' | 'question' | 'plan'
 export type WaitingEntry = { key: string; sessionId: string; callId: string; kind: WaitingKind; tool: string | null; at: number }
@@ -723,7 +723,8 @@ function toDispatchAccount(value: unknown): DispatchAccount | null {
   const text = (item: unknown): string | null => typeof item === 'string' ? item : null
   const list = Array.isArray(value.Unsupported) ? value.Unsupported : isRecord(value.Unsupported) ? [value.Unsupported] : []
   return { Name: value.Name, LastResult: text(value.LastResult), LastFailureReason: text(value.LastFailureReason), LastRejectionKind: text(value.LastRejectionKind), LastLimitResetLocal: text(value.LastLimitResetLocal), LastEndedUtc: text(value.LastEndedUtc),
-    Unsupported: list.filter(isRecord).map(item => ({ Profile: text(item.Profile), Model: text(item.Model) })) }
+    Unsupported: list.filter(isRecord).map(item => ({ Profile: text(item.Profile), Model: text(item.Model) })),
+    UsageLimitUntilUtc: text(value.UsageLimitUntilUtc), UsageLimitBasis: text(value.UsageLimitBasis) }
 }
 export function parseDispatch(value: unknown): Dispatch | null {
   if (!isRecord(value)) return null
@@ -807,8 +808,8 @@ export function dispatchDetailText(dispatch: Dispatch | null, waiting: WaitingDi
   return JSON.stringify({ runs, error, errorDetail: dispatch?.errorDetail ?? null, waiting }, null, 2)
 }
 const pad2 = (value: number): string => String(value).padStart(2, '0')
-// 重設時間在未來才顯示；已過的時間不顯示，避免把「已過」推論成額度已恢復。
-export function resetText(value: string | null | undefined, now: Date): string {
+// 時間在未來才格式化；已過的時間不顯示，避免把「已過」推論成額度已恢復。回傳「MM/dd HH:mm（約 N 後）」。
+function futureTimeText(value: string | null | undefined, now: Date): string {
   const at = toEpochMs(value)
   if (at === null || at <= now.getTime()) return ''
   const date = new Date(at)
@@ -817,7 +818,11 @@ export function resetText(value: string | null | undefined, now: Date): string {
   const hours = Math.round(diff / 3600000)
   // 四捨五入後達到下一個單位的邊界時改用下一個單位，避免「60 分鐘後」「24 小時後」。
   const left = minutes < 60 ? `${minutes} 分鐘後` : hours < 24 ? `${Math.max(1, hours)} 小時後` : `${Math.max(1, Math.round(diff / 86400000))} 天後`
-  return `重設 ${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}（約 ${left}）`
+  return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}（約 ${left}）`
+}
+export function resetText(value: string | null | undefined, now: Date): string {
+  const text = futureTimeText(value, now)
+  return text ? `重設 ${text}` : ''
 }
 export function accountExtra(account: DispatchAccount | undefined, now: Date, showReset = false): DetailSegment[] | null {
   if (!account) return null
@@ -826,7 +831,14 @@ export function accountExtra(account: DispatchAccount | undefined, now: Date, sh
     const when = relativeTime(account.LastEndedUtc, now)
     result.push({ text: `上次派工${dispatchResultText(account.LastResult, account.LastFailureReason, account.LastRejectionKind)}${when ? ` · ${when}` : ''}`, tone: account.LastResult === 'success' ? 'normal' : 'attention' })
   }
-  const reset = showReset && account.LastRejectionKind === 'usage-limit' ? resetText(account.LastLimitResetLocal, now) : ''
+  // 狀態檔記錄的額度用完恢復時間在未來時顯示於「上次派工」之後；出現時不再加「重設」，避免同一列重複。
+  const usageLimitTime = futureTimeText(account.UsageLimitUntilUtc, now)
+  const usageLimit = usageLimitTime ? `額度用完 · ${account.UsageLimitBasis === 'server-reset' ? '恢復' : '預估恢復'} ${usageLimitTime}` : ''
+  const reset = !usageLimit && showReset && account.LastRejectionKind === 'usage-limit' ? resetText(account.LastLimitResetLocal, now) : ''
+  if (usageLimit) {
+    if (result.length) result.push({ text: ' · ', tone: 'normal' })
+    result.push({ text: usageLimit, tone: 'attention' })
+  }
   if (reset) {
     if (result.length) result.push({ text: ' · ', tone: 'normal' })
     result.push({ text: reset, tone: 'attention' })
