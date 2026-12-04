@@ -450,7 +450,7 @@ try {
     Test-Case 'GEN-RETIRED-FROM-REGISTRY 已退役檔位名稱只來自登錄表 retiredProfiles，腳本內沒有第二份清單' {
         $raw = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($realRegistry)) -Depth 30
         Assert-Equal @($raw.retiredProfiles) @(Get-CodexRetiredProfileName -RegistryPath $realRegistry)
-        foreach ($file in @((Join-Path $scriptsRoot 'Select-DispatchExecutor.ps1'), (Join-Path $scriptsRoot 'lib\executor-registry.ps1'), (Join-Path $scriptsRoot 'codex-run\45-profile-sync.ps1'), (Join-Path $scriptsRoot 'Setup-AIGlobalConfig.ps1'))) {
+        foreach ($file in @((Join-Path $scriptsRoot 'Select-DispatchExecutor.ps1'), (Join-Path $scriptsRoot 'lib\executor-registry.ps1'), (Join-Path $scriptsRoot 'lib\codex-account-health.ps1'), (Join-Path $scriptsRoot 'codex-run\45-profile-sync.ps1'), (Join-Path $scriptsRoot 'Setup-AIGlobalConfig.ps1'))) {
             $text = [IO.File]::ReadAllText($file)
             foreach ($retired in @($raw.retiredProfiles)) {
                 Assert-True (-not $text.Contains("'" + $retired + "'")) ($file + ' 不得內建退役名稱 ' + $retired)

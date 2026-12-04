@@ -1,6 +1,12 @@
 ﻿#Requires -Version 7.0
 # 帳號登記、登入檢查、檔位 model、健康狀態與帳號選擇。依賴 00-common.ps1。
 # machine.json、codex-account-health.json、codex-account.lock 位於主 checkout 的 .local。
+# 帳號清單、檔位 model、健康狀態讀取與可用性判定在 ..\lib\codex-account-health.ps1（唯讀，與選派入口共用同一份），
+# 本檔對它們保留原函式名稱的薄包裝，並負責健康狀態檔的寫入（唯一的寫入點）、鎖與帳號候選排序。
+
+$script:HealthLibraryPath = Join-Path -Path (Split-Path -Parent $PSScriptRoot) -ChildPath 'lib\codex-account-health.ps1'
+if (-not [IO.File]::Exists($script:HealthLibraryPath)) { throw ('找不到帳號健康狀態共用函式檔：' + $script:HealthLibraryPath) }
+. $script:HealthLibraryPath
 
 function Resolve-RunMachineConfigPath {
     [CmdletBinding()]
@@ -34,40 +40,16 @@ function Read-RunAccount {
         [string]$MachineConfigPath
     )
 
-    if (-not [IO.File]::Exists($MachineConfigPath)) {
-        throw (New-RunError -Code 'CodexAccountsNotRegistered' -Message ('找不到帳號登記檔：' + $MachineConfigPath) -ExitCode 4)
-    }
-    $accounts = New-Object 'System.Collections.Generic.List[object]'
+    # 驗證本體在 Read-CodexMachineAccount，這裡只把它的例外轉成帶結束碼 4 的 New-RunError。
     try {
-        $machine = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($MachineConfigPath, (New-Object System.Text.UTF8Encoding -ArgumentList @($false))))
-        $accountsProperty = if ($machine -is [pscustomobject]) { $machine.PSObject.Properties['codex_accounts'] } else { $null }
-        if ($null -ne $accountsProperty) {
-            if ([string]$machine.schema -cne 'ai-agents.machine.v1' -or $accountsProperty.Value -isnot [array]) {
-                throw 'codex_accounts 必須是 ai-agents.machine.v1 的陣列。'
-            }
-            $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-            $homes = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-            foreach ($entry in $accountsProperty.Value) {
-                if ($null -eq $entry -or $entry -isnot [pscustomobject] -or @($entry.PSObject.Properties).Count -ne 2 -or
-                    $null -eq $entry.PSObject.Properties['name'] -or $null -eq $entry.PSObject.Properties['codex_home'] -or
-                    $entry.name -isnot [string] -or $entry.name -cnotmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$' -or
-                    $entry.codex_home -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($entry.codex_home)) {
-                    throw '帳號項目須只有合法名稱與絕對 codex_home。'
-                }
-                $homePath = [IO.Path]::GetFullPath($entry.codex_home).TrimEnd('\', '/')
-                if (-not [IO.Directory]::Exists($homePath)) { throw ('帳號目錄不存在：' + $entry.name + '；' + $homePath) }
-                if (-not $names.Add($entry.name) -or -not $homes.Add($homePath)) { throw ('帳號名稱或目錄重複：' + $entry.name + '；' + $homePath) }
-                $accounts.Add([pscustomobject]@{ name = [string]$entry.name; codex_home = $homePath })
-            }
-        }
+        return @(Read-CodexMachineAccount -MachineConfigPath $MachineConfigPath)
     }
     catch {
-        throw (New-RunError -Code 'CodexAccountConfigurationInvalid' -Message $_.Exception.Message -ExitCode 4)
+        if ($_.Exception.Data.Contains('Code')) {
+            throw (New-RunError -Code ([string]$_.Exception.Data['Code']) -Message $_.Exception.Message -ExitCode 4)
+        }
+        throw
     }
-    if ($accounts.Count -eq 0) {
-        throw (New-RunError -Code 'CodexAccountsNotRegistered' -Message ($MachineConfigPath + ' 沒有登記任何 codex_accounts。') -ExitCode 4)
-    }
-    return @($accounts.ToArray())
 }
 
 function Test-RunAccountLoggedIn {
@@ -107,30 +89,7 @@ function Get-RunProfileModel {
         [string]$Profile
     )
 
-    # 取 <檔位>.config.toml 頂層（第一個 [ 之前）的 model 字串。找不到、無法解析、值衝突時回傳 $null。
-    $configPath = Join-Path $CodexHome ($Profile + '.config.toml')
-    if (-not [IO.File]::Exists($configPath)) { return $null }
-    try {
-        $content = (New-Object System.Text.UTF8Encoding -ArgumentList @($false, $true)).GetString([IO.File]::ReadAllBytes($configPath))
-    }
-    catch { return $null }
-    $values = New-Object 'System.Collections.Generic.List[string]'
-    $lineIndex = 0
-    foreach ($line in ([regex]::Split($content, '\r?\n'))) {
-        $current = $line
-        if ($lineIndex -eq 0 -and $current.Length -gt 0 -and $current[0] -eq [char]0xFEFF) { $current = $current.Substring(1) }
-        $lineIndex++
-        if ($current -match '^\s*\[') { break }
-        $match = [regex]::Match($current, '^\s*model\s*=\s*(?<value>.*?)(?:\s+#.*)?$')
-        if (-not $match.Success) { continue }
-        $raw = $match.Groups['value'].Value.Trim()
-        if ($raw -match '^"(?<q>(?:[^"\\]|\\.)*)"$') { $values.Add($Matches['q'].Replace('\"', '"').Replace('\\', '\')) }
-        elseif ($raw -match "^'(?<q>[^']*)'$") { $values.Add($Matches['q']) }
-        else { return $null }
-    }
-    if ($values.Count -eq 0 -or [string]::IsNullOrWhiteSpace($values[0])) { return $null }
-    foreach ($value in $values) { if ($value -cne $values[0]) { return $null } }
-    return $values[0]
+    return Get-CodexProfileTopModel -CodexHome $CodexHome -Profile $Profile
 }
 
 function Open-RunAccountLock {
@@ -164,18 +123,13 @@ function Open-RunAccountLock {
 function Get-RunAccountHealthPath {
     param([Parameter(Mandatory)][string]$MachineConfigPath)
 
-    return Join-Path (Split-Path -Parent $MachineConfigPath) 'codex-account-health.json'
+    return Get-CodexHealthFilePath -MachineConfigPath $MachineConfigPath
 }
 
 function ConvertTo-RunHealthTime {
     param([AllowNull()][object]$Value)
 
-    if ($null -eq $Value) { return $null }
-    if ($Value -is [DateTimeOffset]) { return [DateTimeOffset]$Value }
-    if ($Value -is [DateTime]) { return [DateTimeOffset]::new(([DateTime]$Value).ToUniversalTime()) }
-    $parsed = [DateTimeOffset]::MinValue
-    if ([DateTimeOffset]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) { return $parsed }
-    return $null
+    return ConvertTo-CodexHealthTime -Value $Value
 }
 
 function Test-RunHealthKeyMatch {
@@ -184,18 +138,12 @@ function Test-RunHealthKeyMatch {
         [AllowNull()][AllowEmptyString()][string]$AccountName,
         [AllowNull()][AllowEmptyString()][string]$CodexHome,
         [AllowNull()][AllowEmptyString()][string]$Profile,
-        [AllowNull()][AllowEmptyString()][string]$Model
+        [AllowNull()][AllowEmptyString()][string]$Model,
+        # 查詢占用的鍵種類。usage-limit 為帳號層級的鍵，其餘為「帳號、codex_home、檔位、model」。
+        [string]$ReasonCode = 'model-not-supported'
     )
 
-    # 比對「帳號、codex_home、檔位、model」。任一邊沒有記錄 model 時視為相符。
-    $homeText = if ([string]::IsNullOrWhiteSpace($CodexHome)) { '' } else { $CodexHome.TrimEnd('\', '/') }
-    $entryHome = ([string](Get-RunJsonProperty -Object $Entry -Name 'codex_home')).TrimEnd('\', '/')
-    if (-not [string]::Equals([string](Get-RunJsonProperty -Object $Entry -Name 'account_name'), [string]$AccountName, [StringComparison]::OrdinalIgnoreCase)) { return $false }
-    if (-not [string]::Equals($entryHome, $homeText, [StringComparison]::OrdinalIgnoreCase)) { return $false }
-    if (-not [string]::Equals([string](Get-RunJsonProperty -Object $Entry -Name 'profile'), [string]$Profile, [StringComparison]::OrdinalIgnoreCase)) { return $false }
-    $entryModel = [string](Get-RunJsonProperty -Object $Entry -Name 'model')
-    if ([string]::IsNullOrWhiteSpace($entryModel) -or [string]::IsNullOrWhiteSpace($Model)) { return $true }
-    return [string]::Equals($entryModel, $Model, [StringComparison]::OrdinalIgnoreCase)
+    return Test-CodexHealthKeyMatch -Entry $Entry -ReasonCode $ReasonCode -AccountName $AccountName -CodexHome $CodexHome -Profile $Profile -Model $Model
 }
 
 function Read-RunAccountHealth {
@@ -208,34 +156,23 @@ function Read-RunAccountHealth {
     )
 
     # 回傳未過期的項目。檔案不存在時為空集合；無法解析、schema 不符或任一項目缺必要欄位時整份視為空集合並標示 state_file_invalid。
-    $path = Get-RunAccountHealthPath -MachineConfigPath $MachineConfigPath
-    $active = New-Object 'System.Collections.Generic.List[object]'
-    $invalid = $false
-    if ([IO.File]::Exists($path)) {
-        try {
-            $document = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false))))
-            $entriesProperty = if ($document -is [pscustomobject]) { $document.PSObject.Properties['entries'] } else { $null }
-            if ($null -eq $entriesProperty -or [string](Get-RunJsonProperty -Object $document -Name 'schema') -cne 'ai-agents.codex-account-health.v1') {
-                throw 'schema 不符。'
-            }
-            foreach ($entry in @($entriesProperty.Value)) {
-                $complete = $null -ne $entry -and $entry -is [pscustomobject]
-                if ($complete) {
-                    foreach ($name in @('account_name', 'codex_home', 'profile', 'reason_code', 'recorded_at_utc', 'expires_at_utc')) {
-                        if ([string]::IsNullOrWhiteSpace([string](Get-RunJsonProperty -Object $entry -Name $name))) { $complete = $false }
-                    }
-                }
-                if (-not $complete) { throw '項目缺必要欄位或不是物件。' }
-                $expires = ConvertTo-RunHealthTime -Value (Get-RunJsonProperty -Object $entry -Name 'expires_at_utc')
-                if ($null -ne $expires -and $expires -gt $NowUtc) { $active.Add($entry) }
-            }
-        }
-        catch {
-            $invalid = $true
-            $active.Clear()
-        }
+    return Read-CodexHealthState -MachineConfigPath $MachineConfigPath -NowUtc $NowUtc
+}
+
+function Get-RunUsageLimitExpiry {
+    [CmdletBinding()]
+    param(
+        [AllowNull()][AllowEmptyString()][string]$LimitResetLocal,
+        [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow
+    )
+
+    # usage-limit 記錄的到期時間。拒絕訊息解析出的重設時間大於記錄當下時間時採用（basis 為 server-reset）；
+    # 沒有可解析的重設時間，或解析結果小於等於記錄當下時間時為記錄時間加 1 小時（basis 為 default）。不設上限。
+    $reset = ConvertTo-RunHealthTime -Value $LimitResetLocal
+    if ($null -ne $reset -and $reset -gt $NowUtc) {
+        return [pscustomobject]@{ expires_at_utc = $reset.ToUniversalTime(); basis = 'server-reset' }
     }
-    return [pscustomobject]@{ path = $path; entries = @($active.ToArray()); state_file_invalid = $invalid }
+    return [pscustomobject]@{ expires_at_utc = $NowUtc.ToUniversalTime().AddHours(1); basis = 'default' }
 }
 
 function Register-RunAccountHealth {
@@ -248,11 +185,18 @@ function Register-RunAccountHealth {
         [Parameter(Mandatory)][string]$ReasonCode,
         [AllowNull()][object]$Evidence = $null,
         [Parameter(Mandatory)][string]$MachineConfigPath,
-        [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow
+        [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow,
+        # 到期時間。未提供時 usage-limit 為記錄時間加 1 小時，其餘為記錄時間加 24 小時。
+        [DateTimeOffset]$ExpiresAtUtc,
+        # 只有 usage-limit 項目寫入：server-reset（取自拒絕訊息的重設時間）或 default（預設 1 小時）。
+        [ValidateSet('server-reset', 'default')][string]$ExpiresBasis = 'default'
     )
 
-    # 鎖內讀寫。損毀檔先備份為 <檔名>.invalid-<時間戳>；同鍵項目取代；原子寫入；記錄 24 小時。
+    # 鎖內讀寫。損毀檔先備份為 <檔名>.invalid-<時間戳>；同鍵項目取代（usage-limit 取代同帳號的 usage-limit，
+    # 其餘取代同帳號、檔位、model 的非 usage-limit 項目，兩類互不影響）；原子寫入。
     $path = Get-RunAccountHealthPath -MachineConfigPath $MachineConfigPath
+    $isUsageLimit = ($ReasonCode -ceq 'usage-limit')
+    $keyReason = if ($isUsageLimit) { 'usage-limit' } else { 'model-not-supported' }
     $lock = Open-RunAccountLock -LockPath (Join-Path (Split-Path -Parent $path) 'codex-account.lock')
     try {
         $kept = New-Object 'System.Collections.Generic.List[object]'
@@ -264,11 +208,12 @@ function Register-RunAccountHealth {
             }
             else {
                 foreach ($existing in @($current.entries)) {
-                    if (-not (Test-RunHealthKeyMatch -Entry $existing -AccountName $AccountName -CodexHome $CodexHome -Profile $Profile -Model $Model)) { $kept.Add($existing) }
+                    if (-not (Test-RunHealthKeyMatch -Entry $existing -ReasonCode $keyReason -AccountName $AccountName -CodexHome $CodexHome -Profile $Profile -Model $Model)) { $kept.Add($existing) }
                 }
             }
         }
         $recorded = $NowUtc.ToUniversalTime()
+        $expires = if ($PSBoundParameters.ContainsKey('ExpiresAtUtc')) { $ExpiresAtUtc.ToUniversalTime() } elseif ($isUsageLimit) { $recorded.AddHours(1) } else { $recorded.AddHours(24) }
         $entry = [ordered]@{
             account_name = $AccountName
             codex_home = $CodexHome
@@ -276,9 +221,10 @@ function Register-RunAccountHealth {
             model = if ([string]::IsNullOrWhiteSpace($Model)) { $null } else { $Model }
             reason_code = $ReasonCode
             recorded_at_utc = $recorded.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-            expires_at_utc = $recorded.AddHours(24).UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-            evidence = $Evidence
+            expires_at_utc = $expires.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
         }
+        if ($isUsageLimit) { $entry['expires_basis'] = $ExpiresBasis }
+        $entry['evidence'] = $Evidence
         $kept.Add([pscustomobject]$entry)
         Write-RunJsonAtomic -Path $path -InputObject ([ordered]@{ schema = 'ai-agents.codex-account-health.v1'; entries = @($kept.ToArray()) }) -Depth 8
         return [pscustomobject]$entry
@@ -299,18 +245,106 @@ function Clear-RunAccountHealth {
         [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow
     )
 
-    # 派遣成功時移除符合鍵的項目。狀態檔不存在或不含該鍵時不寫檔，回傳 $false。
+    # 派遣成功時移除符合 model-not-supported 鍵（帳號、codex_home、檔位、model）的項目與同帳號的 usage-limit 項目。
+    # 狀態檔不存在或不含這些項目時不寫檔，回傳 $false。
     $path = Get-RunAccountHealthPath -MachineConfigPath $MachineConfigPath
     if (-not [IO.File]::Exists($path)) { return $false }
+    $isTarget = {
+        param($Item)
+        (Test-RunHealthKeyMatch -Entry $Item -ReasonCode 'model-not-supported' -AccountName $AccountName -CodexHome $CodexHome -Profile $Profile -Model $Model) -or
+        (Test-RunHealthKeyMatch -Entry $Item -ReasonCode 'usage-limit' -AccountName $AccountName -CodexHome $CodexHome -Profile $Profile -Model $Model)
+    }
     $peek = Read-RunAccountHealth -MachineConfigPath $MachineConfigPath -NowUtc $NowUtc
-    if ([bool]$peek.state_file_invalid -or @($peek.entries | Where-Object { Test-RunHealthKeyMatch -Entry $_ -AccountName $AccountName -CodexHome $CodexHome -Profile $Profile -Model $Model }).Count -eq 0) { return $false }
+    if ([bool]$peek.state_file_invalid -or @($peek.entries | Where-Object { & $isTarget $_ }).Count -eq 0) { return $false }
     $lock = Open-RunAccountLock -LockPath (Join-Path (Split-Path -Parent $path) 'codex-account.lock')
     try {
         $current = Read-RunAccountHealth -MachineConfigPath $MachineConfigPath -NowUtc $NowUtc
         if ([bool]$current.state_file_invalid) { return $false }
-        $remaining = @($current.entries | Where-Object { -not (Test-RunHealthKeyMatch -Entry $_ -AccountName $AccountName -CodexHome $CodexHome -Profile $Profile -Model $Model) })
+        $remaining = @($current.entries | Where-Object { -not (& $isTarget $_) })
         Write-RunJsonAtomic -Path $path -InputObject ([ordered]@{ schema = 'ai-agents.codex-account-health.v1'; entries = @($remaining) }) -Depth 8
         return $true
+    }
+    finally {
+        $lock.Stream.Dispose()
+    }
+}
+
+function Clear-RunAccountHealthEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$MachineConfigPath,
+        # 只清除這些帳號的有效項目；省略時清除全部帳號。
+        [AllowNull()][AllowEmptyCollection()][string[]]$AccountName,
+        [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow,
+        # 只計算將移除的項目，不寫檔。
+        [switch]$DryRun
+    )
+
+    # 手動清除（兩種原因都清除）。回傳 { path; state; removed; remaining; not_found }：state 為 ok、absent 或 invalid；
+    # removed 與 remaining 的項目為 { account_name; profile; model; reason_code; expires_at_utc }；not_found 為指定但沒有有效項目的帳號。
+    # 狀態檔不存在、內容無效或沒有符合的有效項目時不寫檔。有符合時在鎖內讀後以原子寫入重寫，寫入內容只含剩餘的有效項目。
+    $path = Get-RunAccountHealthPath -MachineConfigPath $MachineConfigPath
+    $names = @($AccountName | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $summarize = {
+        param($Item)
+        $expires = ConvertTo-RunHealthTime -Value $Item.expires_at_utc
+        [ordered]@{
+            account_name = [string]$Item.account_name
+            profile = [string]$Item.profile
+            model = $(if ($null -ne $Item.PSObject.Properties['model'] -and -not [string]::IsNullOrWhiteSpace([string]$Item.model)) { [string]$Item.model } else { $null })
+            reason_code = [string]$Item.reason_code
+            expires_at_utc = $(if ($null -ne $expires) { $expires.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture) } else { $null })
+        }
+    }
+    $isTarget = {
+        param($Item)
+        if ($names.Count -eq 0) { return $true }
+        foreach ($name in $names) { if ([string]::Equals([string]$Item.account_name, $name, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+        return $false
+    }
+    $compute = {
+        param($Entries)
+        $removed = New-Object 'System.Collections.Generic.List[object]'
+        $remaining = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($item in @($Entries)) {
+            if (& $isTarget $item) { $removed.Add($item) } else { $remaining.Add($item) }
+        }
+        $notFound = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($name in $names) {
+            $hit = @($Entries | Where-Object { [string]::Equals([string]$_.account_name, $name, [StringComparison]::OrdinalIgnoreCase) })
+            if ($hit.Count -eq 0 -and -not $notFound.Contains($name)) { $notFound.Add($name) }
+        }
+        [pscustomobject]@{ removed = $removed; remaining = $remaining; not_found = $notFound }
+    }
+    $build = {
+        param([string]$State, $Plan)
+        [pscustomobject]@{
+            path = $path
+            state = $State
+            removed = @($Plan.removed | ForEach-Object { & $summarize $_ })
+            remaining = @($Plan.remaining | ForEach-Object { & $summarize $_ })
+            not_found = [string[]]@($Plan.not_found.ToArray())
+        }
+    }
+    $empty = [pscustomobject]@{ removed = @(); remaining = @(); not_found = (New-Object 'System.Collections.Generic.List[string]') }
+    if (-not [IO.File]::Exists($path)) {
+        $absentPlan = [pscustomobject]@{ removed = @(); remaining = @(); not_found = (New-Object 'System.Collections.Generic.List[string]') }
+        foreach ($name in $names) { if (-not $absentPlan.not_found.Contains($name)) { $absentPlan.not_found.Add($name) } }
+        return & $build 'absent' $absentPlan
+    }
+    $peek = Read-RunAccountHealth -MachineConfigPath $MachineConfigPath -NowUtc $NowUtc
+    if ([bool]$peek.state_file_invalid) { return & $build 'invalid' $empty }
+    $plan = & $compute @($peek.entries)
+    if ($plan.removed.Count -eq 0 -or $DryRun) { return & $build 'ok' $plan }
+    $lock = Open-RunAccountLock -LockPath (Join-Path (Split-Path -Parent $path) 'codex-account.lock')
+    try {
+        $current = Read-RunAccountHealth -MachineConfigPath $MachineConfigPath -NowUtc $NowUtc
+        if ([bool]$current.state_file_invalid) { return & $build 'invalid' $empty }
+        $plan = & $compute @($current.entries)
+        if ($plan.removed.Count -gt 0) {
+            Write-RunJsonAtomic -Path $path -InputObject ([ordered]@{ schema = 'ai-agents.codex-account-health.v1'; entries = @($plan.remaining.ToArray()) }) -Depth 8
+        }
+        return & $build 'ok' $plan
     }
     finally {
         $lock.Stream.Dispose()
@@ -334,11 +368,18 @@ function Get-RunAccountCandidate {
     )
 
     # 依登記順序逐帳號檢查登入檔、檔位設定檔與健康狀態。帳號的可用 model 為「檔位設定檔的主要 model、備援 model」依序扣掉
-    # 被記為不支援者，候選的 models 為這份清單，model 為其第一項；清單為空才略過該帳號。
-    # 所有可用帳號都被記為不支援時，取記錄時間最早者以主要 model 實際嘗試一次。
+    # 被記為不支援者，候選的 models 為這份清單，model 為其第一項；清單為空才略過該帳號（ModelNotSupportedRecorded）。
+    # 帳號有未過期的 usage-limit 記錄時不論檔位與 model 都略過（UsageLimitRecorded），也不進入下列覆寫。
+    # 所有可用帳號都被記為不支援（ModelNotSupportedRecorded）時，取記錄時間最早者以主要 model 實際嘗試一次。
     $candidates = New-Object 'System.Collections.Generic.List[object]'
     $skipped = New-Object 'System.Collections.Generic.List[object]'
     $recordedHealth = New-Object 'System.Collections.Generic.List[object]'
+    $timeText = {
+        param($Value)
+        $time = ConvertTo-RunHealthTime -Value $Value
+        if ($null -eq $time) { return [string]$Value }
+        return $time.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+    }
     $healthEntries = @((Read-RunAccountHealth -MachineConfigPath $MachineConfigPath -NowUtc $NowUtc).entries)
     foreach ($account in @(Read-RunAccount -MachineConfigPath $MachineConfigPath)) {
         $login = Test-RunAccountLoggedIn -AccountHome $account.codex_home
@@ -346,6 +387,7 @@ function Get-RunAccountCandidate {
         $skipDetail = $null
         $recordedAt = $null
         $model = $null
+        $usableModels = @()
         if (-not [bool]$login.logged_in) {
             $skipReason = [string]$login.reason_code
         }
@@ -354,32 +396,32 @@ function Get-RunAccountCandidate {
         }
         else {
             $model = Get-RunProfileModel -CodexHome $account.codex_home -Profile $Profile
-            $modelChain = New-Object 'System.Collections.Generic.List[object]'
-            $modelChain.Add($model)
-            foreach ($fallback in @($FallbackModel)) {
-                if (-not [string]::IsNullOrWhiteSpace($fallback) -and $modelChain -cnotcontains $fallback) { $modelChain.Add($fallback) }
-            }
-            $usableModels = New-Object 'System.Collections.Generic.List[object]'
-            $details = New-Object 'System.Collections.Generic.List[string]'
-            foreach ($chainModel in $modelChain) {
-                $matched = $null
-                foreach ($healthEntry in $healthEntries) {
-                    if (Test-RunHealthKeyMatch -Entry $healthEntry -AccountName $account.name -CodexHome $account.codex_home -Profile $Profile -Model $chainModel) { $matched = $healthEntry; break }
+            $modelChain = Get-CodexModelChain -PrimaryModel $model -FallbackModel $FallbackModel
+            $verdict = Get-CodexHealthVerdict -Entry $healthEntries -AccountName $account.name -CodexHome $account.codex_home -Profile $Profile -ModelChain $modelChain
+            if ([bool]$verdict.blocked) {
+                $recordedAt = $verdict.recorded_at_utc
+                $details = New-Object 'System.Collections.Generic.List[string]'
+                if ($verdict.kind -ceq 'usage-limit') {
+                    $skipReason = 'UsageLimitRecorded'
+                    $usageEntry = @($verdict.entries | Where-Object { [string]$_.reason_code -ceq 'usage-limit' })[0]
+                    $details.Add('額度用完，' + (& $timeText $usageEntry.recorded_at_utc) + ' 記錄，' + (& $timeText $usageEntry.expires_at_utc) + ' 前略過')
                 }
-                if ($null -eq $matched) { $usableModels.Add($chainModel); continue }
-                $matchedAt = ConvertTo-RunHealthTime -Value (Get-RunJsonProperty -Object $matched -Name 'recorded_at_utc')
-                if ($null -eq $recordedAt -or ($null -ne $matchedAt -and $matchedAt -lt $recordedAt)) { $recordedAt = $matchedAt }
-                $recordedModel = [string](Get-RunJsonProperty -Object $matched -Name 'model')
-                if ([string]::IsNullOrWhiteSpace($recordedModel)) { $recordedModel = '(未記錄)' }
-                $details.Add('model ' + $recordedModel + ' 於 ' + [string](Get-RunJsonProperty -Object $matched -Name 'recorded_at_utc') + ' 被服務端拒絕，' + [string](Get-RunJsonProperty -Object $matched -Name 'expires_at_utc') + ' 前略過')
-            }
-            if ($usableModels.Count -eq 0) {
-                $skipReason = 'ModelNotSupportedRecorded'
+                else {
+                    $skipReason = 'ModelNotSupportedRecorded'
+                    foreach ($blocking in @($verdict.entries)) {
+                        $recordedModel = if ($null -ne $blocking.PSObject.Properties['model']) { [string]$blocking.model } else { '' }
+                        if ([string]::IsNullOrWhiteSpace($recordedModel)) { $recordedModel = '(未記錄)' }
+                        $details.Add('model ' + $recordedModel + ' 於 ' + (& $timeText $blocking.recorded_at_utc) + ' 被服務端拒絕，' + (& $timeText $blocking.expires_at_utc) + ' 前略過')
+                    }
+                }
                 $skipDetail = $details -join '；'
+            }
+            else {
+                $usableModels = @($verdict.usable_models)
             }
         }
         if ($null -eq $skipReason) {
-            $candidates.Add([pscustomobject]@{ name = $account.name; codex_home = $account.codex_home; model = $usableModels[0]; models = @($usableModels.ToArray()); primary_model = $model; health_override = $false })
+            $candidates.Add([pscustomobject]@{ name = $account.name; codex_home = $account.codex_home; model = $usableModels[0]; models = @($usableModels); primary_model = $model; health_override = $false })
             continue
         }
         $item = [pscustomobject]@{
