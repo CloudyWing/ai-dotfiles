@@ -200,10 +200,11 @@ function Get-RunEventEvidence {
     if (-not [string]::IsNullOrWhiteSpace($StderrPath) -and [IO.File]::Exists($StderrPath)) {
         $stderrLines = @($utf8.GetString([IO.File]::ReadAllBytes($StderrPath)) -split '\r?\n' | Where-Object { Test-RunErrorStreamErrorLine -Line $_ })
         foreach ($errorLine in $stderrLines) {
-            $accountKind = Get-RunAccountRejectionKind -Text $errorLine
+            # 分類看剝除時間戳與 ERROR 前綴後的本文，時間戳的毫秒（例如 .401）不算 401。
+            $lineMessage = Get-RunErrorStreamLineMessage -Line $errorLine
+            $accountKind = Get-RunAccountRejectionKind -Text $lineMessage
             if ($null -ne $accountKind) { $accountKinds.Add($accountKind) }
             # 只出現在 stderr 的 usage limit 與 rate limit 同樣要被分類。
-            $lineMessage = Get-RunErrorStreamLineMessage -Line $errorLine
             if (Test-RunUsageLimitText -Text $lineMessage) { $usageLimit = $true; if ($null -eq $limitReset) { $limitReset = Get-RunUsageLimitReset -Text $lineMessage } }
             elseif (Test-RunRateLimitText -Text $lineMessage) { $nonTransientRateLimit = $true }
         }

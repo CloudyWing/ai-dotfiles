@@ -82,6 +82,30 @@ try {
         Assert-Equal 'unauthorized' $stderrOnly.rejection_kind
         Assert-True (Test-RunFailoverEligible -Evidence $stderrOnly)
     }
+    Test-Case 'EVID-STDERR-401-PREFIX stderr 錯誤行的帳號分類只看剝除時間戳與 ERROR 前綴後的本文' {
+        # 時間戳毫秒為 .401、本文為本地失敗：不是 unauthorized，也不換帳號。
+        $localLine = '2026-12-04T10:10:00.401+08:00 ERROR codex_core::session: Failed to create session: sandbox command failed'
+        $local = Get-Evidence -Name 'prefix401-local' -Event @() -Stderr $localLine -ExitCode 1
+        Assert-True ($local.rejection_kind -cne 'unauthorized') ('時間戳 .401 不應判為 unauthorized，實得 ' + [string]$local.rejection_kind)
+        Assert-True ($null -eq $local.rejection_kind) '本地失敗本文不應判為拒絕'
+        Assert-True ($null -eq $local.terminal_account_kind)
+        Assert-True (-not (Test-RunFailoverEligible -Evidence $local)) '不應換帳號'
+        # 時間戳毫秒為 .401、本文無關：依既有規則為零進度的未分類拒絕，不是 unauthorized。
+        foreach ($line in @('2026-12-04T10:10:00.401+08:00 ERROR codex_core::client: stream disconnected', '2026-12-04T02:10:00.401Z ERROR codex_core::client: stream disconnected')) {
+            $other = Get-Evidence -Name 'prefix401-other' -Event @() -Stderr $line -ExitCode 1
+            Assert-Equal 'unclassified' $other.rejection_kind
+            Assert-True ($null -eq $other.terminal_account_kind)
+            # 零進度的未分類拒絕依既有規則仍換帳號，與時間戳無關。
+            Assert-True (Test-RunFailoverEligible -Evidence $other)
+        }
+        # 本文含 401 Unauthorized 時兩種行格式都仍判為 unauthorized。
+        foreach ($line in @('2026-12-04T10:10:00.401+08:00 ERROR codex_core::client: unexpected status 401 Unauthorized', 'ERROR: unexpected status 401 Unauthorized')) {
+            $unauth = Get-Evidence -Name 'prefix401-unauth' -Event @() -Stderr $line -ExitCode 1
+            Assert-Equal 'unauthorized' $unauth.rejection_kind
+            Assert-Equal 'unauthorized' $unauth.terminal_account_kind
+            Assert-True (Test-RunFailoverEligible -Evidence $unauth)
+        }
+    }
     Test-Case 'EVID-RATE-LIMIT rate limit 與 429 為 rate-limited，Reconnecting 不計' {
         $rate = Get-Evidence -Name 'rate' -Event @([ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'rate limit exceeded' } })
         $http429 = Get-Evidence -Name 'http429' -Event @([ordered]@{ type = 'turn.failed'; error = [ordered]@{ message = 'HTTP 429 Too many requests' } })
