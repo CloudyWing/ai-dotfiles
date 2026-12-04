@@ -209,15 +209,17 @@ function Get-RunEventEvidence {
         }
     }
 
+    # $terminalMessage 保留整列（摘錄與未分類判定使用）；$terminalText 為剝除時間戳與 ERROR 前綴後的本文，供帳號層級拒絕判定。
     $terminalMessage = $null
+    $terminalText = $null
     if ((Get-RunTerminalFailureEventType) -ccontains $lastType) {
         $text = Get-RunEventMessageText -EventObject $events[$events.Count - 1]
-        if (-not (Test-RunMessageExcluded -Message $text)) { $terminalMessage = $text }
+        if (-not (Test-RunMessageExcluded -Message $text)) { $terminalMessage = $text; $terminalText = $text }
     }
     elseif (-not $completed -and $null -ne $ExitCode -and [int]$ExitCode -ne 0) {
         foreach ($errorLine in $stderrLines) {
             $text = Get-RunErrorStreamLineMessage -Line $errorLine
-            if (-not (Test-RunMessageExcluded -Message $text)) { $terminalMessage = $errorLine }
+            if (-not (Test-RunMessageExcluded -Message $text)) { $terminalMessage = $errorLine; $terminalText = $text }
         }
     }
 
@@ -251,8 +253,8 @@ function Get-RunEventEvidence {
         limit_reset_raw = if ($null -ne $limitReset) { $limitReset.raw } else { $null }
         limit_reset_local = if ($null -ne $limitReset) { $limitReset.local } else { $null }
         item_event_count = $itemCount
-        # 只依終局失敗訊息判定的帳號層級拒絕種類；過程中其他錯誤行的 401 不算。被入口終止（逾時）的執行沒有終局訊息，為 null。
-        terminal_account_kind = Get-RunAccountRejectionKind -Text $terminalMessage
+        # 只依終局失敗訊息本文判定的帳號層級拒絕種類；過程中其他錯誤行的 401 與 stderr 時間戳前綴不算。被入口終止（逾時）的執行沒有終局訊息，為 null。
+        terminal_account_kind = Get-RunAccountRejectionKind -Text $terminalText
         completed = $completed
         usage = [pscustomobject]$usageResult
         last_event_type = $lastType

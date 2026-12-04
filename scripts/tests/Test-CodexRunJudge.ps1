@@ -306,6 +306,17 @@ try {
         Assert-True ($null -eq $timedOut.terminal_account_kind) '逾時沒有終局訊息'
         Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence $timedOut -TaskType 'review')) '逾時不換帳號'
     }
+    Test-Case 'RETRY-AFTER-PROGRESS-STDERR-PREFIX 沒有終局事件、以 stderr 補判時，終局拒絕種類依剝除時間戳與 ERROR 前綴後的本文判定' {
+        $progressItem = [ordered]@{ type = 'item.completed'; item = [ordered]@{ type = 'agent_message'; text = 'partial' } }
+        # 時間戳小數位 .401 不得被當成 401。
+        $prefixOnly = Get-Evidence -Name 'stderr-prefix-401' -Event @([ordered]@{ type = 'turn.started' }, $progressItem) -Stderr '2026-12-04T10:10:00.401+08:00 ERROR codex_core::client: stream disconnected' -ExitCode 1
+        Assert-True ($null -eq $prefixOnly.terminal_account_kind) ('前綴不應判為未授權：' + [string]$prefixOnly.terminal_account_kind)
+        Assert-True (-not (Test-RunAccountRetryAfterProgress -Evidence $prefixOnly -TaskType 'review')) '前綴的 401 不換帳號'
+        $bodyUnauthorized = Get-Evidence -Name 'stderr-body-401' -Event @([ordered]@{ type = 'turn.started' }, $progressItem) -Stderr '2026-12-04T10:10:00.123+08:00 ERROR codex_core::client: unexpected status 401 Unauthorized' -ExitCode 1
+        Assert-Equal 'unauthorized' $bodyUnauthorized.rejection_kind
+        Assert-Equal 'unauthorized' $bodyUnauthorized.terminal_account_kind
+        Assert-True (Test-RunAccountRetryAfterProgress -Evidence $bodyUnauthorized -TaskType 'review') '本文為 401 時換帳號'
+    }
 }
 finally {
     $exitCode = Complete-TestRun
