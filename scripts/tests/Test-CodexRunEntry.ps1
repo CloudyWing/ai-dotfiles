@@ -919,11 +919,11 @@ try {
         Assert-Equal $reviewId $run.Document.fallback.unavailable_executor
         $selection = $run.Document.fallback.selection
         Assert-Equal 'selected' $selection.status
-        Assert-Equal 'claude' $selection.executor.platform
+        Assert-Equal 'antigravity' $selection.executor.platform
         Assert-True ($selection.executor.id -cne $reviewId) '下一位不應是被拒絕的執行者'
         Assert-Equal @($reviewId) @($selection.labels.offline)
-        Assert-Equal @('family') @($selection.unmetPreferences)
-        Assert-True ($selection.dispatchLine.Contains('同家族審查') -and $selection.dispatchLine.Contains('已略過 ' + $reviewId + '（離線）')) $selection.dispatchLine
+        Assert-Equal 0 @($selection.unmetPreferences).Count
+        Assert-True ($selection.dispatchLine.Contains($selection.executor.display)) $selection.dispatchLine
         # 額度用完會留下帳號層級的 usage-limit 記錄，記錄有效期間內選派入口與派工入口都會略過這兩個帳號。
         $healthEntries = @((Get-Content -LiteralPath $e33.Health -Raw | ConvertFrom-Json).entries)
         Assert-Equal @('acct-a', 'acct-b') @($healthEntries | ForEach-Object { $_.account_name } | Sort-Object)
@@ -951,7 +951,7 @@ try {
         Assert-Equal @('acct-a') @($run.Document.attempts | ForEach-Object { $_.account })
         Assert-Equal $reviewId $run.Document.fallback.unavailable_executor
         Assert-Equal 'selected' $run.Document.fallback.selection.status
-        Assert-Equal 'claude' $run.Document.fallback.selection.executor.platform
+        Assert-Equal 'antigravity' $run.Document.fallback.selection.executor.platform
     }
     Test-Case 'E2E-NEXT-EXECUTOR-PROGRESS-EXHAUSTED 兩個帳號都在已有進度後額度用完：兩次嘗試、結束碼 4，fallback 帶下一位執行者' {
         $e36 = New-EntryEnvironment -Name 'nextprogressboth'
@@ -975,7 +975,7 @@ try {
         Assert-Equal 4 $run.ExitCode
         Assert-Equal 'CodexAccountsAllUnavailable' $run.Document.error.code
         Assert-Equal 'selected' $run.Document.fallback.selection.status
-        Assert-Equal 'claude' $run.Document.fallback.selection.executor.platform
+        Assert-Equal 'antigravity' $run.Document.fallback.selection.executor.platform
         Assert-Equal 0 ((Get-Call -Environment $e34).Count)
     }
     # ---------- usage-limit 記錄與略過 ----------
@@ -1048,7 +1048,7 @@ try {
         Assert-Equal $reviewId $run.Document.fallback.unavailable_executor
         $selection = $run.Document.fallback.selection
         Assert-Equal 'selected' $selection.status
-        Assert-Equal 'claude' $selection.executor.platform
+        Assert-Equal 'antigravity' $selection.executor.platform
         Assert-True ($selection.labels.health.path -ieq $e.Health) ('fallback 讀到的狀態檔為 ' + $selection.labels.health.path)
         Assert-Equal 'ok' $selection.labels.health.state
     }
@@ -1344,7 +1344,7 @@ try {
         Assert-Success $runReview
         Assert-Equal 0 $runReview.ExitCode
     }
-    Test-Case 'E2E-TEST-FALLBACK-SELECTS-SONNET test 全部候選帳號被服務端拒絕：結束碼 4、fallback.selection 為 selected 且執行者為 sonnet（瀏覽器與桌面取證由 Sonnet 以 MCP 工具承接）' {
+    Test-Case 'E2E-TEST-FALLBACK-SELECTS-SONNET test 全部候選帳號被服務端拒絕：結束碼 4、fallback.selection 為 selected，以 browse 標籤重新選派，執行者為排序在前的 agy-test（antigravity 以 MCP 工具承接瀏覽器與桌面取證；agy-test 也不可用時由 Sonnet 承接，見 Test-SelectDispatchExecutor 的 AG02）' {
         $envTest = New-ScanProfileEnvironment -Name 'task-test-fallback-sonnet' -WithMcpCommand
         Set-Scenario -Environment $envTest -Account 'acct-a' -Scenario @{ events = $usageLimitEvents; exit_code = 1; last_message = $null; report = $null }
         Set-Scenario -Environment $envTest -Account 'acct-b' -Scenario @{ events = $usageLimitEvents; exit_code = 1; last_message = $null; report = $null }
@@ -1354,7 +1354,9 @@ try {
         Assert-Equal 'CodexAccountsExhausted' $run.Document.error.code
         Assert-Equal 'codex-test' $run.Document.fallback.unavailable_executor
         Assert-Equal 'selected' $run.Document.fallback.selection.status
-        Assert-Equal 'sonnet' $run.Document.fallback.selection.executor.id
+        Assert-Equal 'agy-test' $run.Document.fallback.selection.executor.id
+        Assert-Equal 'antigravity' $run.Document.fallback.selection.executor.platform
+        Assert-Equal @('browse') @($run.Document.fallback.selection.labels.tags)
     }
     Test-Case 'E2E-TEST-PROGRESS-NO-RETRY test 已有進度後額度用完：受測對象已被操作過，不換帳號整筆重跑，結束碼 1、只有一次 exec' {
         $envTest = New-TestTypeEnvironment -Name 'task-test-progress'

@@ -17,6 +17,9 @@ runs 的每一列有 platform 欄位。Claude 審查者的執行紀錄（Write-C
 platform 為 claude，沒有 token 用量：該列計入 run_count、結果與耗時，不計入 token 合計，並使 totals.usage_incomplete 為 true、
 totals.claude_runs_without_usage 為其數量，且在 warnings 列出 run_id。
 
+Antigravity 執行者的執行紀錄（Invoke-AgyRun.ps1 寫出，executor_platform 為 antigravity）同樣列在 codex.runs，platform 為 antigravity，
+usage 取自 agy 輸出的 token 用量（有值時併入合計，沒有時依 runs_without_usage 計）。
+
 Claude 端不輸出推算值。線登記資料與執行紀錄都不含 Claude session id，因此預設為 null 並附原因；
 以 -ClaudeSessionId 或 -ClaudeTranscriptPath 指定後，改呼叫 Get-ClaudeSessionUsage.ps1 取得該 session 的用量，
 無法取得的數值輸出 null。
@@ -94,7 +97,7 @@ function Read-RecordRun {
     $usage = Get-PropertyValue $record 'usage'
     return [ordered]@{
         source = 'record'
-        platform = $(if ((Get-PropertyValue $record 'executor_platform') -ceq 'claude') { 'claude' } else { 'codex' })
+        platform = $(switch ([string](Get-PropertyValue $record 'executor_platform')) { 'claude' { 'claude' } 'antigravity' { 'antigravity' } default { 'codex' } })
         run_id = [string]$runId
         dispatch_slug = Get-PropertyValue $record 'dispatch_slug'
         task_type = Get-PropertyValue $record 'task_type'
@@ -266,7 +269,7 @@ try {
     }
     $durations = @($runs | Where-Object { $null -ne $_.duration_seconds } | ForEach-Object { [double]$_.duration_seconds })
     $durationSum = if ($durations.Count -eq 0) { $null } else { [Math]::Round([double]($durations | Measure-Object -Sum).Sum, 1) }
-    if ($runs.Count -eq 0 -and $warnings.Count -eq 0) { $warnings.Add('此線沒有任何 Codex 執行紀錄或成本事件列。') }
+    if ($runs.Count -eq 0 -and $warnings.Count -eq 0) { $warnings.Add('此線沒有任何外部執行者的執行紀錄或成本事件列。') }
 
     $claude = Get-ClaudeCost
     $output = [ordered]@{

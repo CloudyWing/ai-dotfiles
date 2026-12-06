@@ -73,6 +73,8 @@ function Invoke-SetupProcess {
     $startInfo.StandardErrorEncoding = $childEncoding
     $startInfo.EnvironmentVariables['USERPROFILE'] = $Fixture.UserProfile
     $startInfo.EnvironmentVariables['HOME'] = $Fixture.UserProfile
+    # agy 的預設安裝位置取自 LOCALAPPDATA；指向夾具內的目錄，避免讀到執行測試的這台機器上真實安裝的 agy。
+    $startInfo.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $Fixture.UserProfile 'AppData\Local'
     $startInfo.EnvironmentVariables['GIT_CONFIG_GLOBAL'] = $Fixture.GitGlobalConfig
     $startInfo.EnvironmentVariables['GIT_CONFIG_NOSYSTEM'] = '1'
     $pathDirectoryList = if ($null -ne $PathDirectories) { $PathDirectories } else { @($Fixture.BinDirectory, (Split-Path -Parent $pwshPath), (Split-Path -Parent $gitPath), (Join-Path $env:WINDIR 'System32')) }
@@ -150,7 +152,8 @@ function Remove-Link {
 
 function New-Fixture {
     # -AllLinksAsJunction：連結一律以 Junction 與檔案 mount point 建立，且不登記派工帳號（檔位設定檔連結的判讀要求 Symbolic Link，無法以 Junction 替代）。
-    param([switch]$WithoutMcpCommand, [switch]$AllLinksAsJunction)
+    # -WithoutAgy：不安裝 agy（PATH 上沒有 agy，夾具也沒有 ~\.gemini）。預設安裝假的 agy.cmd 並建立 ~\.gemini\config\AGENTS.md 連結（-Check 不啟動 agy）。
+    param([switch]$WithoutMcpCommand, [switch]$AllLinksAsJunction, [switch]$WithoutAgy)
 
     $root = Join-Path $tempBase ([guid]::NewGuid().ToString('N'))
     $userProfile = Join-Path $root 'user'
@@ -186,6 +189,11 @@ function New-Fixture {
     )
     $unlinked = New-Object 'System.Collections.Generic.List[string]'
     foreach ($link in $links) { New-Link -Path (Join-Path $userProfile $link.Link) -Target (Join-Path $configRoot $link.Source) -Unlinked $unlinked -AsJunction:$AllLinksAsJunction }
+    if (-not $WithoutAgy) {
+        $null = New-Item -ItemType Directory -Path (Join-Path $userProfile '.gemini\config') -Force
+        [IO.File]::WriteAllText((Join-Path $binDirectory 'agy.cmd'), "@echo off`r`necho agy 1.5.25`r`n", (New-Object Text.UTF8Encoding($false)))
+        New-Link -Path (Join-Path $userProfile '.gemini\config\AGENTS.md') -Target (Join-Path $configRoot 'instructions.md') -Unlinked $unlinked -AsJunction:$AllLinksAsJunction
+    }
     # 測試取證檔位的 flaui-mcp 指令由帳號目錄 config.toml 提供（enabled = false）；路徑指向測試暫存目錄。
     if (-not $WithoutMcpCommand -and -not $AllLinksAsJunction) {
         $mcpConfig = "[mcp_servers.flaui-mcp]`r`ncommand = '" + (Join-Path $root 'tools\FlaUI.Mcp.exe') + "'`r`nstartup_timeout_sec = 60.0`r`nenabled = false`r`n"
@@ -218,7 +226,7 @@ function New-Fixture {
 
     return [pscustomobject]@{
         Root = $root; UserProfile = $userProfile; ConfigRoot = $configRoot; AccountHome = $accountHome; BinDirectory = $binDirectory
-        GitGlobalConfig = $gitGlobalConfig; ProfileCount = $profileFiles.Count; Unlinked = @($unlinked.ToArray())
+        GitGlobalConfig = $gitGlobalConfig; ProfileCount = $profileFiles.Count; Unlinked = @($unlinked.ToArray()); AgyInstalled = (-not $WithoutAgy)
     }
 }
 
@@ -273,7 +281,7 @@ try {
         Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
         Assert-True ($result.Items.Count -gt 0) ('沒有取得 JSON 結果：' + $result.Run.StdOut + $result.Run.StdErr)
         Assert-OthersOk -Fixture $fixture -Items $result.Items -Except @()
-        Assert-True (@($result.Items | Where-Object { $_.category -ceq 'link' }).Count -eq 7) '現役連結應有 7 項'
+        Assert-True (@($result.Items | Where-Object { $_.category -ceq 'link' }).Count -eq 8) '現役連結應有 8 項（含 agy 的全域規則連結）'
         Assert-True (@($result.Items | Where-Object { $_.category -ceq 'codex-profile-link' }).Count -eq $fixture.ProfileCount) '檔位設定檔連結數量與檔位數不同'
         Assert-True ((Get-ItemByPath -Items $result.Items -Category 'codex-mcp-command' -Suffix 'config.toml').status -ceq 'ok') '帳號 config.toml 有 flaui-mcp 的 command 時 MCP 指令項目應為 ok'
         foreach ($unlinkedPath in $fixture.Unlinked) { Assert-True ((@($result.Items | Where-Object { $_.path -ceq $unlinkedPath })[0]).status -ceq 'missing') ('無法建立的連結應為缺少：' + $unlinkedPath) }
@@ -316,7 +324,7 @@ try {
         Assert-True ($result.Items.Count -gt 0) ('沒有取得 JSON 結果：' + $result.Run.StdOut + $result.Run.StdErr)
         Assert-OthersOk -Fixture $fixture -Items $result.Items -Except @()
         $links = @($result.Items | Where-Object { $_.category -ceq 'link' })
-        Assert-True ($links.Count -eq 7 -and @($links | Where-Object { $_.status -cne 'ok' }).Count -eq 0) '現役連結 7 項應全部符合'
+        Assert-True ($links.Count -eq 8 -and @($links | Where-Object { $_.status -cne 'ok' }).Count -eq 0) '現役連結 8 項應全部符合'
         Assert-True (@($result.Items | Where-Object { $_.category -like 'codex-*' }).Count -eq 1 -and (Get-ItemByPath -Items $result.Items -Category 'codex-profile-generated' -Suffix 'codex-profiles').status -ceq 'ok') '未登記派工帳號時只應有檔位產生檔一項 Codex 項目'
         Assert-True (@($result.Json.notes | Where-Object { $_.Contains('沒有登記的派工帳號') }).Count -eq 1) '未登記派工帳號時應有備註'
         $longPathOk = @($result.Items | Where-Object { $_.category -ceq 'long-paths' -and $_.status -cne 'ok' }).Count -eq 0
@@ -351,6 +359,7 @@ try {
         $cleanBin = Join-Path $fixture.Root 'bin-no-git'
         $null = New-Item -ItemType Directory -Path $cleanBin -Force
         Copy-Item -LiteralPath (Join-Path $fixture.BinDirectory 'claude.cmd') -Destination $cleanBin
+        Copy-Item -LiteralPath (Join-Path $fixture.BinDirectory 'agy.cmd') -Destination $cleanBin
         $startInfo = New-Object System.Diagnostics.ProcessStartInfo
         $startInfo.FileName = $pwshPath
         $startInfo.Arguments = (@('-NoProfile', '-NonInteractive', '-File', $setupPath, '-Check', '-AsJson') | ForEach-Object { ConvertTo-ArgumentText -Value $_ }) -join ' '
@@ -360,6 +369,7 @@ try {
         $startInfo.RedirectStandardError = $true
         $startInfo.EnvironmentVariables['USERPROFILE'] = $fixture.UserProfile
         $startInfo.EnvironmentVariables['HOME'] = $fixture.UserProfile
+        $startInfo.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $fixture.UserProfile 'AppData\Local'
         $startInfo.EnvironmentVariables['PATH'] = (@($cleanBin, (Split-Path -Parent $pwshPath), (Join-Path $env:WINDIR 'System32')) -join ';')
         [void]$startInfo.EnvironmentVariables.Remove('CODEX_HOME')
         $process = [System.Diagnostics.Process]::Start($startInfo)
@@ -379,7 +389,7 @@ try {
         $excludes = @($json.items | Where-Object { $_.category -ceq 'git-excludes' })
         Assert-True ($hooks.Count -eq 1 -and $hooks[0].status -ceq 'unknown') 'core.hooksPath 應為無法判定'
         Assert-True ($excludes.Count -eq 1 -and $excludes[0].status -ceq 'unknown') 'core.excludesFile 應為無法判定'
-        Assert-True (@($json.items | Where-Object { $_.category -ceq 'link' }).Count -eq 7) '其餘檢查項目應照常輸出'
+        Assert-True (@($json.items | Where-Object { $_.category -ceq 'link' }).Count -eq 8) '其餘檢查項目應照常輸出'
         $true
     }
 
@@ -630,6 +640,134 @@ try {
         $item = Get-ItemByPath -Items $userDisabled.Items -Category 'plugin' -Suffix 'microsoft-docs@claude-plugins-official'
         Assert-True ($item.status -ceq 'ok' -and $item.detail.Contains('使用者已') -and -not $item.detail.Contains('重新執行 Setup 會安裝')) ('使用者設為 false 且未安裝的官方外掛應為符合：' + $item.status + ' ' + $item.detail)
         Assert-OthersOk -Fixture $fixture -Items $userDisabled.Items -Except @()
+        $true
+    }
+
+    # Antigravity（agy）：安裝檢查、全域權限設定、全域規則連結與殘留舊連結（-Check 只用 Get-Command 與讀檔，不啟動 agy）。
+    function Write-AgySettings {
+        param([object]$Fixture, [string]$Text)
+        $directory = Join-Path $Fixture.UserProfile '.gemini\antigravity-cli'
+        $null = New-Item -ItemType Directory -Path $directory -Force
+        [IO.File]::WriteAllText((Join-Path $directory 'settings.json'), $Text, (New-Object Text.UTF8Encoding($false)))
+    }
+    Test-Case 'AGY01-installed-all-ok' {
+        $fixture = New-Fixture -AllLinksAsJunction
+        Write-AgySettings -Fixture $fixture -Text '{"permissions":{"allow":["read_file(C:\\x)","read_url(https://a)"]}}'
+        $result = Invoke-CheckRun -Fixture $fixture
+        Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
+        Assert-OthersOk -Fixture $fixture -Items $result.Items -Except @()
+        Assert-True ((Get-ItemByPath -Items $result.Items -Category 'agy-cli' -Suffix 'agy.cmd').status -ceq 'ok') '已安裝 agy 時 agy-cli 應為 ok'
+        Assert-True ((Get-ItemByPath -Items $result.Items -Category 'agy-permissions' -Suffix 'settings.json').status -ceq 'ok') 'allow 只有唯讀規則時 agy-permissions 應為 ok'
+        Assert-True ((Get-ItemByPath -Items $result.Items -Category 'link' -Suffix '.gemini\config\AGENTS.md').status -ceq 'ok') 'agy 全域規則連結應為 ok'
+        Assert-True ((Get-ItemByPath -Items $result.Items -Category 'tool-dir' -Suffix '.gemini\config').status -ceq 'ok') 'agy 的 config 目錄應列入工具目錄'
+        Assert-True ((Get-ItemByPath -Items $result.Items -Category 'agy-legacy-link' -Suffix '.gemini').status -ceq 'ok') '沒有殘留舊連結時 agy-legacy-link 應為 ok'
+        $true
+    }
+    Test-Case 'AGY02-settings-absent-is-ok' {
+        $fixture = New-Fixture
+        $result = Invoke-CheckRun -Fixture $fixture
+        $item = Get-ItemByPath -Items $result.Items -Category 'agy-permissions' -Suffix 'settings.json'
+        Assert-True ($item.status -ceq 'ok') ('settings.json 不存在視為通過，實際 ' + $item.status)
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $fixture.UserProfile '.gemini\antigravity-cli'))) '-Check 不得建立 settings 目錄'
+        $true
+    }
+    Test-Case 'AGY03-not-installed' {
+        $fixture = New-Fixture -WithoutAgy
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $fixture.UserProfile '.gemini'))) '未安裝 agy 的夾具不應有 .gemini'
+        $result = Invoke-CheckRun -Fixture $fixture
+        Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
+        $cli = @($result.Items | Where-Object { $_.category -ceq 'agy-cli' })
+        Assert-True ($cli.Count -eq 1 -and $cli[0].status -ceq 'ok' -and $cli[0].actual -ceq '未安裝' -and $cli[0].detail.Contains('https://antigravity.google/docs/install/')) 'agy-cli 應為 ok（選用）、實際為未安裝並附安裝文件網址'
+        Assert-True (@($result.Json.notes | Where-Object { ([string]$_).Contains('找不到 agy') -and ([string]$_).Contains('不影響結束碼') }).Count -eq 1) '未安裝 agy 應列一則備註'
+        # 結束碼另受執行機器的長路徑設定與連結權限影響：agy 類別沒有不符項目，且結束碼與 allOk 只由其餘不符項目決定。
+        $agyBad = @($result.Items | Where-Object { $_.category -like 'agy-*' -and $_.status -cne 'ok' })
+        Assert-True ($agyBad.Count -eq 0) ('未安裝 agy 時 agy 類別不應有不符項目：' + (($agyBad | ForEach-Object { $_.category + ' ' + $_.status }) -join ' / '))
+        $otherBad = @($result.Items | Where-Object { $_.status -cne 'ok' })
+        $expectedExit = if ($otherBad.Count -eq 0) { 0 } else { 1 }
+        Assert-True ($result.Run.ExitCode -eq $expectedExit -and [bool]$result.Json.allOk -eq ($otherBad.Count -eq 0)) ('結束碼與 allOk 應只由 agy 以外的不符項目決定：ExitCode=' + $result.Run.ExitCode + '，不符 ' + $otherBad.Count + ' 項')
+        Assert-True (@($result.Json.notes | Where-Object { ([string]$_).Contains('https://antigravity.google/docs/install/') }).Count -eq 1) '備註應含安裝方式'
+        $text = Invoke-CheckRun -Fixture $fixture -Arguments @('-Check')
+        Assert-True ($text.Run.StdOut.Contains('備註：找不到 agy') -and $text.Run.StdOut.Contains('不影響結束碼') -and $text.Run.StdOut.Contains('https://antigravity.google/docs/install/')) ('文字輸出應含 agy 備註與安裝方式：' + $text.Run.StdOut)
+        Assert-True ($text.Run.StdOut.Contains('[符合] agy；找不到 agy，不使用 Antigravity 派工時可忽略')) '文字輸出的 agy 項目應附說明，不只印出符合'
+        Assert-True ($text.Run.ExitCode -eq $expectedExit) ('文字輸出的結束碼應與 JSON 相同：' + $text.Run.ExitCode)
+        Assert-True (@($result.Items | Where-Object { $_.category -ceq 'agy-permissions' }).Count -eq 0) '未安裝時不列權限項目'
+        Assert-True (@($result.Items | Where-Object { $_.category -ceq 'link' -and $_.path.Contains('.gemini') }).Count -eq 0) '未安裝時 $desired 不含 agy 連結'
+        Assert-True (@($result.Items | Where-Object { $_.category -ceq 'link' }).Count -eq 7) '未安裝時現役連結為 7 項'
+        Assert-True (@($result.Items | Where-Object { $_.category -ceq 'tool-dir' -and $_.path.Contains('.gemini') }).Count -eq 0) '未安裝時工具目錄不含 .gemini'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $fixture.UserProfile '.gemini'))) '-Check 不得建立 .gemini'
+        Assert-OthersOk -Fixture $fixture -Items $result.Items
+        $true
+    }
+    Test-Case 'AGY04-permission-states' {
+        $write = New-Fixture
+        Write-AgySettings -Fixture $write -Text '{"permissions":{"allow":["read_file(C:\\x)","command(*)"]}}'
+        $writeResult = Invoke-CheckRun -Fixture $write
+        $writeItem = Get-ItemByPath -Items $writeResult.Items -Category 'agy-permissions' -Suffix 'settings.json'
+        Assert-True ($writeResult.Unchanged -and $writeItem.status -ceq 'mismatch' -and $writeItem.actual.Contains('command(*)')) ('含寫入類規則應為 mismatch：' + $writeItem.status)
+        Assert-True ($writeResult.Run.ExitCode -eq 1) 'mismatch 時結束碼應為 1'
+        $unknownRule = New-Fixture
+        Write-AgySettings -Fixture $unknownRule -Text '{"permissions":{"allow":["execute_url(https://a)"]}}'
+        Assert-True ((Get-ItemByPath -Items (Invoke-CheckRun -Fixture $unknownRule).Items -Category 'agy-permissions' -Suffix 'settings.json').status -ceq 'mismatch') '無法辨識的規則視為不安全，應為 mismatch'
+        $broken = New-Fixture
+        Write-AgySettings -Fixture $broken -Text '{ not json'
+        $brokenResult = Invoke-CheckRun -Fixture $broken
+        Assert-True ($brokenResult.Unchanged -and (Get-ItemByPath -Items $brokenResult.Items -Category 'agy-permissions' -Suffix 'settings.json').status -ceq 'unknown') 'settings 無法解析應為 unknown'
+        Assert-True ([IO.File]::ReadAllText((Join-Path $broken.UserProfile '.gemini\antigravity-cli\settings.json')) -ceq '{ not json') '-Check 不得修改 settings.json'
+        $true
+    }
+    Test-Case 'AGY05-link-states' {
+        $missing = New-Fixture -AllLinksAsJunction
+        Remove-Link -Path (Join-Path $missing.UserProfile '.gemini\config\AGENTS.md')
+        $missingResult = Invoke-CheckRun -Fixture $missing
+        Assert-True ($missingResult.Unchanged -and (Get-ItemByPath -Items $missingResult.Items -Category 'link' -Suffix '.gemini\config\AGENTS.md').status -ceq 'missing') '連結缺少應為 missing'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $missing.UserProfile '.gemini\config\AGENTS.md'))) '-Check 不得建立缺少的連結'
+        $other = New-Fixture -AllLinksAsJunction
+        Remove-Link -Path (Join-Path $other.UserProfile '.gemini\config\AGENTS.md')
+        Set-Content -LiteralPath (Join-Path $other.ConfigRoot 'other.md') -Value 'other'
+        New-Link -Path (Join-Path $other.UserProfile '.gemini\config\AGENTS.md') -Target (Join-Path $other.ConfigRoot 'other.md') -AsJunction
+        $otherItem = Get-ItemByPath -Items (Invoke-CheckRun -Fixture $other).Items -Category 'link' -Suffix '.gemini\config\AGENTS.md'
+        Assert-True ($otherItem.status -ceq 'wrong-target' -and $otherItem.actual.EndsWith('other.md', [StringComparison]::OrdinalIgnoreCase)) '連結指向其他位置應為 wrong-target'
+        $plain = New-Fixture -AllLinksAsJunction
+        Remove-Link -Path (Join-Path $plain.UserProfile '.gemini\config\AGENTS.md')
+        Set-Content -LiteralPath (Join-Path $plain.UserProfile '.gemini\config\AGENTS.md') -Value 'my own rules'
+        $plainResult = Invoke-CheckRun -Fixture $plain
+        Assert-True ($plainResult.Unchanged -and (Get-ItemByPath -Items $plainResult.Items -Category 'link' -Suffix '.gemini\config\AGENTS.md').status -ceq 'wrong-target') '目標為一般檔案應為 wrong-target'
+        Assert-True ([IO.File]::ReadAllText((Join-Path $plain.UserProfile '.gemini\config\AGENTS.md')).Trim() -ceq 'my own rules') '-Check 不得覆蓋使用者自寫的檔案'
+        $true
+    }
+    Test-Case 'AGY06-legacy-link' {
+        $fixture = New-Fixture
+        $legacyTarget = Join-Path $fixture.Root '.antigravity-agents'
+        $null = New-Item -ItemType Directory -Path $legacyTarget -Force
+        $null = New-Item -ItemType Junction -Path (Join-Path $fixture.UserProfile '.gemini\old-config') -Target $legacyTarget
+        $result = Invoke-CheckRun -Fixture $fixture
+        Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
+        $legacy = @($result.Items | Where-Object { $_.category -ceq 'agy-legacy-link' })
+        Assert-True ($legacy.Count -eq 1 -and $legacy[0].status -ceq 'wrong-target' -and $legacy[0].path.EndsWith('.gemini\old-config', [StringComparison]::OrdinalIgnoreCase) -and $legacy[0].actual.Contains('.antigravity-agents')) '殘留舊連結應回報 agy-legacy-link 為 wrong-target'
+        Assert-True ($null -ne (Get-Item -LiteralPath (Join-Path $fixture.UserProfile '.gemini\old-config') -Force -ErrorAction SilentlyContinue)) '-Check 不得刪除殘留連結'
+        # 以 .antigravity-agents-backup 為名的目錄不是舊連結（以分隔符為邊界）。
+        $similar = New-Fixture
+        $similarTarget = Join-Path $similar.Root '.antigravity-agents-backup'
+        $null = New-Item -ItemType Directory -Path $similarTarget -Force
+        $null = New-Item -ItemType Junction -Path (Join-Path $similar.UserProfile '.gemini\backup-config') -Target $similarTarget
+        Assert-True (@((Invoke-CheckRun -Fixture $similar).Items | Where-Object { $_.category -ceq 'agy-legacy-link' -and $_.status -cne 'ok' }).Count -eq 0) '名稱只是前綴相同的目錄不應被判為舊連結'
+        $true
+    }
+    Test-Case 'AGY07-json-categories-and-read-only' {
+        $fixture = New-Fixture
+        $result = Invoke-CheckRun -Fixture $fixture
+        $categories = @($result.Items | ForEach-Object { $_.category } | Sort-Object -Unique)
+        Assert-True (($categories -contains 'agy-cli') -and ($categories -contains 'agy-permissions') -and ($categories -contains 'agy-legacy-link')) ('JSON 應含 agy 三個類別：' + ($categories -join ','))
+        # Get-SetupCheckAgyItem 只讀：函式本體不含任何寫入、刪除或啟動行程的命令。
+        $checkPath = Join-Path $repoRoot 'scripts\lib\setup-check.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($checkPath, [ref]$null, [ref]$null)
+        $function = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-SetupCheckAgyItem' }, $true))
+        Assert-True ($function.Count -eq 1) '找不到 Get-SetupCheckAgyItem'
+        $forbidden = @('Set-Content', 'Add-Content', 'Out-File', 'New-Item', 'Remove-Item', 'Copy-Item', 'Move-Item', 'Rename-Item', 'Start-Process', 'Invoke-Expression', 'Write-ConfigFileGuarded', 'Save-ConfigFileBackup', 'Set-SymbolicLink')
+        $commands = @($function[0].FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+        $bad = @($commands | Where-Object { $forbidden -contains $_ })
+        Assert-True ($bad.Count -eq 0) ('Get-SetupCheckAgyItem 不得呼叫：' + ($bad -join ','))
+        Assert-True (@($commands | Where-Object { $_ -ceq 'agy' -or $_ -ceq 'Get-Command' }).Count -eq 0) 'Get-SetupCheckAgyItem 不啟動 agy，也不自行搜尋命令（位置由 Setup 傳入）'
         $true
     }
 }

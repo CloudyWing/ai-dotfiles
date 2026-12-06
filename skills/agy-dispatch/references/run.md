@@ -1,0 +1,98 @@
+# 單次執行入口（Invoke-AgyRun）
+
+選派入口輸出的 `executor.entry` 為 `scripts/Invoke-AgyRun.ps1` 時依本檔執行，適用審查（`review`）、事實校閱（`factcheck`）、顧問諮詢（`advise`）、Demo 起草（`design`，限帶 `uiux` 標籤的任務）、影像產生（`generate`）與測試取證（`test`，瀏覽器與桌面的 MCP 臨場操作）。
+
+一次發動是一個 `agy -p` 行程，不自動重試，失敗時整筆重跑。agy 不寫入任何檔案、不執行任何命令，最終回答由入口存成報告檔；Demo 檔、影像與桌面截圖也由入口取得後寫入，見「依 task_type 的差異」。
+
+回收判定的共用部分見 `codex-dispatch` skill `references/collect.md`「回收三態判定」。
+
+## 發動
+
+1. 寫派遣檔。派遣檔與 Codex 派工使用同一份範本 `templates/dispatch/run-order.md`，存為 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/run-order-<dispatchSlug>.md`，欄位寫法依 `codex-dispatch` skill `references/run.md`「發動」，差異如下。
+   - `profile` 填選派入口輸出的 `executor.id`（例如 `agy-review`），不填 Codex 檔位名稱。不是登錄表內 antigravity 執行者的 id 時以結束碼 2、`RunDispatchFileInvalid` 停止；該執行者不受理 `task_type` 時以結束碼 2、`RunTaskProfileMismatch` 停止。
+   - `task_type` 只能是下表列出的類型，其他類型以結束碼 2、`RunTaskTypeUnsupported` 停止。`test_context_file` 只在 `test` 時選填，寫法同 Codex 測試取證，其他類型出現時以結束碼 2、`RunDispatchFileInvalid` 停止。
+   - `advise` 的 `advisor_request_source`、`evidence_file`、`question_ids` 與授權要求同 Codex 顧問，`advisor_request_source` 不是 `user-explicit` 時以結束碼 2、`RunAdvisorAuthorizationRequired` 停止。
+2. 執行入口。以背景命令執行，完成時會收到通知，不輪詢。
+
+   ```powershell
+   pwsh -NoProfile -File scripts/Invoke-AgyRun.ps1 -DispatchFile "<派遣檔絕對路徑>"
+   ```
+
+   單次執行的總時限預設 1800 秒，需要調整時加 `-TimeoutSeconds <秒>`；入口同時以 `--print-timeout` 把時限傳給 agy。
+
+### 依 task_type 的差異
+
+`review`、`factcheck` 與 `advise` 的 prompt 要求 agy 不寫任何檔案、不執行任何命令，以最終回答作為完整報告，由入口存成 `report_name`。角色規則檔要求執行端自行寫入報告或執行自驗命令的條文（例如 `reviewer.toml` 要求以 `scripts/Test-CodexReviewReport.ps1` 自驗報告）改由入口承擔。入口寫入報告檔，`review` 另由入口檢查 Finding manifest。
+
+| `task_type` | `role_file` 與 `report_name` | 入口的差異 |
+| --- | --- | --- |
+| `review` | 同 Codex 審查 | prompt 要求先以讀檔工具讀完 `~\.ai-agents\instructions.md`；入口在啟動前寫出 `worktree-inventory.md`；成功後檢查報告的 Finding manifest，結果在 `review_report_check` |
+| `factcheck` | 同 Codex 事實校閱 | prompt 要求先讀完 `instructions.md`；agy 以內建的網路搜尋查證，不做 manifest 檢查 |
+| `advise` | 同 Codex 顧問 | evidence 全文內嵌 prompt 並逐字比對，agy 不讀任何檔，`--add-dir` 不加任何目錄；結束時檢查報告含每個題號，缺少時 `failure_reason` 為 `questions-missing` |
+| `design` | 派遣檔本身；自訂，例如 `demo-summary.md` | 以 `--json-schema` 取得 `files`（相對 Demo 根目錄的 `path` 與 `content`）與 `summary`。入口驗證路徑與大小（副檔名限 `.html`、`.css`、`.js`、`.json`、`.svg`、`.md`，最多 20 檔、合計 2 MiB）後寫入 `<work-root>/.local/ai-sessions/ui-demo/<dispatch_slug>/`，目錄已存在時先備份到 `backups/`，`summary` 存成報告檔 |
+| `generate` | 派遣檔本身；自訂，例如 `generate-report.md` | agy 以影像子代理產生影像，存在 agy 對話目錄；入口成功後把檔頭與副檔名相符的影像複製到輸出目錄的 `images`，沒有影像時 `failure_reason` 為 `image-missing` |
+| `test` | 派遣檔本身；自訂，例如 `test-report.md` | cwd 為輸出目錄下的 `workspace`。入口依登錄表 `agy-test` 的 `mcpServers` 寫出 `workspace\.agents\mcp_config.json`，伺服器名稱為 `aia-<登錄表名稱>`；`flaui-mcp` 的指令以唯讀方式取自主 checkout `.local\machine.json` 的 `mcp_commands.flaui-mcp`（由 `scripts\Register-McpServer.ps1 -FlaUI` 寫入），取不到時不啟用該伺服器並記在 `attempt.mcp_servers_unavailable`。網頁截圖與快照落在輸出目錄的 `playwright`，桌面截圖由入口依步驟編號從 agy 對話目錄收集到 `screenshots`。MCP 呼叫統計在 `attempt.mcp_tool_calls`，欄位同 Codex 測試取證 |
+
+`design` 的目的地由 `report_line_root` 推得，`report_line_root` 結尾不是 `\.local\ai-sessions\report\<line_slug>` 時以結束碼 2、`RunDemoDestinationInvalid` 停止。
+
+## 唯讀策略
+
+入口以三道防線使 agy 不寫入專案、不執行命令。agy 的 `--sandbox` 在 Windows 沒有可觀察的效果，入口不使用；也不傳 `--dangerously-skip-permissions`。
+
+1. 每次固定傳 `--mode plan`。
+2. 每次在輸出目錄寫入 `agy-settings.json`（內容 `{"permissions":{"deny":["write_file(*)","command(*)"]}}`），以 `--settings` 注入。注入的 deny 規則優先於全域 allow 規則。`test` 另在同一份檔案加入 `permissions.allow`，內容為 `agy-test` 登錄表 `enabledTools` 逐項展開的 `mcp(aia-<名稱>/<工具>)`；deny 規則不變，其他 MCP 伺服器與工具仍被拒。
+3. 啟動前讀取 `~\.gemini\antigravity-cli\settings.json` 與 `~\.gemini\config\config.json` 的 `permissions.allow`，含寫入類規則（`write_file(`、`command(`、`unsandboxed(`，以及目標不在唯讀已知工具清單的 `mcp(`）或無法辨識的規則時，以結束碼 3、`AgyPermissionRulesUnsafe` 停止，不啟動 agy。`error.details` 列出每一條規則，由使用者移除後重跑；`scripts\Setup-AIGlobalConfig.ps1 -Check` 的 `agy-permissions` 項目也會指出。
+
+agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`test` 的截圖與快照由 MCP 伺服器在 agy 行程之外寫入。prompt 要求網頁截圖不指定檔名，檔案落在輸出目錄的 `playwright`；落到工作區 `workspace\.playwright-mcp` 的檔案記在 `attempt.mcp_stray_output`。
+
+## 結果
+
+入口在 stdout 輸出一份 JSON（schema `ai-agents.agy-run-result.v1`），並以結束碼表示結果，診斷訊息在 stderr。`attempt` 是本次執行的內容，含 `report_path`、`record_path`、`stderr_path`、`output_path`、`model`、`effort`、`result`、`failure_reason`、`source_changed` 與 `review_report_check`，依類型另含 `demo`、`images` 或 `evidence`。
+
+| 結束碼 | `status` | 意義 | 處置 |
+| --- | --- | --- | --- |
+| 0 | `success` | agy 正常結束且報告存在 | 進入「回收」。`attempt.health_error` 非空時表示健康記錄寫入失敗，不影響本次結果，把訊息回報使用者 |
+| 1 | `failed` | 執行失敗，原因在 `attempt.failure_reason`（見下表） | 依原因處置後整筆重跑 |
+| 1 | `stopped`，或沒有 JSON 輸出 | 執行紀錄或成本列寫入失敗，或入口發生未預期的錯誤 | 讀 stderr；報告若已產生仍保留在輸出目錄，排除原因後重跑 |
+| 2 | `stopped` | 派遣檔無效或啟動前檢查不合格 | 依 `error.code` 與 `error.details` 修正派遣檔 |
+| 3 | `stopped` | 找不到 agy（`AgyNotInstalled`）、全域設定含寫入類 allow 規則（`AgyPermissionRulesUnsafe`），或 `test` 時全域 `~\.gemini\config\mcp_config.json` 已有同名的 `aia-` 伺服器（`AgyMcpNameConflict`） | 回報使用者，不改用其他設定 |
+| 4 | `rejected` | 服務端拒絕（`AgyRejectedByService`，`attempt.rejection_kind` 為 `usage-limit` 或 `model-not-supported`） | 見「健康記錄與改派」 |
+
+| `failure_reason` | 意義 | 處置 |
+| --- | --- | --- |
+| `timeout` | 超過總時限，入口已終止行程樹；或 agy 自身的 `--print-timeout` 到期（`finished_reason` 為 `print_timeout`） | 直接重跑，或加大 `-TimeoutSeconds` |
+| `launch-failed` | 入口無法啟動 agy 行程 | 讀 `<runKey>.stderr.txt`，排除原因後重跑 |
+| `agent-error` | agy 回報的 `status` 不是成功，且錯誤不屬服務端拒絕或未登入 | 讀 `<runKey>.stderr.txt` 與輸出目錄的 agy 原始輸出，排除原因後重跑 |
+| `nonzero-exit` | agy 以非零結束碼結束，且沒有命中前列各項 | 同 `agent-error` |
+| `permission-skipped` | agy 嘗試的動作被權限規則拒絕而沒有完成（結束碼為 0 也判為失敗），訊號在 `attempt.permission_skip_signal` | 確認派遣檔沒有要求寫檔、執行命令，或呼叫 `test` 放行清單以外的 MCP 工具，修正 `## 任務` 後重跑 |
+| `response-empty`、`output-invalid` | 沒有可用的回答或結構化輸出 | 重跑 |
+| `unauthorized` | agy 未登入或登入失效 | 把 `attempt.relogin_hint` 轉給使用者，登入後重跑 |
+| `source-changed` | 執行期間目標物件或 evidence 被改動 | 處置同 Codex 派工，見 `codex-dispatch` skill `references/run.md` |
+| `questions-missing` | `advise` 報告缺少題號 | 以同一份派遣檔重跑 |
+| `demo-empty`、`demo-path-invalid`、`demo-locked` | `design` 沒有 Demo 檔、路徑或大小不合格，或目的地正被另一次執行寫入 | 前兩者修正 `## 任務` 後重跑；`demo-locked` 等另一次執行結束後重跑 |
+| `image-missing`、`image-copy-failed` | `generate` 沒有取得影像，常見於影像模型暫時沒有容量 | 重跑；連續發生時依「健康記錄與改派」改派 |
+
+每次執行的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`（含報告、`agy-settings.json` 與 agy 的原始輸出）、`<runKey>.record.json`、`<runKey>.stderr.txt`。執行紀錄沿用 schema `ai-agents.codex-run-record.v1`，`executor_platform` 為 `antigravity`。
+
+## 回收
+
+審查、事實校閱與顧問的回收依 `codex-dispatch` skill `references/run.md`「回收」與「顧問（advise）」的回收項，`final.*` 改讀 `attempt.*`。報告 `## 總覽` 第一行的審查者或執行者必須與 prompt 標明的一致，即登錄表的 `display`（例如 `Antigravity review`）加該次的 model 與 effort。
+
+- `design`：讀報告與 `attempt.demo`，在瀏覽器以 `file://` 開啟 Demo 目錄，依 `uiux` skill「Demo 驗收」與 `workflow-orchestration` skill「Design 與 Demo 驗收」驗收。agy 只寫入 `ui-demo/<dispatch_slug>/`，其他位置的改動視為越界。
+- `generate`：確認 `attempt.images` 列出的影像都在輸出目錄的 `images` 內且非空，影像品質由人判斷，收下後把影像複製到派遣要求的落點。
+- `test`：依 `codex-dispatch` skill `references/run.md`「測試取證（test）」的回收項，`mcp_tool_calls`、`artifacts`、`mcp_stray_output` 與 `source_changed` 改讀 `attempt.*`。`mcp_tool_calls.attribution` 為 `stream`（取自 agy 的事件串流）時視同有紀錄。`mcp_tool_calls.failed` 不為 0 時報告須逐筆說明，報告沒有說明時以輸出檔的事件串流確認失敗的工具與錯誤訊息。`attempt.mcp_servers_unavailable` 非空時，該伺服器負責的驗收條件屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理。
+
+## 健康記錄與改派
+
+- 服務端以額度用完（`usage-limit`）或 model 不支援（`model-not-supported`）拒絕時，入口把該執行者寫入 `machine.json` 同目錄的 `agy-health.json`。usage-limit 記錄的到期時間取拒絕訊息附的重設時間，沒有時為 1 小時後；model-not-supported 為 24 小時後。記錄有效期間，選派入口以略過理由 `agy-health` 略過執行者，到期後自動恢復：usage-limit 略過全部 antigravity 執行者（agy 只有一個登入帳號），model-not-supported 只略過 model 相同的執行者。派工成功時入口清除 usage-limit 記錄與同 model 的 model-not-supported 記錄。
+- 結束碼 4 時入口已以該執行者離線呼叫選派入口，結果在 `fallback.selection`。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；選出 Codex 執行者時改依 `codex-dispatch` skill 發動，沿用同一份派遣檔並把 `profile` 改為 `selection.executor.profile`；`review` 與 `test` 選出 Claude 執行者時沿用同一份派遣檔並把 `profile` 改為 `review` 或 `test`，`scripts/Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位；審查依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出，測試取證依 `executor-selection` skill「Claude 測試取證者派生契約」派出。`test` 的改選以 `-Tags browse` 呼叫選派入口，依序為 `codex-test`、Sonnet。
+- 額度提前恢復或已更換訂閱時，執行 `pwsh -NoProfile -File scripts\Clear-AgyHealth.ps1 -All` 清除全部記錄，`-ExecutorId <id,id>` 只清指定執行者，`-WhatIf` 只列出將清除的項目。
+- `agy usage` 可查詢 agy 的額度，入口與選派入口不讀取它；額度數值不參與派工判定。
+
+## 成本列
+
+入口在每次執行結束時對同線 `cost-ledger.md` 追加一列 `事件`，備註欄的 `account` 為 `agy`。一條線的成本以 `scripts/Get-LineCost.ps1` 計算，協調者不需手寫列。
+
+## 重跑
+
+重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。`design` 重跑會覆寫同一個 Demo 目錄，覆寫前入口先備份。

@@ -1,6 +1,6 @@
 # AI 全域設定 (.ai-agents)
 
-本目錄為個人全域 AI 輔助開發設定，適用於 Claude Code、Codex 等工具，內容充滿個人習慣與偏好，僅供參考。
+本目錄為個人全域 AI 輔助開發設定，適用於 Claude Code、Codex、Antigravity CLI（`agy`）等工具，內容充滿個人習慣與偏好，僅供參考。
 
 **本專案必須 clone 至 `~/.ai-agents/`，setup script 與各工具連結皆依賴此路徑：**
 
@@ -22,6 +22,7 @@ git clone https://github.com/CloudyWing/ai-dotfiles.git ~/.ai-agents
 | 6 | 確認結果，見「檢查安裝結果」 | 否 | 否 |
 | 7 | 選用：安裝並登記 MCP 伺服器，見「MCP 伺服器的安裝與登記」 | 啟用 WSL 時需要 | 依各項目的說明手動安裝 |
 | 8 | 選用：準備 Codex 派工環境，見「Codex 派工環境」 | 建立派工帳號與啟用長路徑時需要 | 登入帳號 |
+| 9 | 選用：準備 Antigravity 派工環境，見「Antigravity 派工環境」。安裝 agy 後重跑 Setup，才會建立 agy 的全域規則連結 | 重跑 Setup 時需要 | 安裝 agy、登入帳號 |
 
 ### 執行 Setup
 
@@ -38,6 +39,7 @@ Setup 完成下列項目，重跑只補缺少的部分。
 - 把 `templates/claude-settings.shared.json` 的共用項目加進 `~/.claude/settings.json`。只新增缺少的項目，不覆寫既有值，寫入前備份原檔。授權（`permissions`）與個人偏好不在範本內，由你自行設定。
 - 設定本 repo 的 Git Hook 與機器層 Git 排除清單。
 - 替已登記的 Codex 派工帳號建立檔位設定檔的連結。
+- 已安裝 agy 時，建立 agy 全域規則的連結，並檢查 agy 的版本與全域權限設定；只印出警告，不寫入 agy 的設定檔。未安裝時不建立 `~/.gemini` 下的任何目錄。
 
 常見狀況如下。
 
@@ -53,7 +55,7 @@ Setup 完成下列項目，重跑只補缺少的部分。
 ~\.ai-agents\scripts\Setup-AIGlobalConfig.ps1 -Check
 ```
 
-檢查範圍是前置軟體（pwsh 7、git、Claude Code CLI）、各工具的連結、plugin 與必裝的官方外掛、`settings.json` 的共用項目、Git Hook 設定與派工帳號的檔位設定檔連結。MCP 登記與 WSL 由 `Register-McpServer.ps1 -Check` 檢查。Claude Code 的登入狀態與 Codex CLI 不在檢查範圍。
+檢查範圍是前置軟體（pwsh 7、git、Claude Code CLI）、各工具的連結、plugin 與必裝的官方外掛、`settings.json` 的共用項目、Git Hook 設定、派工帳號的檔位設定檔連結，以及 agy 是否安裝（`agy-cli`）、agy 全域權限設定是否含寫入類或無法辨識的放行規則（`agy-permissions`）與 `~/.gemini` 下是否殘留指向舊 `.antigravity-agents` 的連結（`agy-legacy-link`）。agy 屬選用，未安裝時只列一則備註，不影響結束碼。MCP 登記與 WSL 由 `Register-McpServer.ps1 -Check` 檢查。Claude Code 與 agy 的登入狀態、Codex CLI 不在檢查範圍。
 
 ### 選裝的官方外掛
 
@@ -82,10 +84,10 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 
 - 可以在同一個命令指定多項。沒有指定任何項目時只印出用法。
 - 四項都會登記到 Claude Code 使用者層。已存在的登記不會被覆寫，內容與腳本要寫入的不同時只回報，例如改了 `-FlaUIPath` 或 `-PlaywrightOutputDir`。要改用新內容時，先執行 `claude mcp remove <名稱> --scope user` 再重新執行腳本。新登記的 MCP 在重新啟動 Claude Code 的 Session 後載入。
-- `-FlaUI` 把執行檔路徑寫入 Codex 桌面版設定檔與每個已登記派工帳號的設定檔，寫入前備份，再以同一個路徑登記到 Claude Code 使用者層（名稱 `flaui-mcp`）。預設路徑為 `%LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe`，用 `-FlaUIPath` 指定其他路徑。
+- `-FlaUI` 把執行檔路徑寫入 Codex 桌面版設定檔與每個已登記派工帳號的設定檔，寫入前備份，再以同一個路徑登記到 Claude Code 使用者層（名稱 `flaui-mcp`），並寫入 `~/.ai-agents/.local/machine.json` 供 Antigravity 派工使用。預設路徑為 `%LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe`，用 `-FlaUIPath` 指定其他路徑。寫入 `machine.json` 需要 PowerShell 7.2 以上。
 - `-Playwright` 把 Playwright MCP（`@playwright/mcp@latest`，與 Codex 測試檔位相同）登記到 Claude Code 使用者層，截圖輸出目錄預設為 `%LOCALAPPDATA%\ai-agents\playwright-mcp`，給這台電腦上的所有專案共用；要改用其他目錄時以 `-PlaywrightOutputDir` 指定。前置需要 Node.js 20 以上（`npx`），預設使用 Google Chrome，瀏覽器的安裝方式見 [Playwright MCP 的安裝說明](https://playwright.dev/mcp/installation)。本機沒有符合的套件版本時，`npx` 會先把套件安裝到 npm 快取再執行。
 - 加上 `-WhatIf` 預覽，不寫入任何東西。
-- 加上 `-Check` 唯讀檢查，沒有指定項目時檢查 mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 四項。缺少任一項或派工帳號與桌面版的路徑不一致時結束碼為 1。
+- 加上 `-Check` 唯讀檢查，沒有指定項目時檢查 mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 四項。缺少任一項，或派工帳號、`machine.json` 與桌面版的路徑不一致時結束碼為 1。
 
 **mcp-lab。** 來源為 [mcp-lab](https://github.com/CloudyWing/mcp-lab)，以 Docker Compose 執行 11 個 MCP 服務，安裝在 WSL。
 
@@ -108,10 +110,10 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 | `FlaUI-MCP-win-arm64-<版本>-self-contained.zip` | arm64 | 不需要 |
 | `FlaUI-MCP-win-arm64-<版本>-framework-dependent.zip` | arm64 | .NET 8 Runtime |
 
-1. 確認已安裝 Codex 桌面版，且 `~/.codex/config.toml` 已存在。`-FlaUI` 不會建立這個檔。
+1. 有用 Codex 時，確認已安裝 Codex 桌面版，且 `~/.codex/config.toml` 已存在。`-FlaUI` 不會建立這個檔；這個檔不存在時，桌面版與派工帳號不會更新，`machine.json` 仍會寫入，結束碼為 1。
 2. 下載符合平台的壓縮檔，解壓到 `%LOCALAPPDATA%\Programs\FlaUI-MCP`。路徑不帶版號，升級時設定不必改。
 3. 執行 `Register-McpServer.ps1 -FlaUI`。Claude Code 端的登記在重新啟動 Session 後載入。
-4. 之後每次新建派工帳號，或 FlaUI.Mcp 換了位置（以 `-FlaUIPath` 指定新路徑），都重新執行一次，桌面版與各派工帳號會一併更新。換了位置時，Claude Code 端的 `flaui-mcp` 登記不會跟著更新，先執行 `claude mcp remove flaui-mcp --scope user` 再重新執行。
+4. 之後每次新建派工帳號，或 FlaUI.Mcp 換了位置（以 `-FlaUIPath` 指定新路徑），都重新執行一次，桌面版、各派工帳號與 `machine.json` 會一併更新。換了位置時，Claude Code 端的 `flaui-mcp` 登記不會跟著更新，先執行 `claude mcp remove flaui-mcp --scope user` 再重新執行。
 
 ### Codex 派工環境
 
@@ -154,6 +156,33 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 ~\.ai-agents\scripts\Setup-AIGlobalConfig.ps1 -EnableLongPaths
 ```
 
+### Antigravity 派工環境
+
+需要讓 Claude 把審查、事實校閱、顧問、影像產生、UI Demo 起草或瀏覽器與桌面的測試取證交給 Antigravity（Gemini）時才需要這一步。這幾類工作 Antigravity 排在 Codex 之前，Antigravity 不可用時改派 Codex 或 Claude。
+
+**agy CLI。**
+
+- 依官方文件 <https://antigravity.google/docs/install/> 安裝，預設位置為 `%LOCALAPPDATA%\agy\bin\agy.exe`。
+- 安裝後在互動終端機執行 `agy` 完成登入。派工使用這個登入帳號，沒有多帳號切換。
+- 從非互動的子行程呼叫 agy 時可能卡住不結束（`agy -p` 有已知回報），Setup 執行 `agy --version` 時設 10 秒上限，逾時只印警告。
+
+**全域規則與 skill。** 安裝 agy 後以系統管理員身分重跑 Setup，Setup 會建立 `~/.gemini/config/AGENTS.md` 連結到 `instructions.md`。agy 另外會讀取 Codex 已在使用的 `~/.agents/skills`，不另建 skill 連結。agy 載入全域規則時只讀前約 24 KB，需要完整規則的派工會要求 agy 另行讀取 `instructions.md` 全文。
+
+舊的 `~/.antigravity-agents` 設定已不再使用。`~/.gemini` 下若還有指向它的連結，Setup 會印出警告、`-Check` 會列為 `agy-legacy-link`，兩者都不會刪除，請確認後自行移除。
+
+**權限設定。** 派工入口每次以唯讀方式啟動 agy，派遣中的 agy 不寫檔、不執行命令，報告由入口寫入。因此：
+
+- `~/.gemini/antigravity-cli/settings.json` 與 `~/.gemini/config/config.json` 的 `permissions.allow` 只能含 `read_file(...)` 與 `read_url(...)` 兩種規則。`write_file(...)`、`command(...)`、`unsandboxed(...)`、任何 `mcp(...)` 與其他無法辨識的規則都會讓派工入口拒絕執行，`-Check` 的 `agy-permissions` 會列出那幾條規則，請自行移除。
+- 瀏覽器與桌面的測試取證是例外。派工入口只對登錄表列出的 Playwright 與 FlaUI.Mcp 工具放行，伺服器名稱一律加 `aia-` 前綴。`~/.gemini/config/mcp_config.json` 已有同名伺服器時入口拒絕執行。桌面操作的 FlaUI.Mcp 指令取自 `~/.ai-agents/.local/machine.json`，需先以 `scripts\Register-McpServer.ps1 -FlaUI` 寫入。
+
+**額度與暫時略過。** Antigravity 回報額度用完或不支援設定的 model 時，派工會暫時略過它，改派其他執行者；額度用完的記錄在服務端給的重設時間後自動恢復（沒有重設時間時為 1 小時），不支援 model 的記錄為 24 小時。額度提前恢復或更換訂閱後，可執行下列命令清除記錄，加 `-WhatIf` 只列出將清除的項目。
+
+```powershell
+~\.ai-agents\scripts\Clear-AgyHealth.ps1 -All
+```
+
+派工入口、結果判定與健康記錄的細節見 `skills/agy-dispatch/SKILL.md`。
+
 ---
 
 ## 核心概念
@@ -169,10 +198,10 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 | 工作 | 執行端 |
 | --- | --- |
 | 需求釐清、設計、實作、bug 診斷與修正 | Claude（Persona，或由主 Agent 派生的 subagent） |
-| 審查 | Codex；Codex 不可用時由 Claude subagent 承接 |
-| 測試取證的瀏覽器與桌面操作 | Codex；Codex 不可用時由 Claude subagent 以 Playwright MCP 與 FlaUI.Mcp 承接 |
-| 事實校閱 | Codex；Codex 不可用時由 Claude subagent 承接 |
-| 顧問、影像產生 | Codex |
+| 審查、事實校閱 | Antigravity；不可用時依序由 Codex、Claude subagent 承接 |
+| 顧問、影像產生 | Antigravity；不可用時由 Codex 承接 |
+| UI Demo 起草 | Antigravity；不可用時由 Claude subagent 承接。其他設計起草由 Claude 承接 |
+| 測試取證的瀏覽器與桌面操作 | Antigravity；不可用時依序由 Codex、Claude subagent 以 Playwright MCP 與 FlaUI.Mcp 承接 |
 
 功能線在 Claude Code 與 Analyst 討論需求即可，後續的設計、實作與審查由主 Agent 發動，不需手動切換平台。執行者由 `scripts/dispatch/executor-registry.json` 決定，規則見 `rules/claude/30-dispatch.md`。
 
@@ -207,7 +236,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
     └── ui-demo/
 ```
 
-各目錄的用途見 `session-artifacts` skill。`~/.ai-agents/.local/machine.json` 記錄派工帳號清單等只屬於這台電腦的資訊。
+各目錄的用途見 `session-artifacts` skill。`~/.ai-agents/.local/machine.json` 記錄派工帳號清單與 FlaUI.Mcp 執行檔路徑等只屬於這台電腦的資訊。
 
 ---
 
@@ -242,6 +271,15 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 | `agents/<name>.toml` | 自訂 Agent（執行型，以 `/agent <name>` 切換） |
 | `~/.agents/skills/<name>/SKILL.md` | 使用者技能（Codex 會掃描） |
 
+### Antigravity — `~/.gemini/`
+
+| 路徑 | 用途 |
+| --- | --- |
+| `config/AGENTS.md` | 全域規則，連結到 `instructions.md`（已安裝 agy 時由 Setup 建立）。agy 只載入前約 24 KB |
+| `~/.agents/skills/<name>/SKILL.md` | 使用者技能，與 Codex 共用同一個連結，agy 也會載入 |
+| `antigravity-cli/settings.json`、`config/config.json` | agy 的使用者設定，Setup 不寫入。`permissions.allow` 只能含唯讀規則，見「Antigravity 派工環境」 |
+| `~/.ai-agents/.local/agy-health.json` | Antigravity 被暫時略過的記錄，由派工入口寫入，以 `Clear-AgyHealth.ps1` 清除 |
+
 ### Claude Code Hook
 
 hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `claude-plugins/`，由 Setup 安裝並啟用。修改 hook 後，新 session 不需重新安裝即可採用新內容。
@@ -263,7 +301,7 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 
 ```plaintext
 ~/.ai-agents/
-├── instructions.md                     # 核心開發規範（主 Rule，Claude 與 Codex 共用）
+├── instructions.md                     # 核心開發規範（主 Rule，Claude、Codex 與 Antigravity 共用）
 ├── rules/
 │   └── claude/                         # 只在 Claude 端載入的常駐規則
 ├── agents/
@@ -288,7 +326,7 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 
 ## 腳本一覽
 
-`scripts/` 根目錄只放可直接執行的 Verb-Noun `.ps1` 與 `.csx`，內部模組、產生檔與測試放在子目錄（`lib/`、`dispatch/`、`codex-run/`、`codex-profiles/`、`tests/`）。`.ps1` 以 pwsh 7 執行。
+`scripts/` 根目錄只放可直接執行的 Verb-Noun `.ps1` 與 `.csx`，內部模組、產生檔與測試放在子目錄（`lib/`、`dispatch/`、`codex-run/`、`agy-run/`、`codex-profiles/`、`tests/`）。`.ps1` 以 pwsh 7 執行。
 
 **安裝與設定**
 
@@ -304,13 +342,15 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 | --- | --- |
 | `Select-DispatchExecutor.ps1` | 依任務標註與登錄表選出派工執行者 |
 | `Invoke-CodexRun.ps1` | 依一份派遣檔執行一次 Codex 派工 |
+| `Invoke-AgyRun.ps1` | 依一份派遣檔執行一次 Antigravity 派工 |
 | `Test-CodexReviewReport.ps1` | 檢查審查報告的格式 |
 | `Write-ClaudeRunRecord.ps1` | 為 Claude 審查者與瀏覽器、桌面的測試取證者寫出執行紀錄 |
 | `Update-ExecutorIncomplete.ps1` | 保存各執行者的未完成次數 |
 | `Get-CodexQuota.ps1` | 查詢 Codex 額度，只供顯示與紀錄 |
 | `Clear-CodexAccountHealth.ps1` | 清除派工帳號被暫時略過的記錄，重新訂閱後由使用者執行 |
+| `Clear-AgyHealth.ps1` | 清除 Antigravity 被暫時略過的記錄，額度提前恢復後由使用者執行 |
 
-`Clear-CodexAccountHealth.ps1` 由使用者執行，見「Codex 派工環境」的派工帳號；其餘派工腳本供 Agent 使用，用法見 `codex-dispatch` 與 `executor-selection` skill。
+`Clear-CodexAccountHealth.ps1` 與 `Clear-AgyHealth.ps1` 由使用者執行，見「Codex 派工環境」與「Antigravity 派工環境」；其餘派工腳本供 Agent 使用，用法見 `codex-dispatch`、`agy-dispatch` 與 `executor-selection` skill。
 
 **狀態與成本**
 
@@ -347,8 +387,8 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 
 **測試。**
 
-- 測試位於 `scripts/tests/`，以 pwsh 逐支單獨執行，例如 `pwsh -NoProfile -File scripts\tests\Test-SetupCheck.ps1`。`Test-CodexRunAll.ps1` 一次執行派工入口的全部測試，不呼叫 Codex 服務端。
-- `scripts/tests/Invoke-CodexRunLive.ps1 -Scenario review`（或 `failover`）會呼叫 Codex 服務端並消耗額度，加上 `-DryRun` 只列出將執行的內容。
+- 測試位於 `scripts/tests/`，以 pwsh 逐支單獨執行，例如 `pwsh -NoProfile -File scripts\tests\Test-SetupCheck.ps1`。`Test-CodexRunAll.ps1` 與 `Test-AgyRunAll.ps1` 分別一次執行 Codex 與 Antigravity 派工入口的全部測試，不呼叫服務端。
+- `scripts/tests/Invoke-CodexRunLive.ps1 -Scenario review`（或 `failover`）會呼叫 Codex 服務端並消耗額度，`scripts/tests/Invoke-AgyRunLive.ps1 -Scenario review`（或 `factcheck`、`advise`）會呼叫 Antigravity 服務端並消耗額度，兩者加上 `-DryRun` 都只列出將執行的內容。
 - hook 的測試需要 PATH 上有 Node.js 22.18 以上。plugin 另有 TypeScript 測試，以 `claude plugin test <plugin 目錄>` 執行。
 
 ---

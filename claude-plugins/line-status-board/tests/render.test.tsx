@@ -189,7 +189,7 @@ test('R10 R11 block order and titles', async ($, on) => {
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.findAll({ type: 'Button' })).map(x => x.key)).toEqual(['toggle-sessions', 'toggle-dispatch', 'toggle-quota', 'toggle-lines', 'toggle-workRoots', 'cleanup-open', 'refresh'])
-  for (const title of ['Session 顯示 1 個，共 1 個 ▾', '派工 顯示 1 筆，共 1 筆 ▾', 'Codex 額度 顯示 1 個帳號，共 1 個帳號 ▾', '工作線 顯示 1 條，共 1 條 ▾', '工作目錄 顯示 1 個，共 1 個 ▾']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
+  for (const title of ['Session 顯示 1 個，共 1 個 ▾', '派工 顯示 1 筆，共 1 筆 ▾', '額度 顯示 1 個帳號，共 1 個帳號 ▾', '工作線 顯示 1 條，共 1 條 ▾', '工作目錄 顯示 1 個，共 1 個 ▾']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
   for (const id of ['sessions', 'dispatch', 'quota', 'lines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
   await ui.unmount()
 })
@@ -221,7 +221,7 @@ test('R14 R15 dividers and icons', async ($, on) => {
   const dividers = svg.filter(x => x.props.alt === '分隔線')
   expect(dividers.length).toBe(4)
   expect(dividers.every(x => x.props.height === 1 && x.props.width === undefined)).toBe(true)
-  for (const alt of ['Session 圖示', '派工圖示', 'Codex 額度圖示', '工作線圖示', '工作目錄圖示']) {
+  for (const alt of ['Session 圖示', '派工圖示', '額度圖示', '工作線圖示', '工作目錄圖示']) {
     const icons = svg.filter(x => x.props.alt === alt)
     expect(icons.length).toBe(1)
     expect(icons[0].props.width).toBe(14)

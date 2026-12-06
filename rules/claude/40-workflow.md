@@ -23,7 +23,7 @@
 
 ## Reviewer 派遣發動判準
 
-Reviewer 派遣發動由必發清單機械判定。命中必發清單時，主 Agent 直接建立派遣單並派出 Reviewer，不詢問使用者。未命中時，主 Agent 以一句話記錄不發理由，不得默默略過，接著進入需求意圖驗收。不發理由的紀錄用於補償「該做的事沒做且無人察覺」的失效模式。派遣檔 `## 邊界` 使用「唯讀」時，「唯讀」定義為不得修改目標物件、不得執行建置與測試、不得建立 commit。經 `scripts\Invoke-CodexRun.ps1` 發動的審查者，以及以 Agent 工具派生的 Claude 審查者，都只能寫入該次審查的輸出目錄，例外寫在報告的 `## 例外回報` 節，由主 Agent 回收後併入 `exceptions.md`。需要完全不寫入任何檔案的任務，另用「不產生任何檔案寫入」描述。
+Reviewer 派遣發動由必發清單機械判定。命中必發清單時，主 Agent 直接建立派遣單並派出 Reviewer，不詢問使用者。未命中時，主 Agent 以一句話記錄不發理由，不得默默略過，接著進入需求意圖驗收。不發理由的紀錄用於補償「該做的事沒做且無人察覺」的失效模式。派遣檔 `## 邊界` 使用「唯讀」時，「唯讀」定義為不得修改目標物件、不得執行建置與測試、不得建立 commit。經 `scripts\Invoke-AgyRun.ps1` 或 `scripts\Invoke-CodexRun.ps1` 發動的審查者，以及以 Agent 工具派生的 Claude 審查者，都只能寫入該次審查的輸出目錄（Antigravity 審查者不寫檔，報告由入口寫入），例外寫在報告的 `## 例外回報` 節，由主 Agent 回收後併入 `exceptions.md`。需要完全不寫入任何檔案的任務，另用「不產生任何檔案寫入」描述。
 
 **必發清單（命中任一即發）**：
 
@@ -63,15 +63,15 @@ Reviewer 派遣發動由必發清單機械判定。命中必發清單時，主 A
 
 | 順序 | 變更來源（實作者） | 審查者 |
 | --- | --- | --- |
-| 順序 1 | 規則檔機制條款改寫（`instructions.md`、`rules/claude/` 下的規則檔、任何 `SKILL.md`、agent 規則檔，即必發清單第 5 項） | Codex `Reviewer` |
-| 順序 2 | Claude 家族（主 Agent 與 Claude subagent） | Codex `Reviewer` |
+| 順序 1 | 規則檔機制條款改寫（`instructions.md`、`rules/claude/` 下的規則檔、任何 `SKILL.md`、agent 規則檔，即必發清單第 5 項） | 選派入口選出的外部審查者（Antigravity `agy-review` 優先，其次 Codex `Reviewer`） |
+| 順序 2 | Claude 家族（主 Agent 與 Claude subagent） | 同順序 1 |
 
-- 「審查者不得是改寫者」與本表並存。順序 1 已使 Claude 改寫的規則檔由 Codex 審查。
-- `Frontend Reviewer` 與 `Contract Auditor` 維持 Codex，Codex 離線時的處置同 `Reviewer`。
-- Codex `Reviewer` 的檔位固定為 `review`，不依檔數或規則檔與否分層。此判定屬規則決定，不需使用者在當下 Session 指定。
-- Codex 不可用時（判定依 `rules/claude/30-dispatch.md`「離線改派」，以服務端拒絕為準），優先條件無法滿足，由選派入口選出的同家族執行者審查；規則檔機制條款同樣適用。協調者直接依選派結果派出，不等待 Codex 恢復。這是選派的正常結果，不追加 exceptions。選派入口照常回傳 `selected`，並以 `unmetPreferences` 與判定行標示同家族審查。審查流程、派遣檔與報告檔名（派遣檔的 `report_name`）不因審查者而異，報告 `## 總覽` 第一行寫明審查者，發動方式見 `workflow-orchestration` skill「審查的發動」。
+- 「審查者不得是改寫者」與本表並存。順序 1 已使 Claude 改寫的規則檔由不同家族的外部審查者審查。
+- `Frontend Reviewer` 與 `Contract Auditor` 的角色規則檔維持在 `agents/codex/`，由選派到的外部審查者依該檔執行，外部審查者不可用時的處置同 `Reviewer`。
+- Codex `Reviewer` 的檔位固定為 `review`，不依檔數或規則檔與否分層；Antigravity 審查者的 model 與 effort 取自登錄表 `agy-review`。此判定屬規則決定，不需使用者在當下 Session 指定。
+- 外部審查者都不可用時（判定依 `rules/claude/30-dispatch.md`「離線改派」，以服務端拒絕為準），優先條件無法滿足，由選派入口選出的同家族執行者審查；規則檔機制條款同樣適用。協調者直接依選派結果派出，不等待 Antigravity 或 Codex 恢復。這是選派的正常結果，不追加 exceptions。選派入口照常回傳 `selected`，並以 `unmetPreferences` 與判定行標示同家族審查。審查流程、派遣檔與報告檔名（派遣檔的 `report_name`）不因審查者而異，報告 `## 總覽` 第一行寫明審查者，發動方式見 `workflow-orchestration` skill「審查的發動」。
 
-`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 都標為唯讀時，可對同一條線同時發動，經 `scripts\Invoke-CodexRun.ps1` 發動者不設並行上限。
+`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 都標為唯讀時，可對同一條線同時發動，經 `scripts\Invoke-AgyRun.ps1` 或 `scripts\Invoke-CodexRun.ps1` 發動者不設並行上限。
 
 Reviewer 回收後，設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/requirement-summary.md` 原文裁決，裁決前依 `analyst.md` 的 context 完整性自我聲明確認依據來源。Reviewer 只讀取派遣檔、指定目標，以及派遣檔 `required_reads` 指定的 `design.md`、同線 `requirement-summary.md`、Developer 結案報告（若有）與前輪報告，不自行修改程式碼、執行建置或測試；`required_reads` 的檔案清單與回收程序見 `workflow-orchestration` skill `references/review-procedures.md`「Reviewer 派遣單與回收」。
 
@@ -105,7 +105,7 @@ Design 驗收通過後，主 Agent 依 `workflow-orchestration` skill「自動�
 
 Workflow 驗證四層（淺層探針、建置與測試 gate、缺陷審查、完整煙霧）的執行者、深度與時機見 `workflow-orchestration` skill「驗證分層」。
 
-- `integration-verify` 掛載點：於交付節點（feature 整體完成、交付前）執行一次，由使用者手動觸發，不納入 Developer 結案自動流程。煙霧驗證的瀏覽器與桌面臨場取證由 Codex `test`（`type=test`，以 MCP 工具操作）優先執行，Codex 不可用時由選派入口選出的 Sonnet 以 Claude 端登記的 MCP 工具承接，建置、可重跑測試專案與 API 取證依派工判準選派，由選派入口選出的 Claude 執行者在沙盒外執行，受測程式由主 Agent 以背景進程啟動並在驗證結束後依 §1.4「背景進程清理」關閉，判讀與修正迴圈決策留在 Claude 端；淺層探針與建置測試 gate 由 Claude 實作者執行，缺陷審查由 Codex `Reviewer` 執行（Codex 不可用時由選派入口選出的同家族執行者審查）。
+- `integration-verify` 掛載點：於交付節點（feature 整體完成、交付前）執行一次，由使用者手動觸發，不納入 Developer 結案自動流程。煙霧驗證的瀏覽器與桌面臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具操作（Antigravity `agy-test` 優先，其次 Codex `test`），兩者都不可用時由選派入口選出的 Sonnet 以 Claude 端登記的 MCP 工具承接，建置、可重跑測試專案與 API 取證依派工判準選派，由選派入口選出的 Claude 執行者在沙盒外執行，受測程式由主 Agent 以背景進程啟動並在驗證結束後依 §1.4「背景進程清理」關閉，判讀與修正迴圈決策留在 Claude 端；淺層探針與建置測試 gate 由 Claude 實作者執行，缺陷審查由選派入口選出的外部審查者執行（Antigravity 優先，其次 Codex；兩者都不可用時由選派入口選出的同家族執行者審查）。
 - Reviewer 不執行測試與動態驗證，正常路徑是讀取 Developer 結案報告附帶的原始輸出並做靜態核對；重跑唯讀命令的條件見 `agents/codex/reviewer.toml`「動態證據複核」。
 - Maintainer 不承擔常規驗證，依進入類型執行 bug 診斷或需求調整；`Support Engineer` 只執行計畫指定的驗證步驟。
 

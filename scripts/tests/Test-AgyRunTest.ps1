@@ -1,0 +1,540 @@
+﻿#Requires -Version 7.0
+[CmdletBinding()]
+param()
+
+# agy test（瀏覽器與桌面的 MCP 測試取證）：工作區 MCP 設定、全域名稱衝突檢查、allow 規則、MCP 呼叫統計、桌面截圖收集，以及入口以假 agy 的端對端行為。不呼叫服務端。
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
+$scriptsRoot = Split-Path -Parent $PSScriptRoot
+$entryPath = Join-Path $scriptsRoot 'Invoke-AgyRun.ps1'
+. (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
+. (Join-Path $PSScriptRoot 'agy-run-fixtures\AgyTestHelpers.ps1')
+. (Join-Path $scriptsRoot 'codex-run\00-common.ps1')
+. (Join-Path $scriptsRoot 'codex-run\55-mcp-evidence.ps1')
+. (Join-Path $scriptsRoot 'lib\executor-registry.ps1')
+. (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
+. (Join-Path $scriptsRoot 'agy-run\20-launch.ps1')
+. (Join-Path $scriptsRoot 'agy-run\60-mcp.ps1')
+$hostPath = [Environment]::ProcessPath
+$fence = '```'
+$utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
+
+function New-PngBytes {
+    param([int]$Size = 64)
+    $bytes = New-Object byte[] $Size
+    $signature = @(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    for ($i = 0; $i -lt 8; $i++) { $bytes[$i] = [byte]$signature[$i] }
+    return , $bytes
+}
+function Write-TestBytes {
+    param([string]$Path, [byte[]]$Bytes)
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $Path))
+    [IO.File]::WriteAllBytes($Path, $Bytes)
+}
+function New-McpDefinition {
+    param([string]$Command, [string[]]$Arguments = @(), [string[]]$EnvVars = @(), [string[]]$Tools)
+    return [pscustomobject]@{ Name = ''; Command = $Command; Args = [string[]]$Arguments; EnvVars = [string[]]$EnvVars; EnabledTools = [string[]]$Tools }
+}
+function New-StepEvent {
+    param([string]$State, [int]$Step, [string]$Server, [string]$Tool, [string]$ErrorMessage, [string]$Conversation = 'fake-conv')
+    $info = [ordered]@{ name = 'call_mcp_tool'; parameters = [ordered]@{ Arguments = [ordered]@{}; ServerName = $Server; ToolName = $Tool } }
+    if (-not [string]::IsNullOrEmpty($ErrorMessage)) { $info['error'] = [ordered]@{ type = 'TOOL_ERROR'; message = $ErrorMessage } }
+    return [ordered]@{ event = 'step_update'; step_update = [ordered]@{ conversation_id = $Conversation; step_index = $Step; state = $State; step_type = 'tool'; tool_name = 'call_mcp_tool'; tool_info = $info } }
+}
+function New-ResultEvent {
+    param([string]$Response = '測試完成', [string]$Status = 'SUCCESS', $DeniedActions = $null)
+    $result = [ordered]@{ conversation_id = 'fake-conv'; status = $Status; response = $Response; duration_seconds = 1.5; num_turns = 1; usage = [ordered]@{ input_tokens = 1200; output_tokens = 55; thinking_tokens = 7; cache_read_tokens = 800; total_tokens = 1255 } }
+    if ($null -ne $DeniedActions) { $result['denied_actions'] = @($DeniedActions) }
+    return [ordered]@{ event = 'result'; result = $result }
+}
+
+# ---------- 單元：名稱、全域衝突、machine.json 的指令 ----------
+$base = New-TestDirectory -Name 'agy-test-unit'
+Test-Case 'MT01 伺服器別名：登錄表名稱加上 aia- 前綴' {
+    Assert-Equal 'aia-playwright' (Get-AgyMcpServerAlias -Name 'playwright')
+    Assert-Equal 'aia-flaui-mcp' (Get-AgyMcpServerAlias -Name 'flaui-mcp')
+}
+Test-Case 'MT02 全域 MCP 設定位置與名稱衝突檢查：不存在、無衝突、有衝突（不分大小寫）、無法解析' {
+    Assert-Equal (Join-Path $base 'gemini\config\mcp_config.json') (Get-AgyGlobalMcpConfigPath -ConfigPath (Join-Path $base 'gemini\config\config.json'))
+    $global = Join-Path $base 'gemini\config\mcp_config.json'
+    $absent = Test-AgyMcpNameConflict -GlobalMcpConfigPath $global -ServerName @('playwright')
+    Assert-Equal 'absent' $absent.state
+    Assert-Equal 0 @($absent.conflicts).Count
+    Write-TestUtf8 -Path $global -Text '{"mcpServers":{"playwright":{"command":"x"},"other":{"command":"y"}}}'
+    $free = Test-AgyMcpNameConflict -GlobalMcpConfigPath $global -ServerName @('playwright', 'flaui-mcp')
+    Assert-Equal 'ok' $free.state
+    Assert-Equal 0 @($free.conflicts).Count '使用者自己的 playwright 與入口的 aia-playwright 不同名，不衝突'
+    Write-TestUtf8 -Path $global -Text '{"mcpServers":{"AIA-Playwright":{"command":"x"}}}'
+    $conflict = Test-AgyMcpNameConflict -GlobalMcpConfigPath $global -ServerName @('playwright', 'flaui-mcp')
+    Assert-Equal @('playwright') @($conflict.conflicts)
+    Write-TestUtf8 -Path $global -Text '{ not json'
+    $bad = Test-AgyMcpNameConflict -GlobalMcpConfigPath $global -ServerName @('playwright')
+    Assert-Equal 'unparseable' $bad.state
+    Assert-Equal 0 @($bad.conflicts).Count
+}
+function Write-TestMachineConfig {
+    param([string]$Path, $McpCommands, [switch]$NoCommands)
+    # 寫出測試用的 machine.json：mcp_commands 的內容由案例指定（NoCommands 時整個欄位省略）。
+    $document = [ordered]@{ schema = 'ai-agents.machine.v1'; machine_id = 'test'; codex_accounts = @() }
+    if (-not $NoCommands) { $document['mcp_commands'] = $McpCommands }
+    Write-TestUtf8 -Path $Path -Text (ConvertTo-Json -InputObject $document -Depth 5)
+}
+Test-Case 'MT03 machine.json 的 flaui-mcp 指令：路徑空白、檔案不存在、無法解析、沒有 mcp_commands 欄位、欄位不是物件、沒有該伺服器、值不是字串、執行檔不存在、可用（含 BOM 與其他鍵）' {
+    $exe = Join-Path $base 'flaui\FlaUI.Mcp.exe'
+    Write-TestUtf8 -Path $exe -Text 'x'
+    Assert-Equal 'machine-config-missing' (Get-AgyMachineMcpCommand -MachineConfigPath '' -ServerName 'flaui-mcp').reason '路徑空白時不自行解析主 checkout'
+    Assert-Equal 'machine-config-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $null -ServerName 'flaui-mcp').reason
+    Assert-Equal 'machine-config-missing' (Get-AgyMachineMcpCommand -MachineConfigPath (Join-Path $base 'machine-missing.json') -ServerName 'flaui-mcp').reason
+    $bad = Join-Path $base 'machine-bad.json'; Write-TestUtf8 -Path $bad -Text '{ no'
+    Assert-Equal 'machine-config-unparseable' (Get-AgyMachineMcpCommand -MachineConfigPath $bad -ServerName 'flaui-mcp').reason
+    $notObject = Join-Path $base 'machine-array.json'; Write-TestUtf8 -Path $notObject -Text '[1,2]'
+    Assert-Equal 'machine-config-unparseable' (Get-AgyMachineMcpCommand -MachineConfigPath $notObject -ServerName 'flaui-mcp').reason
+    $noField = Join-Path $base 'machine-nofield.json'; Write-TestMachineConfig -Path $noField -NoCommands
+    Assert-Equal 'mcp-command-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $noField -ServerName 'flaui-mcp').reason
+    $fieldNotObject = Join-Path $base 'machine-fieldstring.json'; Write-TestMachineConfig -Path $fieldNotObject -McpCommands 'x'
+    Assert-Equal 'mcp-command-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $fieldNotObject -ServerName 'flaui-mcp').reason
+    $noServer = Join-Path $base 'machine-noserver.json'; Write-TestMachineConfig -Path $noServer -McpCommands ([ordered]@{ other = $exe })
+    Assert-Equal 'mcp-command-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $noServer -ServerName 'flaui-mcp').reason
+    $notString = Join-Path $base 'machine-notstring.json'; Write-TestMachineConfig -Path $notString -McpCommands ([ordered]@{ 'flaui-mcp' = 5 })
+    Assert-Equal 'mcp-command-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $notString -ServerName 'flaui-mcp').reason
+    $blank = Join-Path $base 'machine-blank.json'; Write-TestMachineConfig -Path $blank -McpCommands ([ordered]@{ 'flaui-mcp' = '  ' })
+    Assert-Equal 'mcp-command-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $blank -ServerName 'flaui-mcp').reason
+    $notFound = Join-Path $base 'machine-notfound.json'; Write-TestMachineConfig -Path $notFound -McpCommands ([ordered]@{ 'flaui-mcp' = (Join-Path $base 'no-such\FlaUI.Mcp.exe') })
+    Assert-Equal 'mcp-command-not-found' (Get-AgyMachineMcpCommand -MachineConfigPath $notFound -ServerName 'flaui-mcp').reason
+    $ok = Join-Path $base 'machine-ok.json'
+    [IO.File]::WriteAllText($ok, (ConvertTo-Json -InputObject ([ordered]@{ schema = 'ai-agents.machine.v1'; machine_id = 'test'; codex_accounts = @(); mcp_commands = [ordered]@{ 'flaui-mcp' = $exe } }) -Depth 5), (New-Object System.Text.UTF8Encoding -ArgumentList @($true)))
+    $found = Get-AgyMachineMcpCommand -MachineConfigPath $ok -ServerName 'flaui-mcp'
+    Assert-True $found.available '可用'
+    Assert-Equal $exe $found.command
+    Assert-Equal $null $found.reason
+}
+
+# ---------- 單元：工作區 MCP 設定 ----------
+Test-Case 'MT04 工作區設定：npx 以 cmd /c 啟動、PLAYWRIGHT_MCP_OUTPUT_DIR 進 env、伺服器名加前綴、allow 規則逐工具展開' {
+    $exe = Join-Path $base 'flaui\FlaUI.Mcp.exe'
+    $machine = Join-Path $base 'machine-ok.json'
+    $workspace = Join-Path $base 'ws1'
+    $servers = [ordered]@{
+        playwright = New-McpDefinition -Command 'npx' -Arguments @('-y', '@playwright/mcp', '--headless') -EnvVars @('PLAYWRIGHT_MCP_OUTPUT_DIR') -Tools @('browser_navigate', 'browser_snapshot')
+        'flaui-mcp' = New-McpDefinition -Command '' -Tools @('windows_attach')
+    }
+    $result = New-AgyMcpWorkspace -McpServer $servers -WorkspaceDirectory $workspace -PlaywrightOutputDirectory (Join-Path $base 'ws1-out\playwright') -MachineConfigPath $machine
+    Assert-Equal (Join-Path $workspace '.agents\mcp_config.json') $result.config_path
+    $config = Get-Content -LiteralPath $result.config_path -Raw | ConvertFrom-Json
+    Assert-Equal @('aia-playwright', 'aia-flaui-mcp') @($config.mcpServers.PSObject.Properties.Name)
+    $pw = $config.mcpServers.'aia-playwright'
+    Assert-Equal 'cmd' $pw.command
+    Assert-Equal @('/c', 'npx', '-y', '@playwright/mcp', '--headless') @($pw.args)
+    Assert-Equal (Join-Path $base 'ws1-out\playwright') $pw.env.PLAYWRIGHT_MCP_OUTPUT_DIR
+    Assert-True ([IO.Directory]::Exists((Join-Path $base 'ws1-out\playwright'))) 'Playwright 輸出目錄應建立'
+    Assert-Equal $exe $config.mcpServers.'aia-flaui-mcp'.command
+    Assert-Equal @('mcp(aia-playwright/browser_navigate)', 'mcp(aia-playwright/browser_snapshot)', 'mcp(aia-flaui-mcp/windows_attach)') @($result.allow_rules)
+    Assert-Equal 0 @($result.unavailable).Count
+}
+Test-Case 'MT05 取不到指令的伺服器不寫入設定也不放行，列入 unavailable' {
+    $servers = [ordered]@{
+        playwright = New-McpDefinition -Command 'npx' -Arguments @('-y', '@playwright/mcp') -Tools @('browser_navigate')
+        'flaui-mcp' = New-McpDefinition -Command '' -Tools @('windows_attach')
+    }
+    $result = New-AgyMcpWorkspace -McpServer $servers -WorkspaceDirectory (Join-Path $base 'ws2') -PlaywrightOutputDirectory (Join-Path $base 'ws2-out\playwright') -MachineConfigPath (Join-Path $base 'machine-missing.json')
+    $config = Get-Content -LiteralPath $result.config_path -Raw | ConvertFrom-Json
+    Assert-Equal @('aia-playwright') @($config.mcpServers.PSObject.Properties.Name)
+    Assert-Equal @('mcp(aia-playwright/browser_navigate)') @($result.allow_rules)
+    Assert-Equal 'flaui-mcp' @($result.unavailable)[0].server
+    Assert-Equal 'machine-config-missing' @($result.unavailable)[0].reason
+    $none = New-AgyMcpWorkspace -McpServer ([ordered]@{}) -WorkspaceDirectory (Join-Path $base 'ws3') -PlaywrightOutputDirectory (Join-Path $base 'ws3-out\playwright')
+    Assert-Equal 0 @($none.servers).Count
+    Assert-Equal 0 @($none.allow_rules).Count
+}
+
+# ---------- 單元：事件流統計與截圖 ----------
+Test-Case 'MT06 MCP 呼叫統計：DONE 計 completed、權限被拒計 skipped、其他 ERROR 計 failed、ACTIVE 與重複步驟不重複計入、去除前綴' {
+    $events = @(
+        (New-StepEvent -State 'ACTIVE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate')
+        (New-StepEvent -State 'DONE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate')
+        (New-StepEvent -State 'DONE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate')
+        (New-StepEvent -State 'DONE' -Step 4 -Server 'aia-flaui-mcp' -Tool 'windows_attach')
+        (New-StepEvent -State 'ERROR' -Step 5 -Server 'aia-flaui-mcp' -Tool 'windows_click' -ErrorMessage 'permission check failed: not allowed')
+        (New-StepEvent -State 'ERROR' -Step 6 -Server 'aia-playwright' -Tool 'browser_click' -ErrorMessage 'element not found')
+        [ordered]@{ event = 'step_update'; step_update = [ordered]@{ conversation_id = 'fake-conv'; step_index = 7; state = 'DONE'; step_type = 'tool'; tool_name = 'view_file'; tool_info = [ordered]@{ name = 'view_file' } } }
+    )
+    $path = Join-Path $base 'events-1.txt'
+    Write-TestUtf8 -Path $path -Text ((@($events | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress -Depth 10 }) -join "`n") + "`n{ broken line conversation_id")
+    $info = Get-AgyMcpToolCallSummary -StdoutPath $path
+    Assert-Equal 2 $info.summary.completed
+    Assert-Equal 1 $info.summary.failed
+    Assert-Equal 1 $info.summary.skipped
+    Assert-Equal @('flaui-mcp', 'playwright') @($info.summary.servers)
+    Assert-Equal @('browser_click', 'browser_navigate', 'windows_attach', 'windows_click') @($info.summary.tools)
+    Assert-Equal 'stream' $info.summary.attribution
+    Assert-Equal 'fake-conv' $info.conversation_id
+    Assert-Equal @('3:browser_navigate', '4:windows_attach') @($info.done_steps | ForEach-Object { [string]$_.step_index + ':' + $_.tool })
+}
+Test-Case 'MT07 沒有 MCP 呼叫或檔案不存在：全部為 0、attribution 為 none' {
+    $path = Join-Path $base 'events-2.txt'
+    Write-TestUtf8 -Path $path -Text (ConvertTo-Json -InputObject (New-ResultEvent) -Compress -Depth 10)
+    $info = Get-AgyMcpToolCallSummary -StdoutPath $path
+    Assert-Equal 0 ($info.summary.completed + $info.summary.failed + $info.summary.skipped)
+    Assert-Equal 'none' $info.summary.attribution
+    Assert-Equal 'fake-conv' $info.conversation_id
+    $missing = Get-AgyMcpToolCallSummary -StdoutPath (Join-Path $base 'no-such.txt')
+    Assert-Equal 'none' $missing.summary.attribution
+    Assert-True ($null -eq $missing.conversation_id) '沒有檔案時沒有 conversation_id'
+}
+$stateRoot = Join-Path $base 'antigravity-cli'
+$conversation = 'e7c36c10-b44e-42b6-84f6-62a53591cf84'
+$steps = Join-Path $stateRoot ('brain\' + $conversation + '\.system_generated\steps')
+Write-TestBytes -Path (Join-Path $steps '12\media_0.png') -Bytes (New-PngBytes 100)
+Write-TestBytes -Path (Join-Path $steps '5\media_1.png') -Bytes (New-PngBytes 80)
+Write-TestBytes -Path (Join-Path $steps '7\media_0.png') -Bytes ([Text.Encoding]::UTF8.GetBytes('not a png'))
+Write-TestBytes -Path (Join-Path $steps '8\media_0.jpg') -Bytes (New-PngBytes 40)
+Write-TestBytes -Path (Join-Path $steps '9\other.png') -Bytes (New-PngBytes 40)
+Write-TestBytes -Path (Join-Path $steps '10\media_0.png') -Bytes ([byte[]]@())
+Test-Case 'MT08 桌面截圖收集：依步驟編號排序，只收檔頭為 PNG 的 media_ 檔，其餘列入略過' {
+    $found = Get-AgyDesktopScreenshot -AgyStateRoot $stateRoot -ConversationId $conversation
+    Assert-Equal @('step5-media_1.png', 'step12-media_0.png') @($found.images | ForEach-Object { $_.name })
+    Assert-Equal 80 @($found.images)[0].bytes
+    $skipped = @($found.skipped) -join '；'
+    foreach ($fragment in @('7/media_0.png', '8/media_0.jpg', '10/media_0.png')) { Assert-True $skipped.Contains($fragment) ('應列入略過：' + $fragment) }
+    Assert-True (-not $skipped.Contains('other.png')) '非 media_ 開頭的檔案不列入'
+}
+Test-Case 'MT08B 只收集指定步驟編號的影像（Playwright 截圖也存在同一結構，桌面截圖只取 windows_screenshot 的步驟）；指定空集合時不收集' {
+    $only = Get-AgyDesktopScreenshot -AgyStateRoot $stateRoot -ConversationId $conversation -StepIndex @(12)
+    Assert-Equal @('step12-media_0.png') @($only.images | ForEach-Object { $_.name })
+    Assert-Equal 0 @((Get-AgyDesktopScreenshot -AgyStateRoot $stateRoot -ConversationId $conversation -StepIndex ([int[]]@())).images).Count
+}
+Test-Case 'MT09 conversation_id 空白、格式不符或目錄不存在：沒有截圖，不丟例外' {
+    foreach ($id in @('', '   ', '..', '..\other', 'a/b', 'no-such-conversation')) {
+        Assert-Equal 0 @((Get-AgyDesktopScreenshot -AgyStateRoot $stateRoot -ConversationId $id).images).Count ('應沒有截圖：' + $id)
+    }
+    Assert-Equal 0 @((Get-AgyDesktopScreenshot -AgyStateRoot $stateRoot -ConversationId $null).images).Count
+}
+Test-Case 'MT10 截圖複製到輸出目錄的 screenshots：雜湊與來源一致；沒有截圖時不建立目錄' {
+    $out = Join-Path $base 'out-shots'
+    $found = Get-AgyDesktopScreenshot -AgyStateRoot $stateRoot -ConversationId $conversation
+    $copied = @(Copy-AgyDesktopScreenshot -Image @($found.images) -OutputDirectory $out)
+    Assert-Equal 2 $copied.Count
+    foreach ($item in $copied) {
+        Assert-Equal (Join-Path $out ('screenshots\' + $item.name)) $item.path
+        Assert-Equal (Get-RunSha256File -Path $item.source) (Get-RunSha256File -Path $item.path)
+    }
+    $none = @(Copy-AgyDesktopScreenshot -Image @() -OutputDirectory (Join-Path $base 'out-none'))
+    Assert-Equal 0 $none.Count
+    Assert-True (-not [IO.Directory]::Exists((Join-Path $base 'out-none\screenshots'))) '沒有截圖不建立 screenshots'
+}
+Test-Case 'MT11 取證產物只列 playwright 與 screenshots 下的檔案，不含入口自己的設定與報告' {
+    $out = Join-Path $base 'out-artifact'
+    foreach ($relative in @('report.md', 'agy-settings.json', 'workspace\.agents\mcp_config.json', 'playwright\page-1.png', 'playwright\page-2.yml', 'screenshots\step5-media_1.png')) {
+        Write-TestUtf8 -Path (Join-Path $out $relative) -Text 'x'
+    }
+    Assert-Equal @('playwright/page-1.png', 'playwright/page-2.yml', 'screenshots/step5-media_1.png') @(Get-AgyTestArtifact -OutputDirectory $out -ReportName 'report.md')
+}
+Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖不指定檔名、桌面先 attach、測試環境資料檔；沒有伺服器時要求回報 tool-unavailable' {
+    $servers = @(
+        [pscustomobject]@{ name = 'playwright'; alias = 'aia-playwright'; tools = @('browser_navigate', 'browser_take_screenshot') }
+        [pscustomobject]@{ name = 'flaui-mcp'; alias = 'aia-flaui-mcp'; tools = @('windows_attach') }
+    )
+    $text = (Get-AgyTestPromptLine -Server $servers -OutputDirectory (Join-Path $base 'out-prompt') -TestContextFile 'D:\proj\.local\ai-sessions\test-context\test-context.md') -join "`n"
+    foreach ($fragment in @('aia-playwright', 'browser_navigate、browser_take_screenshot', 'aia-flaui-mcp', '不指定 filename', 'windows_attach', '測試環境資料檔: D:\proj\.local\ai-sessions\test-context\test-context.md', (Join-Path $base 'out-prompt\playwright'))) {
+        Assert-True $text.Contains($fragment) ('prompt 缺少：' + $fragment)
+    }
+    $empty = (Get-AgyTestPromptLine -Server @() -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    Assert-True ($empty.Contains('blocked: tool-unavailable') -and -not $empty.Contains('測試環境資料檔')) '沒有伺服器時回報 tool-unavailable'
+    $unavailable = @([pscustomobject]@{ server = 'flaui-mcp'; reason = 'machine-config-missing' }, [pscustomobject]@{ server = 'other-mcp'; reason = 'mcp-command-not-found' })
+    $partial = (Get-AgyTestPromptLine -Server @($servers[0]) -Unavailable $unavailable -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    foreach ($fragment in @('aia-playwright', 'flaui-mcp（原因：machine-config-missing）', 'other-mcp（原因：mcp-command-not-found）', 'blocked: tool-unavailable', '不得以其他方式操作')) { Assert-True $partial.Contains($fragment) ('部分不可用時 prompt 缺少：' + $fragment) }
+    $none = (Get-AgyTestPromptLine -Server @($servers[0]) -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    Assert-True (-not $none.Contains('不可用的 MCP 伺服器') -and -not $none.Contains('blocked: tool-unavailable')) '全部可用時不加受阻指示'
+    $allDown = (Get-AgyTestPromptLine -Server @() -Unavailable $unavailable -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    Assert-True ($allDown.Contains('沒有可用的 MCP 伺服器') -and $allDown.Contains('blocked: tool-unavailable') -and -not $allDown.Contains('不可用的 MCP 伺服器')) '全部不可用時維持原行為'
+    # 70-run.ps1 以 if 運算式取得空集合時是 $null（不是空陣列），實際傳法是 -Server $null；不得拋例外，且仍輸出「沒有可用的 MCP 伺服器」。
+    $nullServer = (Get-AgyTestPromptLine -Server $null -Unavailable $null -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    Assert-True ($nullServer.Contains('沒有可用的 MCP 伺服器') -and $nullServer.Contains('blocked: tool-unavailable') -and -not $nullServer.Contains('不可用的 MCP 伺服器')) 'Server 與 Unavailable 為 $null 時等同空集合'
+    $nullServerWithReason = (Get-AgyTestPromptLine -Server $null -Unavailable $unavailable -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    Assert-True ($nullServerWithReason.Contains('沒有可用的 MCP 伺服器') -and -not $nullServerWithReason.Contains('不可用的 MCP 伺服器')) 'Server 為 $null、Unavailable 有內容時仍走沒有可用伺服器的分支'
+    $order = [pscustomobject]@{
+        line_slug = 'line-a'; dispatch_file_path = 'C:\h\line-a\order.md'; report_line_root = 'C:\r\line-a'; execution_root = 'C:\x'; role_file = 'C:\x\role.toml'
+        question_ids = @(); task_setting = (Get-AgyTaskTypeSetting -TaskType 'test')
+    }
+    $promptServers = if ($false) { @($servers[0]) } else { @() }
+    $promptUnavailable = if ($false) { @($unavailable) } else { @() }
+    $prompt = New-AgyPrompt -Order $order -OutputDirectory (Join-Path $base 'out-prompt') -ReportPath (Join-Path $base 'out-prompt\report.md') -ExecutorLine 'x' -McpServer $promptServers -McpUnavailable $promptUnavailable
+    Assert-True ($prompt.Contains('沒有可用的 MCP 伺服器') -and $prompt.Contains('blocked: tool-unavailable')) 'New-AgyPrompt 以 if 運算式的空結果（$null）傳入時要求回報 tool-unavailable'
+}
+
+# ---------- 入口端對端（假 agy） ----------
+function New-TestEntryEnvironment {
+    param([string]$Name, [switch]$NoMcpCommand, [switch]$WithGlobalConflict)
+    $envBase = New-TestDirectory -Name $Name
+    $exec = Join-Path $envBase 'exec'
+    $aiRoot = Join-Path $envBase 'ai'
+    Write-TestUtf8 -Path (Join-Path $exec 'src\a.txt') -Text "alpha`n"
+    Write-TestUtf8 -Path (Join-Path $exec 'role.md') -Text '# role'
+    Write-TestUtf8 -Path (Join-Path $aiRoot 'instructions.md') -Text '# rules'
+    $reportRoot = Join-Path $exec '.local\ai-sessions\report\line-a'
+    $null = [IO.Directory]::CreateDirectory($reportRoot)
+    $contextFile = Join-Path $envBase 'proj\.local\ai-sessions\test-context\test-context.md'
+    Write-TestUtf8 -Path $contextFile -Text '# 測試環境'
+    $flaui = Join-Path $envBase 'flaui\FlaUI.Mcp.exe'
+    Write-TestUtf8 -Path $flaui -Text 'x'
+    $mcpServers = [ordered]@{
+        playwright = [ordered]@{ command = 'npx'; args = @('-y', '@playwright/mcp', '--headless'); envVars = @('PLAYWRIGHT_MCP_OUTPUT_DIR'); enabledTools = @('browser_navigate', 'browser_snapshot', 'browser_take_screenshot') }
+        'flaui-mcp' = [ordered]@{ enabledTools = @('windows_attach', 'windows_screenshot') }
+    }
+    $registry = New-AgyTestRegistry -Directory (Join-Path $envBase 'registry') -Executor @(@{ id = 'agy-test'; accepts = @('test'); order = 18; model = 'gemini-fake-model'; effort = 'medium'; gated = $false; tags = @('web', 'browse', 'desktop-control'); mcpServers = $mcpServers })
+    $settingsPath = Join-Path $envBase 'gemini\antigravity-cli\settings.json'
+    if ($WithGlobalConflict) { Write-TestUtf8 -Path (Join-Path $envBase 'gemini\config\mcp_config.json') -Text '{"mcpServers":{"aia-playwright":{"command":"x"}}}' }
+    $machineDirectory = Join-Path $envBase 'machine'
+    $machinePath = New-TestMachineConfig -Directory $machineDirectory
+    if (-not $NoMcpCommand) { Write-TestMachineConfig -Path $machinePath -McpCommands ([ordered]@{ 'flaui-mcp' = $flaui }) } else { Write-TestMachineConfig -Path $machinePath -NoCommands }
+    return [pscustomobject]@{
+        Base = $envBase; Exec = $exec; AiRoot = $aiRoot; ReportRoot = $reportRoot; Machine = $machinePath; Registry = $registry
+        Scenarios = (Join-Path $envBase 'scenarios'); Agy = (New-FakeAgyCmd -Directory (Join-Path $envBase 'fake')); SettingsPath = $settingsPath; ContextFile = $contextFile
+        FlaUI = $flaui; Brain = (Join-Path (Split-Path -Parent $settingsPath) 'brain\fake-conv'); Health = (Join-Path $machineDirectory 'agy-health.json')
+    }
+}
+function New-TestOrderFile {
+    param($Environment, [hashtable]$Override = @{}, [switch]$WithContext)
+    $setting = [ordered]@{
+        schema = 'ai-agents.codex-run-order.v1'; line_slug = 'line-a'; dispatch_slug = 'test-p1'; task_type = 'test'; profile = 'agy-test'
+        role_file = (Join-Path $Environment.Exec 'role.md'); execution_root = $Environment.Exec; report_line_root = $Environment.ReportRoot
+        report_name = 'test-report.md'; targets = @(($Environment.Exec + '\src\')); required_reads = @()
+    }
+    if ($WithContext) { $setting['test_context_file'] = $Environment.ContextFile }
+    foreach ($key in $Override.Keys) { $setting[$key] = $Override[$key] }
+    $path = Join-Path $Environment.Exec '.local\ai-sessions\handoff\line-a\test-p1.md'
+    Write-TestUtf8 -Path $path -Text ("# 派遣檔`n`n## 派遣設定`n`n${fence}json`n" + (ConvertTo-Json -InputObject $setting -Depth 6) + "`n${fence}`n`n## 任務`n`n以瀏覽器開啟首頁並截圖。`n")
+    return $path
+}
+function Invoke-TestEntry {
+    param($Environment, [string]$OrderPath, [string]$NowUtc)
+    [Environment]::SetEnvironmentVariable('FAKE_AGY_SCENARIO', (Join-Path $Environment.Scenarios 'scenario.json'))
+    $errPath = Join-Path $Environment.Base ('stderr-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
+    $arguments = @('-NoProfile', '-File', $entryPath, '-DispatchFile', $OrderPath, '-AgyPath', $Environment.Agy, '-MachineConfigPath', $Environment.Machine, '-RegistryPath', $Environment.Registry,
+        '-AiAgentsRoot', $Environment.AiRoot, '-SettingsPath', $Environment.SettingsPath, '-PromptArgumentLimit', '0')
+    if (-not [string]::IsNullOrEmpty($NowUtc)) { $arguments += @('-NowUtc', $NowUtc) }
+    $output = & $hostPath @arguments 2> $errPath
+    $exitCode = $LASTEXITCODE
+    $stdoutText = (@($output | ForEach-Object { [string]$_ }) -join "`n")
+    $document = $null
+    try { $document = ConvertFrom-Json -InputObject $stdoutText } catch { $document = $null }
+    return [pscustomobject]@{ ExitCode = $exitCode; Stdout = $stdoutText; Document = $document; Stderr = (Get-Content -LiteralPath $errPath -Raw -ErrorAction SilentlyContinue) }
+}
+function Get-RecordOf { param($Run) return (Get-Content -LiteralPath $Run.Document.attempt.record_path -Raw | ConvertFrom-Json) }
+
+$savedScenario = [Environment]::GetEnvironmentVariable('FAKE_AGY_SCENARIO')
+try {
+    # 成功：網頁與桌面各有工具呼叫，桌面截圖在 agy 對話目錄，網頁截圖由 MCP 伺服器寫進輸出目錄
+    $e1 = New-TestEntryEnvironment -Name 'agy-test-ok'
+    Write-TestBytes -Path (Join-Path $e1.Brain '.system_generated\steps\9\media_0.png') -Bytes (New-PngBytes 120)
+    $null = Set-AgyScenario -Directory $e1.Scenarios -Scenario @{
+        events = @(
+            (New-StepEvent -State 'ACTIVE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate')
+            (New-StepEvent -State 'DONE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate')
+            (New-StepEvent -State 'DONE' -Step 4 -Server 'aia-playwright' -Tool 'browser_take_screenshot')
+            (New-StepEvent -State 'DONE' -Step 9 -Server 'aia-flaui-mcp' -Tool 'windows_screenshot')
+            (New-ResultEvent -Response '測試完成：首頁標題正確。')
+        )
+        write_files = @(@{ path = '{output}\playwright\page-1.png'; text = 'png-placeholder' })
+    }
+    $run1 = Invoke-TestEntry -Environment $e1 -OrderPath (New-TestOrderFile -Environment $e1 -WithContext)
+    Test-Case 'TE01 成功：結束碼 0、報告為 agy 的回答、MCP 呼叫統計與取證產物回報在結果文件與紀錄' {
+        Assert-True ($null -ne $run1.Document) ('stdout 不是 JSON：' + $run1.Stdout + ' / stderr：' + $run1.Stderr)
+        Assert-Equal 0 $run1.ExitCode
+        $attempt = $run1.Document.attempt
+        Assert-Equal 'success' $attempt.result
+        Assert-True ([IO.File]::ReadAllText($attempt.report_path).Contains('首頁標題正確')) '報告為 agy 的回答'
+        Assert-Equal 3 $attempt.mcp_tool_calls.completed
+        Assert-Equal 0 $attempt.mcp_tool_calls.failed
+        Assert-Equal 0 $attempt.mcp_tool_calls.skipped
+        Assert-Equal @('flaui-mcp', 'playwright') @($attempt.mcp_tool_calls.servers)
+        Assert-Equal 'stream' $attempt.mcp_tool_calls.attribution
+        Assert-Equal 1 $attempt.screenshots.count
+        Assert-Equal @('playwright/page-1.png', 'screenshots/step9-media_0.png') @($attempt.artifacts)
+        Assert-Equal $e1.ContextFile $attempt.test_context_file
+        Assert-Equal 0 @($attempt.mcp_servers_unavailable).Count
+        Assert-True ($false -eq $attempt.mcp_stray_output.exists) 'workspace 根下沒有殘留的 .playwright-mcp'
+        $record = Get-RecordOf $run1
+        Assert-Equal 3 $record.mcp_tool_calls.completed
+        Assert-Equal 2 @($record.mcp_servers.servers).Count
+        Assert-Equal 5 $record.mcp_servers.allow_rule_count
+    }
+    Test-Case 'TE02 命令列與環境：cwd 為輸出目錄下的 workspace、plan 模式、--add-dir 含 execution_root 與測試環境資料所在目錄、沒有略過權限旗標' {
+        $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
+        $argument = @($call.args)
+        $runDirectory = Split-Path -Parent $run1.Document.attempt.report_path
+        Assert-Equal (Join-Path $runDirectory 'workspace') $call.cwd
+        Assert-Equal 'plan' $argument[([array]::IndexOf($argument, '--mode') + 1)]
+        Assert-True (($argument -join ' ') -notmatch 'sandbox|dangerously') '不得有略過權限旗標'
+        $addDirs = @(for ($i = 0; $i -lt $argument.Count; $i++) { if ($argument[$i] -ceq '--add-dir') { $argument[$i + 1] } })
+        Assert-True ($addDirs -contains $e1.Exec) '應加入 execution_root'
+        Assert-True ($addDirs -contains (Split-Path -Parent $e1.ContextFile)) '應加入測試環境資料所在目錄'
+    }
+    Test-Case 'TE03 工作區 MCP 設定：aia- 前綴、npx 以 cmd /c 啟動、PLAYWRIGHT_MCP_OUTPUT_DIR 指向輸出目錄、flaui-mcp 指令取自 machine.json 的 mcp_commands' {
+        $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
+        $config = ConvertFrom-Json -InputObject ([string]$call.mcp_config)
+        $runDirectory = Split-Path -Parent $run1.Document.attempt.report_path
+        Assert-Equal @('aia-playwright', 'aia-flaui-mcp') @($config.mcpServers.PSObject.Properties.Name)
+        Assert-Equal 'cmd' $config.mcpServers.'aia-playwright'.command
+        Assert-Equal @('/c', 'npx', '-y', '@playwright/mcp', '--headless') @($config.mcpServers.'aia-playwright'.args)
+        Assert-Equal (Join-Path $runDirectory 'playwright') $config.mcpServers.'aia-playwright'.env.PLAYWRIGHT_MCP_OUTPUT_DIR
+        Assert-Equal $e1.FlaUI $config.mcpServers.'aia-flaui-mcp'.command
+    }
+    Test-Case 'TE04 注入的設定檔：deny 規則不變，allow 只含 mcp(aia-<名稱>/<工具>) 逐工具展開，沒有寫入類 allow' {
+        $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
+        $settings = ConvertFrom-Json -InputObject ([string]$call.settings_content)
+        Assert-Equal @('write_file(*)', 'command(*)') @($settings.permissions.deny)
+        Assert-Equal @('mcp(aia-playwright/browser_navigate)', 'mcp(aia-playwright/browser_snapshot)', 'mcp(aia-playwright/browser_take_screenshot)', 'mcp(aia-flaui-mcp/windows_attach)', 'mcp(aia-flaui-mcp/windows_screenshot)') @($settings.permissions.allow)
+    }
+    Test-Case 'TE05 prompt：說明 MCP 取證規則與測試環境資料檔，且含審查類共用的報告與工作位置段落' {
+        $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
+        $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
+        foreach ($fragment in @('測試取證規則', 'aia-playwright', 'aia-flaui-mcp', '不指定 filename', ('測試環境資料檔: ' + $e1.ContextFile))) { Assert-True $prompt.Contains($fragment) ('prompt 缺少：' + $fragment) }
+    }
+    Test-Case 'TE06 桌面截圖複製到該次輸出目錄的 screenshots，雜湊與來源一致' {
+        $shot = @($run1.Document.attempt.screenshots.files)[0]
+        Assert-Equal (Join-Path (Split-Path -Parent $run1.Document.attempt.report_path) 'screenshots\step9-media_0.png') $shot.path
+        Assert-Equal (Get-RunSha256File -Path (Join-Path $e1.Brain '.system_generated\steps\9\media_0.png')) (Get-RunSha256File -Path $shot.path)
+    }
+
+    # flaui-mcp 沒有可用的指令（machine.json 沒有 mcp_commands）：該伺服器不寫入設定，也不放行，其餘照常
+    $e2 = New-TestEntryEnvironment -Name 'agy-test-no-flaui' -NoMcpCommand
+    $null = Set-AgyScenario -Directory $e2.Scenarios -Scenario @{ events = @((New-StepEvent -State 'DONE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate'), (New-ResultEvent)) }
+    $run2 = Invoke-TestEntry -Environment $e2 -OrderPath (New-TestOrderFile -Environment $e2)
+    Test-Case 'TE07 flaui-mcp 沒有可用指令：mcp_servers_unavailable 記錄原因，設定與 allow 只含 playwright，prompt 仍列 playwright、不提桌面操作並含 flaui-mcp 的受阻指示與原因，執行照常成功' {
+        Assert-Equal 0 $run2.ExitCode
+        $attempt = $run2.Document.attempt
+        Assert-Equal 'flaui-mcp' @($attempt.mcp_servers_unavailable)[0].server
+        Assert-Equal 'mcp-command-missing' @($attempt.mcp_servers_unavailable)[0].reason
+        $call = @(Get-AgyCall -Directory $e2.Scenarios)[0]
+        Assert-Equal @('aia-playwright') @((ConvertFrom-Json -InputObject ([string]$call.mcp_config)).mcpServers.PSObject.Properties.Name)
+        Assert-True (@((ConvertFrom-Json -InputObject ([string]$call.settings_content)).permissions.allow | Where-Object { $_.Contains('flaui') }).Count -eq 0) '不得放行 flaui-mcp'
+        $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
+        Assert-True (-not $prompt.Contains('aia-flaui-mcp') -and -not $prompt.Contains('windows_attach')) 'prompt 不提不可用伺服器的別名與工具'
+        Assert-True ($prompt.Contains('aia-playwright') -and $prompt.Contains('browser_navigate')) 'prompt 仍列出可用的 playwright'
+        $blockedLine = @($prompt -split "`n" | Where-Object { $_.Contains('不可用的 MCP 伺服器') })
+        Assert-Equal 1 $blockedLine.Count
+        Assert-True ($blockedLine[0].Contains('flaui-mcp') -and $blockedLine[0].Contains('mcp-command-missing') -and $blockedLine[0].Contains('blocked: tool-unavailable') -and $blockedLine[0].Contains('不得以其他方式操作')) 'prompt 應列出 flaui-mcp 與原因並要求回報 blocked: tool-unavailable'
+        Assert-True ($run2.Stderr.Contains('flaui-mcp') -and $run2.Stderr.Contains('mcp-command-missing')) 'stderr 應說明無法啟用的伺服器'
+    }
+
+    # 權限被拒：工具呼叫沒有被放行，結果為 permission-skipped，仍收集桌面截圖與呼叫統計
+    $e3 = New-TestEntryEnvironment -Name 'agy-test-denied'
+    Write-TestBytes -Path (Join-Path $e3.Brain '.system_generated\steps\4\media_0.png') -Bytes (New-PngBytes 60)
+    $null = Set-AgyScenario -Directory $e3.Scenarios -Scenario @{
+        events = @(
+            (New-StepEvent -State 'DONE' -Step 4 -Server 'aia-flaui-mcp' -Tool 'windows_screenshot')
+            (New-StepEvent -State 'ERROR' -Step 3 -Server 'aia-playwright' -Tool 'browser_evaluate' -ErrorMessage 'permission check failed')
+            (New-ResultEvent -Response '無法完成' -DeniedActions @(@{ action = 'mcp(aia-playwright/browser_evaluate)'; reason = 'denied' }))
+        )
+    }
+    $run3 = Invoke-TestEntry -Environment $e3 -OrderPath (New-TestOrderFile -Environment $e3)
+    Test-Case 'TE08 工具呼叫被拒：failed permission-skipped、結束碼 1，skipped 計數與桌面截圖仍收集' {
+        Assert-Equal 1 $run3.ExitCode
+        $attempt = $run3.Document.attempt
+        Assert-Equal 'failed' $attempt.result
+        Assert-Equal 'permission-skipped' $attempt.failure_reason
+        Assert-Equal 1 $attempt.mcp_tool_calls.skipped
+        Assert-Equal 1 $attempt.mcp_tool_calls.completed
+        Assert-Equal 1 $attempt.screenshots.count
+    }
+
+    # 沒有任何完成的 MCP 呼叫：結果仍依 agy 的回答，但 stderr 提醒回收者查證
+    $e4 = New-TestEntryEnvironment -Name 'agy-test-no-calls'
+    $null = Set-AgyScenario -Directory $e4.Scenarios -Scenario @{ response = '我沒有操作任何工具。' }
+    $run4 = Invoke-TestEntry -Environment $e4 -OrderPath (New-TestOrderFile -Environment $e4)
+    Test-Case 'TE09 agy 回答成功但沒有任何完成的 MCP 呼叫：mcp_tool_calls.attribution 為 none，stderr 提醒' {
+        Assert-Equal 0 $run4.ExitCode
+        Assert-Equal 'none' $run4.Document.attempt.mcp_tool_calls.attribution
+        Assert-Equal 0 $run4.Document.attempt.screenshots.count
+        Assert-Equal 0 @($run4.Document.attempt.artifacts).Count
+        Assert-True $run4.Stderr.Contains('沒有任何完成的 MCP 工具呼叫') 'stderr 應提醒'
+    }
+
+    # 截圖或快照落在 workspace 根下的 .playwright-mcp（指定了明確檔名）
+    $e5 = New-TestEntryEnvironment -Name 'agy-test-stray'
+    $null = Set-AgyScenario -Directory $e5.Scenarios -Scenario @{
+        events = @((New-StepEvent -State 'DONE' -Step 3 -Server 'aia-playwright' -Tool 'browser_take_screenshot'), (New-ResultEvent))
+        write_files = @(@{ path = '{output}\workspace\.playwright-mcp\named.png'; text = 'x' })
+    }
+    $run5 = Invoke-TestEntry -Environment $e5 -OrderPath (New-TestOrderFile -Environment $e5)
+    Test-Case 'TE10 workspace 根下出現 .playwright-mcp：mcp_stray_output 回報檔案，供回收時移入輸出目錄或回報' {
+        Assert-Equal 0 $run5.ExitCode
+        $stray = $run5.Document.attempt.mcp_stray_output
+        Assert-Equal 'determined' $stray.state
+        Assert-True ($true -eq $stray.exists) '應偵測到殘留'
+        Assert-Equal @('named.png') @($stray.files)
+    }
+
+    # 全域 MCP 設定已有 aia-playwright：入口無法區隔，停止且不啟動 agy
+    $e6 = New-TestEntryEnvironment -Name 'agy-test-conflict' -WithGlobalConflict
+    $null = Set-AgyScenario -Directory $e6.Scenarios -Scenario @{ response = 'x' }
+    $run6 = Invoke-TestEntry -Environment $e6 -OrderPath (New-TestOrderFile -Environment $e6)
+    Test-Case 'TE11 全域 MCP 設定已有同名的 aia- 伺服器：結束碼 3、AgyMcpNameConflict、沒有啟動 agy' {
+        Assert-True ($null -ne $run6.Document) ('stdout 不是 JSON：' + $run6.Stdout + ' / stderr：' + $run6.Stderr)
+        Assert-Equal 3 $run6.ExitCode
+        Assert-Equal 'AgyMcpNameConflict' $run6.Document.error.code
+        Assert-Equal 0 @(Get-AgyCall -Directory $e6.Scenarios).Count
+    }
+
+    # 額度用完：fallback 以 browse 標籤重新選派（Codex 的 test 入口同樣）
+    $e7 = New-TestEntryEnvironment -Name 'agy-test-usage'
+    $null = Set-AgyScenario -Directory $e7.Scenarios -Scenario @{ status = 'ERROR'; response = ''; error = 'RESOURCE_EXHAUSTED: quota exceeded, resets at 2099-01-01T00:00:00Z'; exit_code = 1 }
+    $run7 = Invoke-TestEntry -Environment $e7 -OrderPath (New-TestOrderFile -Environment $e7) -NowUtc '2026-12-01T00:00:00Z'
+    Test-Case 'TE12 額度用完：結束碼 4，fallback.selection 以 -Tags browse 重新選派，改選 codex-test' {
+        Assert-Equal 4 $run7.ExitCode
+        Assert-Equal 'agy-test' $run7.Document.fallback.unavailable_executor
+        $selection = $run7.Document.fallback.selection
+        Assert-Equal 'test' $selection.type
+        Assert-Equal @('browse') @($selection.labels.tags)
+        Assert-Equal 'codex-test' $selection.executor.id
+    }
+
+    # 其他類型不受影響：review 的設定檔維持固定的 deny-only 內容，沒有 MCP 欄位
+    Test-Case 'TE13 非 test 類型：task 設定的 mcp 為 false，只有 test 啟用' {
+        . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
+        foreach ($type in @('review', 'factcheck', 'advise', 'design', 'generate')) { Assert-True (-not (Get-AgyTaskTypeSetting -TaskType $type).mcp) ($type + ' 不啟用 MCP') }
+        Assert-True (Get-AgyTaskTypeSetting -TaskType 'test').mcp 'test 啟用 MCP'
+    }
+
+    # 省略 -MachineConfigPath：入口從 scripts 目錄解析主 checkout 的 .local\machine.json。夾具為暫存的 git repo 與連結工作樹，
+    # 工作樹內放一份入口所在的 scripts（不含 tests），入口以該份腳本執行，預設的解析起點因此落在暫存工作樹，不會解析到真實的主 checkout。
+    Test-Case 'TE14 從連結工作樹執行且省略 -MachineConfigPath：flaui-mcp 指令取自暫存主 checkout 的 .local\machine.json，健康記錄寫在該目錄，不是工作樹內，也不是 -MachineConfigPath 夾具所在目錄' {
+        $e8 = New-TestEntryEnvironment -Name 'agy-test-default-machine'
+        $gitRoot = New-TestDirectory -Name 'agy-test-default-machine-git'
+        $gitRepo = New-TestGitRepository -Directory $gitRoot -WithWorktree
+        $mainFlaUI = Join-Path $e8.Base 'main-flaui\FlaUI.Mcp.exe'
+        Write-TestUtf8 -Path $mainFlaUI -Text 'x'
+        $mainMachine = Join-Path $gitRepo.Root '.local\machine.json'
+        $null = New-TestMachineConfig -Directory (Split-Path -Parent $mainMachine)
+        Write-TestMachineConfig -Path $mainMachine -McpCommands ([ordered]@{ 'flaui-mcp' = $mainFlaUI })
+        $worktreeScripts = Join-Path $gitRepo.Worktree 'scripts'
+        $null = [IO.Directory]::CreateDirectory($worktreeScripts)
+        foreach ($item in @(Get-ChildItem -LiteralPath $scriptsRoot -Force | Where-Object { $_.Name -cne 'tests' })) { Copy-Item -LiteralPath $item.FullName -Destination $worktreeScripts -Recurse -Force }
+        $null = Set-AgyScenario -Directory $e8.Scenarios -Scenario @{ status = 'ERROR'; response = ''; error = 'RESOURCE_EXHAUSTED: quota exceeded, resets at 2099-01-01T00:00:00Z'; exit_code = 1 }
+        [Environment]::SetEnvironmentVariable('FAKE_AGY_SCENARIO', (Join-Path $e8.Scenarios 'scenario.json'))
+        $defaultErr = Join-Path $e8.Base 'stderr-default.txt'
+        $defaultOutput = & $hostPath -NoProfile -File (Join-Path $worktreeScripts 'Invoke-AgyRun.ps1') -DispatchFile (New-TestOrderFile -Environment $e8) -AgyPath $e8.Agy -RegistryPath $e8.Registry `
+            -AiAgentsRoot $e8.AiRoot -SettingsPath $e8.SettingsPath -PromptArgumentLimit 0 -NowUtc '2026-12-01T00:00:00Z' 2> $defaultErr
+        $defaultExit = $LASTEXITCODE
+        $defaultDocument = $null
+        try { $defaultDocument = ConvertFrom-Json -InputObject (@($defaultOutput | ForEach-Object { [string]$_ }) -join "`n") } catch { $defaultDocument = $null }
+        Assert-True ($null -ne $defaultDocument) ('stdout 不是 JSON：' + ($defaultOutput -join "`n") + ' / stderr：' + (Get-Content -LiteralPath $defaultErr -Raw -ErrorAction SilentlyContinue))
+        Assert-Equal 4 $defaultExit
+        Assert-Equal 'rejected' $defaultDocument.status
+        $call = @(Get-AgyCall -Directory $e8.Scenarios)[0]
+        $config = ConvertFrom-Json -InputObject ([string]$call.mcp_config)
+        Assert-Equal $mainFlaUI $config.mcpServers.'aia-flaui-mcp'.command
+        Assert-True ($config.mcpServers.'aia-flaui-mcp'.command -cne $e8.FlaUI) '不得取自夾具的另一份 machine.json'
+        $mainHealth = Join-Path (Split-Path -Parent $mainMachine) 'agy-health.json'
+        Assert-True ([IO.File]::Exists($mainHealth)) '健康記錄應寫在主 checkout 的 .local'
+        Assert-Equal 'usage-limit' @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($mainHealth))).entries)[0].reason_code
+        Assert-True (-not [IO.Directory]::Exists((Join-Path $gitRepo.Worktree '.local')) -and -not [IO.File]::Exists($e8.Health)) '工作樹內與夾具目錄不應有健康記錄'
+    }
+}
+finally {
+    [Environment]::SetEnvironmentVariable('FAKE_AGY_SCENARIO', $savedScenario)
+}
+
+exit (Complete-TestRun)

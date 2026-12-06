@@ -19,4 +19,4 @@ policy.allow_implicit_invocation: true
 | 回收判定、執行端共用作業、派工後的殘餘工作 | `references/collect.md` | 回收三態、覆寫前備份、共同基準與主張反證比對、Finding 編號與前輪對照、覆核取證助手 |
 | 派工前的 AI-PROFILE 前置檢查、檔位用途、額度快照 | `references/start.md` | 鍵的補齊與停止條件、四個語意檔位、`Get-CodexQuota.ps1` 輸出 |
 
-執行端角色依角色規則檔引用的節名讀取該節。
+執行端角色依角色規則檔引用的節名讀取該節。`references/collect.md` 同時是 Antigravity 派工的回收依據，Antigravity 的發動與結果見 `agy-dispatch` skill。

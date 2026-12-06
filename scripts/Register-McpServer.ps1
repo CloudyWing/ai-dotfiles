@@ -13,14 +13,17 @@
             預設值與目前的工作目錄、repo 或連結的 worktree 無關，從任何位置執行結果相同。只有未指定 -PlaywrightOutputDir 時才需要 %LOCALAPPDATA%，未設定時不登記並回報，改以 -PlaywrightOutputDir 指定即可登記。腳本不安裝 Node.js、Chrome 或 Playwright 瀏覽器。
 -FlaUI      把 FlaUI.Mcp 執行檔路徑寫入 Codex 桌面版設定檔（~\.codex\config.toml）的 [mcp_servers.flaui-mcp] 的 command，並同步更新 .local\machine.json 的 codex_accounts 登記的每個派工帳號的 config.toml；
             同一個路徑也登記到 Claude Code 使用者層（名稱 flaui-mcp，已存在者不覆寫）。Claude 端的登記只在執行檔存在且路徑為絕對路徑時進行，不受 Codex 桌面版設定檔是否存在影響。
+            同一個路徑另外寫入 -MachineConfigPath 指定的 machine.json 的 mcp_commands.flaui-mcp，供 agy 的 test 派工取得 FlaUI.Mcp 的執行檔（agy 入口只讀這個位置，不讀 Claude 或 Codex 的設定）。
+            只新增或更新這個鍵，其餘內容（含 codex_accounts 與鍵的順序）不變；值已相同時不寫入；machine.json 不存在時建立只含 schema 與 mcp_commands 的檔案；schema 不是 ai-agents.machine.v1、mcp_commands 不是物件或檔案不是合法 JSON 時不寫入並回報。
+            與 Claude 端相同，只依執行檔存在且路徑為絕對路徑進行，不受 Codex 桌面版設定檔是否存在影響；執行檔或路徑無效的問題由桌面版步驟計一次，不重複計數。
             預設路徑為 %LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe，可用 -FlaUIPath 指定其他路徑（相對路徑會先轉成絕對路徑）。只有選了 -FlaUI 且未指定 -FlaUIPath 時才需要 %LOCALAPPDATA%，未設定時回報並以結束碼 1 結束。
             桌面版與帳號的 [mcp_servers.flaui-mcp] 已存在時只改 command 那一行，其餘內容（含帳號的 enabled = false）不變；帳號沒有該表時依 Setup 複製的形式追加整張表（含 enabled = false）。
             執行檔不存在或設定檔不存在時不寫入並回報；單一帳號的設定檔不存在、讀不到或寫法無法確定時略過該帳號並回報，其餘帳號照常處理，最後結束碼為 1。沒有登記帳號或沒有 machine.json 時只處理桌面版，不影響結束碼。
-            每個檔案寫入前各備份一份到 .local\ai-sessions\backups\<時間戳>\（桌面版為 desktop\config.toml，帳號為 accounts\<帳號名稱>\config.toml）並附 manifest.txt（備份根目錄可用 -BackupRoot 指定）。
+            每個檔案寫入前各備份一份到 .local\ai-sessions\backups\<時間戳>\（桌面版為 desktop\config.toml，帳號為 accounts\<帳號名稱>\config.toml，machine.json 為 machine\machine.json）並附 manifest.txt（備份根目錄可用 -BackupRoot 指定）；machine.json 不存在而建立新檔時沒有原檔可備份。
             取代檔案前會確認原檔自讀取後未被改動，改動過就不寫入並回報；設定檔是符號連結時寫入連結指向的實際檔案。
-            -MachineConfigPath 指定帳號登記檔，預設為本 repo 的 .local\machine.json。
+            -MachineConfigPath 指定 machine.json（帳號登記與 mcp_commands），預設為本腳本所在 checkout 的 .local\machine.json；agy 入口讀的是主 checkout 的那一份，在連結的 worktree 執行時以 -MachineConfigPath 指向主 checkout 的檔案。
 -Check      唯讀檢查，回報所選項目是否已登記，不寫入任何檔案；沒有指定項目時檢查全部四項。infra-lab 另檢查 WSL 是否存在，缺少時結束碼非零。
-            FlaUI 另檢查每個派工帳號的 command 是否與桌面版相同，不同時指出帳號名稱並使結束碼非零，並檢查 Claude Code 使用者層的 flaui-mcp 是否登記為同一個路徑。
+            FlaUI 另檢查每個派工帳號的 command 是否與桌面版相同，不同時指出帳號名稱並使結束碼非零，並檢查 Claude Code 使用者層的 flaui-mcp 與 machine.json 的 mcp_commands.flaui-mcp 是否登記為同一個路徑（缺少或不同時結束碼非零）。
             mcp-lab 服務未啟動與 FlaUI.Mcp 執行檔不存在只在備註提示，不影響結束碼。
 -WhatIf     預演，不寫入任何東西。
 
@@ -81,7 +84,7 @@ if ($targets.Count -eq 0) {
 
   -McpLab      登記 mcp-lab 的 11 個伺服器到 Claude Code 使用者層
   -InfraLab    登記 infra-lab 到 Claude Code 使用者層（首次需要 -InfraLabDistro 與 -InfraLabWslRepo）
-  -FlaUI       把 FlaUI.Mcp 的執行檔路徑寫入 Codex 桌面版設定檔與各派工帳號的設定檔，並登記到 Claude Code 使用者層（預設 %LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe，可用 -FlaUIPath 指定）
+  -FlaUI       把 FlaUI.Mcp 的執行檔路徑寫入 Codex 桌面版設定檔與各派工帳號的設定檔，登記到 Claude Code 使用者層，並寫入 machine.json 的 mcp_commands.flaui-mcp 供 agy 使用（預設 %LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe，可用 -FlaUIPath 指定）
   -Playwright  登記 Playwright MCP 到 Claude Code 使用者層（輸出目錄預設為 %LOCALAPPDATA%\ai-agents\playwright-mcp，可用 -PlaywrightOutputDir 指定）
   -Check       唯讀檢查所選項目是否已登記；沒有指定項目時檢查全部四項
   -WhatIf      預演，不寫入任何東西

@@ -98,7 +98,20 @@ if (-not $Check -and !(Test-Path $gitGlobalExcludes)) {
 $claudeDir = "$env:USERPROFILE\.claude"
 $codexDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { "$env:USERPROFILE\.codex" }
 $agentsDir = "$env:USERPROFILE\.agents"
-foreach ($dir in @($claudeDir, $codexDir, $agentsDir)) {
+# Antigravity（agy）：只在本機已安裝時才把它的全域設定連結與父目錄納入；未安裝時不建立 ~\.gemini 下任何目錄。
+# 安裝判定：PATH 上有 agy，或預設安裝位置 %LOCALAPPDATA%\agy\bin\agy.exe 存在。
+$agyExecutable = $null
+$agyCommand = Get-Command agy -ErrorAction SilentlyContinue
+if ($null -ne $agyCommand) { $agyExecutable = [string]$agyCommand.Source }
+if ([string]::IsNullOrWhiteSpace($agyExecutable) -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    $agyDefaultPath = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
+    if (Test-Path -LiteralPath $agyDefaultPath -PathType Leaf) { $agyExecutable = $agyDefaultPath }
+}
+$agyInstalled = -not [string]::IsNullOrWhiteSpace($agyExecutable)
+$agyConfigDir = "$env:USERPROFILE\.gemini\config"
+$toolDirectories = @($claudeDir, $codexDir, $agentsDir)
+if ($agyInstalled) { $toolDirectories += $agyConfigDir }
+foreach ($dir in $toolDirectories) {
     if (-not $Check -and !(Test-Path $dir)) { New-Item $dir -ItemType Directory -Force | Out-Null }
 }
 
@@ -112,6 +125,12 @@ $desired = @(
     @{ Link = "$codexDir\agents";     Source = "agents\codex" }
     @{ Link = "$agentsDir\skills";    Source = "skills" }
 )
+# agy 全域規則：~\.gemini\config\AGENTS.md 以 headless 實測會載入為全域規則（只載入前 23936 位元組），已安裝 agy 時才納入。
+# 未納入的候選路徑 ~\.gemini\config\skills 與 ~\.gemini\antigravity-cli\skills：agy 已經透過 ~\.agents\skills 載入同一份 skill，
+# 再連一條沒有額外收益，同一 skill 經多條路徑存在時也只取其中一條；antigravity-cli\skills 目前為空目錄。
+if ($agyInstalled) {
+    $desired += @{ Link = "$agyConfigDir\AGENTS.md"; Source = "instructions.md" }
+}
 
 # 其餘預期狀態：執行模式與 -Check 都讀這幾個值，不另存第二份。
 $expectedHooksPath = '.githooks'
@@ -128,7 +147,7 @@ $sweepRoots = @(
     $codexDir
     $agentsDir
     "$env:USERPROFILE\.copilot"   # 已退役
-    "$env:USERPROFILE\.gemini"    # 已退役（含 antigravity 子目錄）
+    "$env:USERPROFILE\.gemini"    # agy 全域設定目錄（現役）；清掃只刪指向 .ai-agents 且來源已消失的斷鍊，不刪 agy 的一般設定檔
 )
 
 # 6. 建立符號連結：先刪後建，不覆蓋真實檔案
@@ -275,6 +294,8 @@ function Set-GitGlobalExcludesFile {
 
 # Claude Code 使用者層設定模組（Claude CLI 呼叫函式、官方外掛安裝、settings.json 合併；執行模式與 -Check 共用）：只定義函式，須在版本判斷之後載入。
 . (Join-Path $PSScriptRoot 'lib\claude-user-config.ps1')
+# agy 全域權限設定的唯讀檢查函式（執行模式的 agy 環境檢查與 -Check 共用）：只定義函式。
+. (Join-Path $PSScriptRoot 'lib\agy-settings.ps1')
 
 function Get-ClaudePluginSpec {
     param([string]$MarketplaceRoot)
@@ -310,6 +331,22 @@ function Get-BrokenConfigLink {
     return @($found)
 }
 
+# 殘留的舊 agy 設定連結：~\.gemini 深度 3 以內、目標含 \.antigravity-agents（不分大小寫，以分隔符為邊界）的重新分析點。
+# 只讀取，不刪除；執行模式印警告，-Check 回報 agy-legacy-link。
+function Get-AgyLegacyConfigLink {
+    param([string]$GeminiRoot)
+    if ([string]::IsNullOrWhiteSpace($GeminiRoot) -or -not (Test-Path -LiteralPath $GeminiRoot -PathType Container)) { return @() }
+    $found = Get-ChildItem -LiteralPath $GeminiRoot -Recurse -Depth 3 -Force -ErrorAction SilentlyContinue |
+    Where-Object {
+        if (-not ($_.Attributes -match 'ReparsePoint')) { return $false }
+        $t = if ($_.Target) { $_.Target } else { $_.LinkTarget }
+        $t = ($t -join '')
+        if ([string]::IsNullOrWhiteSpace($t)) { return $false }
+        $t -match '(?i)[\\/]\.antigravity-agents(?:[\\/]|$)'
+    }
+    return @($found)
+}
+
 # -Check：唯讀檢查，用上面的預期狀態比對現況後結束，不進入下方任何會改動系統的步驟。
 if ($Check) {
     # 共用模組（只定義函式）：須在版本判斷之後載入；執行模式在步驟 12 的檔位設定檔段才載入。
@@ -322,7 +359,10 @@ if ($Check) {
         ConfigRoot           = $configRoot
         MainInstructions     = $mainInstructions
         GitExcludesFile      = $gitGlobalExcludes
-        ToolDirectories      = @($claudeDir, $codexDir, $agentsDir)
+        ToolDirectories      = $toolDirectories
+        AgyExecutable        = $agyExecutable
+        AgySettingsPath      = [string](Get-AgySettingsPath -UserProfile $env:USERPROFILE).settings
+        AgyGeminiRoot        = "$env:USERPROFILE\.gemini"
         ClaudeDirectory      = $claudeDir
         Links                = $desired
         SweepRoots           = $sweepRoots
@@ -340,6 +380,13 @@ Write-Host "`n>>> 正在建立符號連結..." -ForegroundColor Cyan
 foreach ($entry in $desired) {
     $target = Join-Path $configRoot $entry.Source
     Set-SymbolicLink -LinkPath $entry.Link -TargetPath $target -Force:$Force
+}
+
+# 7b. 殘留的舊 agy 設定連結：只警告，不刪除
+$agyLegacyLinks = @(Get-AgyLegacyConfigLink -GeminiRoot "$env:USERPROFILE\.gemini")
+foreach ($legacy in $agyLegacyLinks) {
+    $legacyTarget = (@(if ($legacy.Target) { $legacy.Target } else { $legacy.LinkTarget }) -join '')
+    Write-Warning ("  ⚠️ 殘留的舊 agy 設定連結（指向 .antigravity-agents）：{0} → {1}；Setup 不會刪除，請確認後自行移除。" -f $legacy.FullName.Replace($env:USERPROFILE, '~'), $legacyTarget)
 }
 
 # 8. 清除斷鍊孤兒：只刪「指向 configRoot 但來源已不存在」者；仍能解析的連結保留
@@ -530,7 +577,7 @@ Write-Host "`n>>> 設定完成！詳細連結路徑如下：" -ForegroundColor G
 Write-Host "----------------------------------------------------------------"
 
 # 相容 PS 5.1 (.Target) 與 PS 7 (.LinkTarget)
-$allDirs = @($claudeDir, $codexDir, $agentsDir)
+$allDirs = $toolDirectories
 foreach ($dir in $allDirs) {
     Get-ChildItem -Path $dir -Force |
     Where-Object { $_.Attributes -match "ReparsePoint" } |
@@ -561,6 +608,56 @@ Write-Host "  - Claude Code settings.json 只套用共用範本（$configRootDis
 Write-Host "  - Codex 透過 ~/.codex/AGENTS.md 符號連結讀取（或以 CODEX_HOME 指定路徑）"
 Write-Host "  - Codex agents → $configRootDisplay/agents/codex/"
 Write-Host "  - Codex skills → ~/.agents/skills/"
+
+# 11b. Antigravity 執行環境檢查：不寫入任何檔案，不改變結束碼；找不到 agy 或有疑慮只警告。
+Write-Host "`n>>> 檢查 Antigravity（agy）執行環境..." -ForegroundColor Cyan
+if (-not $agyInstalled) {
+    Write-Warning "  ⚠️ 找不到 PATH 上的 agy，預設位置 %LOCALAPPDATA%\agy\bin\agy.exe 也不存在。"
+    Write-Host "  安裝方式請見官方文件 https://antigravity.google/docs/install/ ，安裝後在互動終端機執行 agy 完成登入。"
+    Write-Host "  參考 README.md「Antigravity 派工環境」。"
+}
+else {
+    # agy --version 以 10 秒為上限（已知可能卡住，見 antigravity-cli issue 318），逾時終止並警告。
+    $agyVersionText = $null
+    $agyVersionFailure = $null
+    try {
+        $agyStartInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $agyStartInfo.FileName = $agyExecutable
+        $agyStartInfo.Arguments = '--version'
+        $agyStartInfo.UseShellExecute = $false
+        $agyStartInfo.RedirectStandardOutput = $true
+        $agyStartInfo.RedirectStandardError = $true
+        $agyStartInfo.RedirectStandardInput = $true
+        $agyStartInfo.CreateNoWindow = $true
+        $agyProcess = [System.Diagnostics.Process]::Start($agyStartInfo)
+        try {
+            $agyProcess.StandardInput.Close()
+            $agyOutputTask = $agyProcess.StandardOutput.ReadToEndAsync()
+            $agyErrorTask = $agyProcess.StandardError.ReadToEndAsync()
+            if ($agyProcess.WaitForExit(10000)) {
+                $agyVersionText = ($agyOutputTask.Result + ' ' + $agyErrorTask.Result).Trim()
+                if ($agyProcess.ExitCode -ne 0) { $agyVersionFailure = "agy --version 執行失敗，結束碼：$($agyProcess.ExitCode)。輸出：$agyVersionText" }
+            }
+            else {
+                try { $agyProcess.Kill() } catch { }
+                $agyVersionFailure = 'agy --version 超過 10 秒沒有結束，已終止。'
+            }
+        }
+        finally { $agyProcess.Dispose() }
+    }
+    catch { $agyVersionFailure = "agy --version 無法執行：$($_.Exception.Message)" }
+    if ($null -ne $agyVersionFailure) { Write-Warning "  ⚠️ $agyVersionFailure" }
+    elseif (-not [regex]::Match($agyVersionText, '\d+\.\d+\.\d+').Success) { Write-Warning "  ⚠️ 無法從 agy --version 解析版本：$agyVersionText" }
+    else { Write-Host "  ✅ agy 可用：$agyVersionText" -ForegroundColor DarkGreen }
+
+    $agyPermission = Test-AgyPermissionSettings -SettingsPath ([string](Get-AgySettingsPath -UserProfile $env:USERPROFILE).settings)
+    if ($agyPermission.status -ceq 'ok') { Write-Host "  ✅ agy 全域權限設定沒有寫入類的 allow 規則。" -ForegroundColor DarkGreen }
+    elseif ($agyPermission.status -ceq 'unknown') { Write-Warning "  ⚠️ agy 權限設定檔無法解析，無法判定 allow 規則（Setup 不修改該檔案）。" }
+    else {
+        Write-Warning "  ⚠️ agy 全域權限設定含寫入類或無法辨識的 allow 規則，派工入口會拒絕執行（Setup 不修改該檔案）："
+        foreach ($finding in @($agyPermission.findings)) { Write-Host ("    - {0}：{1}（{2}）" -f $finding.file.Replace($env:USERPROFILE, '~'), $finding.rule, $finding.reason) }
+    }
+}
 
 # 12. Codex 執行環境檢查
 Write-Host "`n>>> 檢查 Codex 執行環境..." -ForegroundColor Cyan

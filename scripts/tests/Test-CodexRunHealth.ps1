@@ -267,6 +267,8 @@ try {
     $hostPath = [Environment]::ProcessPath
     $registryFallback = @('gpt-5.6-terra')
     $primaryModel = 'gpt-6.2-sol'
+    # agy 執行者排在 Codex 之前，本案例只驗證 Codex 帳號健康的判定，選派入口改讀不含 antigravity 節點的登錄表。
+    $codexOnlyRegistry = New-CodexOnlyRegistry -Name 'consistency-registry'
     $makeConsistencyFixture = {
         param([string]$Name, [object[]]$Spec)
 
@@ -305,7 +307,7 @@ try {
             $fixture = & $makeConsistencyFixture ('consistency-' + $scenario.Name) $scenario.Spec
             $selection = Get-RunAccountCandidate -Profile 'review' -MachineConfigPath $fixture.Machine -FallbackModel $registryFallback -NowUtc $now
             $entryUsable = @($selection.candidates | Where-Object { -not [bool]$_.health_override }).Count -gt 0
-            $output = & $hostPath -NoProfile -File $selectorScript -Type review -ImplementerFamily claude -MachineConfigPath $fixture.Machine -NowUtc $nowText 2>$null
+            $output = & $hostPath -NoProfile -File $selectorScript -Type review -ImplementerFamily claude -RegistryPath $codexOnlyRegistry -MachineConfigPath $fixture.Machine -NowUtc $nowText 2>$null
             $document = (@($output | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json
             $selectorUsable = [string]$document.executor.platform -ceq 'codex'
             Assert-Equal $scenario.Usable $entryUsable ($scenario.Name + ' 派工入口的判定')

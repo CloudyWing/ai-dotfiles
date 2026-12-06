@@ -623,7 +623,7 @@ function Get-RunFallbackSelection {
         $selectorPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'Select-DispatchExecutor.ps1'
         if (-not [IO.File]::Exists($selectorPath)) { throw ('找不到選派入口：' + $selectorPath) }
         $hostPath = (Get-Process -Id $PID).Path
-        # 經本入口的 test 只做 MCP 臨場操作（瀏覽器、桌面）。Codex 離線時帶 browse 標籤使選派入口選出 Sonnet（Sonnet 同時具 browse 與 desktop-control），由 Sonnet 以 MCP 工具承接。
+        # 經本入口的 test 只做 MCP 臨場操作（瀏覽器、桌面）。Codex 離線時帶 browse 標籤使選派入口改選 agy-test，agy-test 也不可用時選出 Sonnet（Sonnet 同時具 browse 與 desktop-control），由選出者以 MCP 工具承接。
         # 不含瀏覽器或桌面操作的測試（build-test）本來就不走本入口，由呼叫端以標籤選到 Claude 執行者。
         $selectorArguments = @('-Type', $TaskType, '-ImplementerFamily', 'claude', '-Offline', $UnavailableExecutorId)
         if ($TaskType -ceq 'test') { $selectorArguments += @('-Tags', 'browse') }

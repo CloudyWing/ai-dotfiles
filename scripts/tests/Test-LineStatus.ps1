@@ -508,6 +508,76 @@ exit 0
         $numbers = @((ConvertTo-CountOrNull -Value 3), (ConvertTo-CountOrNull -Value 3.5), (ConvertTo-CountOrNull -Value 1e30), (ConvertTo-CountOrNull -Value -1), (ConvertTo-CountOrNull -Value '3'), (ConvertTo-CountOrNull -Value $true), (ConvertTo-CountOrNull -Value ([DateTime]::UtcNow)), (ConvertTo-CountOrNull -Value 0 -Minimum 1))
         ($numbers[0] -eq 3) -and (@($numbers | Select-Object -Skip 1 | Where-Object { $null -ne $_ }).Count -eq 0) -and $null -eq (ConvertTo-NumberOrNull -Value ([double]::NaN))
     }
+    # Antigravity 執行者的紀錄（executor_platform 為 antigravity、帳號名 agy、沒有事件檔）沿用同一組彙整，不報錯也不被略過；沒有事件檔時活動時間取紀錄檔的寫入時間。
+    $dispatchAgy = Join-Path $tempRoot 'dispatch-agy'
+    New-RunFixture -Root $dispatchAgy -Line 'line-agy' -RunKey 'agy-ok' -Fields @{ executor_platform = 'antigravity'; account = @{ name = 'agy' }; model = 'gemini-4-neon'; ended_utc = '2026-11-16T11:10:00.0000000Z'; duration_seconds = 42.2; result = 'success'; report = @{ exists = $true; bytes = 10 } } -RecordUtc $dispatchNow.AddMinutes(-50)
+    New-RunFixture -Root $dispatchAgy -Line 'line-agy' -RunKey 'agy-running' -Fields @{ executor_platform = 'antigravity'; account = @{ name = 'agy' }; model = 'gemini-4-neon'; started_utc = '2026-11-16T11:58:00.0000000Z' } -RecordUtc $dispatchNow.AddSeconds(-30)
+    $agySummary = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyKey = @{}
+    foreach ($item in @($agySummary.runs)) { $agyKey[$item.RunKey] = $item }
+    Test-Case D20 { $null -eq $agySummary.error -and $agySummary.totalCount -eq 2 -and $agyKey['agy-ok'].State -eq 'ended' -and $agyKey['agy-ok'].Result -eq 'success' -and $agyKey['agy-ok'].Account -eq 'agy' -and $agyKey['agy-ok'].Model -eq 'gemini-4-neon' -and $agyKey['agy-running'].State -eq 'running' -and $null -eq $agyKey['agy-running'].LastEventUtc -and @($agySummary.warnings).Count -eq 0 }
+    # Antigravity 健康記錄（agy-health.json，與 machine.json 同目錄）併入 accounts，Platform 為 antigravity。
+    function New-AgyHealthDir {
+        param([string]$Name, [object[]]$Entries, [string]$RawText)
+        $dir = Join-Path $tempRoot $Name
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $text = if ([string]::IsNullOrEmpty($RawText)) { @{ schema = 'ai-agents.agy-health.v1'; entries = @($Entries) } | ConvertTo-Json -Depth 5 } else { $RawText }
+        [IO.File]::WriteAllText((Join-Path $dir 'agy-health.json'), $text, $noBom)
+        return $dir
+    }
+    $agyHealthEntries = @(
+        # 到期最晚的記錄（15:30）放在第二筆，移除依到期時間排序時 D21 會取到第一筆而失敗。
+        @{ reason_code = 'usage-limit'; executor_id = 'agy-neon'; model = $null; recorded_at_utc = '2026-11-16T09:00:00Z'; expires_at_utc = '2026-11-16T14:00:00Z'; expires_basis = 'default' },
+        @{ reason_code = 'usage-limit'; executor_id = 'agy-neon'; model = $null; recorded_at_utc = '2026-11-16T10:00:00Z'; expires_at_utc = '2026-11-16T15:30:00Z'; expires_basis = 'reset-time' },
+        @{ reason_code = 'usage-limit'; executor_id = 'agy-neon'; model = $null; recorded_at_utc = '2026-11-15T09:00:00Z'; expires_at_utc = '2026-11-16T11:00:00Z'; expires_basis = 'default' },
+        @{ reason_code = 'model-not-supported'; executor_id = 'agy-neon'; model = 'gemini-4-neon'; recorded_at_utc = '2026-11-16T00:00:00Z'; expires_at_utc = '2026-11-17T00:00:00Z'; expires_basis = 'default' },
+        @{ reason_code = 'model-not-supported'; executor_id = 'agy-old'; model = 'gemini-old'; recorded_at_utc = '2026-11-14T00:00:00Z'; expires_at_utc = '2026-11-15T00:00:00Z'; expires_basis = 'default' }
+    )
+    $agyDirFull = New-AgyHealthDir -Name 'agy-health-full' -Entries $agyHealthEntries
+    $agyFull = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyDirFull -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyFullItem = @($agyFull.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+    Test-Case D21 { $agyFullItem.Count -eq 1 -and $agyFullItem[0].Name -eq 'agy' -and $agyFullItem[0].UsageLimitUntilUtc -eq '2026-11-16T15:30:00Z' -and $agyFullItem[0].UsageLimitBasis -eq 'server-reset' -and @($agyFullItem[0].Unsupported).Count -eq 1 -and $agyFullItem[0].Unsupported[0].Model -eq 'gemini-4-neon' -and $agyFullItem[0].Unsupported[0].Profile -eq 'agy-neon' -and $agyFullItem[0].LastResult -eq 'success' -and @($agyFull.warnings).Count -eq 0 }
+    Test-Case D21b { @($agyFull.accounts | Where-Object { $_.Platform -eq 'codex' }).Count -eq 1 -and @($agyFull.accounts)[0].Name -eq 'acct-a' -and @($agyFull.accounts)[0].Platform -eq 'codex' }
+    $agyDirDefault = New-AgyHealthDir -Name 'agy-health-default' -Entries @($agyHealthEntries[0])
+    $agyDefault = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirDefault -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D22 { $agyDefault.accounts[0].Name -eq 'agy' -and $agyDefault.accounts[0].UsageLimitUntilUtc -eq '2026-11-16T14:00:00Z' -and $agyDefault.accounts[0].UsageLimitBasis -eq 'default' -and @($agyDefault.accounts[0].Unsupported).Count -eq 0 }
+    $agyDirExpired = New-AgyHealthDir -Name 'agy-health-expired' -Entries @($agyHealthEntries[2], $agyHealthEntries[4])
+    $agyExpired = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirExpired -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D23 { @($agyExpired.accounts).Count -eq 1 -and $null -eq $agyExpired.accounts[0].UsageLimitUntilUtc -and $null -eq $agyExpired.accounts[0].UsageLimitBasis -and @($agyExpired.accounts[0].Unsupported).Count -eq 0 -and @($agyExpired.warnings).Count -eq 0 }
+    $agyDirInvalid = New-AgyHealthDir -Name 'agy-health-invalid' -RawText '{ not json'
+    $agyInvalid = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirInvalid -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D24 { $null -eq $agyInvalid.error -and @($agyInvalid.warnings) -contains 'Antigravity 狀態檔無法讀取，未顯示額度用完與不支援的 model' -and @($agyInvalid.accounts).Count -eq 1 -and $agyInvalid.accounts[0].Platform -eq 'antigravity' -and $null -eq $agyInvalid.accounts[0].UsageLimitUntilUtc -and @($agyInvalid.accounts[0].Unsupported).Count -eq 0 -and $agyInvalid.accounts[0].LastResult -eq 'success' }
+    $agyEmptyDir = Join-Path $tempRoot 'agy-health-none'
+    New-Item -ItemType Directory -Force -Path $agyEmptyDir | Out-Null
+    $agyAbsent = Get-DispatchSummary -Roots @($dispatchMain) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D25 { @($agyAbsent.accounts).Count -eq 1 -and @($agyAbsent.accounts | Where-Object { $_.Platform -eq 'antigravity' -or $_.Name -eq 'agy' }).Count -eq 0 -and @($agyAbsent.warnings).Count -eq 0 }
+    $agyRunsOnly = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D26 { @($agyRunsOnly.accounts).Count -eq 1 -and $agyRunsOnly.accounts[0].Platform -eq 'antigravity' -and $agyRunsOnly.accounts[0].LastResult -eq 'success' -and $agyRunsOnly.accounts[0].LastEndedUtc -eq '2026-11-16T11:10:00Z' -and $null -eq $agyRunsOnly.accounts[0].UsageLimitUntilUtc -and @($agyRunsOnly.warnings).Count -eq 0 }
+    $agyNoDir = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyHealthOnly = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirFull -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D27 { @($agyNoDir.accounts).Count -eq 1 -and $null -eq $agyNoDir.accounts[0].UsageLimitUntilUtc -and @($agyHealthOnly.accounts).Count -eq 1 -and $agyHealthOnly.accounts[0].Platform -eq 'antigravity' -and $null -eq $agyHealthOnly.accounts[0].LastResult -and $agyHealthOnly.accounts[0].UsageLimitBasis -eq 'server-reset' }
+    # 端到端使用實際時鐘，記錄的到期時間取遠未來。
+    $agyJsonEntries = @(
+        @{ reason_code = 'usage-limit'; executor_id = 'agy-neon'; model = $null; recorded_at_utc = '2026-11-16T10:00:00Z'; expires_at_utc = '2099-01-01T00:00:00Z'; expires_basis = 'reset-time' },
+        @{ reason_code = 'model-not-supported'; executor_id = 'agy-neon'; model = 'gemini-4-neon'; recorded_at_utc = '2026-11-16T00:00:00Z'; expires_at_utc = '2099-01-01T00:00:00Z'; expires_basis = 'default' }
+    )
+    $agyJsonDir = New-AgyHealthDir -Name 'agy-health-json' -Entries $agyJsonEntries
+    [IO.File]::WriteAllText((Join-Path $agyJsonDir 'machine.json'), (@{ codex_accounts = @(@{ name = 'acct-a'; codex_home = 'C:\x' }) } | ConvertTo-Json -Depth 4), $noBom)
+    $rawAgy = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $dispatchAgy -MachineConfigPath (Join-Path $agyJsonDir 'machine.json') -SkipQuota -AsJson
+    $codeAgy = $LASTEXITCODE
+    $agyJson = ($rawAgy -join "`n") | ConvertFrom-Json
+    $agyJsonItem = @($agyJson.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+    Test-Case D28 { $codeAgy -eq 0 -and ($rawAgy -join '') -notmatch '[^\u0000-\u007f]' -and @($agyJson.dispatch.accounts).Count -eq 2 -and $agyJson.dispatch.accounts[0].Platform -eq 'codex' -and $agyJsonItem.Count -eq 1 -and $agyJsonItem[0].Name -eq 'agy' -and $agyJsonItem[0].UsageLimitBasis -eq 'server-reset' -and @($agyJsonItem[0].Unsupported).Count -eq 1 }
+    # Codex 帳號名剛好是 agy 時，不因其執行紀錄產生 Antigravity 項目，兩者的最近結果也不互相污染（缺少 executor_platform 的舊紀錄視為 Codex）。
+    $dispatchClash = Join-Path $tempRoot 'dispatch-clash'
+    New-RunFixture -Root $dispatchClash -Line 'line-clash' -RunKey 'codex-named-agy' -Fields @{ account = @{ name = 'agy'; codex_home = 'C:\x' }; ended_utc = '2026-11-16T11:05:00.0000000Z'; result = 'failed'; failure_reason = 'timeout' } -RecordUtc $dispatchNow.AddMinutes(-55)
+    $clashCodexOnly = Get-DispatchSummary -Roots @($dispatchClash) -AccountNames @('agy') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D29 { @($clashCodexOnly.accounts).Count -eq 1 -and $clashCodexOnly.accounts[0].Platform -eq 'codex' -and $clashCodexOnly.accounts[0].Name -eq 'agy' -and $clashCodexOnly.accounts[0].LastResult -eq 'failed' -and $clashCodexOnly.accounts[0].LastFailureReason -eq 'timeout' -and @($clashCodexOnly.runs | Where-Object { $_.RunKey -eq 'codex-named-agy' })[0].ExecutorPlatform -eq 'codex' }
+    New-RunFixture -Root $dispatchClash -Line 'line-clash' -RunKey 'agy-real' -Fields @{ executor_platform = 'antigravity'; account = @{ name = 'agy' }; ended_utc = '2026-11-16T11:30:00.0000000Z'; result = 'success' } -RecordUtc $dispatchNow.AddMinutes(-30)
+    $clashBoth = Get-DispatchSummary -Roots @($dispatchClash) -AccountNames @('agy') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
+    $clashCodexItem = @($clashBoth.accounts | Where-Object { $_.Platform -eq 'codex' })
+    $clashAgyItem = @($clashBoth.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+    Test-Case D30 { $clashCodexItem.Count -eq 1 -and $clashAgyItem.Count -eq 1 -and $clashCodexItem[0].LastResult -eq 'failed' -and $clashCodexItem[0].LastFailureReason -eq 'timeout' -and $clashAgyItem[0].LastResult -eq 'success' -and $null -eq $clashAgyItem[0].LastFailureReason -and @($clashBoth.runs | Where-Object { $_.RunKey -eq 'agy-real' })[0].ExecutorPlatform -eq 'antigravity' }
     Test-Case C31 { $script:failed -eq 0 }
 }
 catch {

@@ -41,6 +41,12 @@ function Invoke-ClaudeCli {
     return (& $script:CliHandler $Arguments)
 }
 
+# 替身：模擬 PowerShell 7.0、7.1 沒有 System.Text.Json.Nodes 的環境（預設為可用，與真實行為相同）。
+$script:NodesAvailable = $true
+function Test-MachineJsonNodesAvailable {
+    return $script:NodesAvailable
+}
+
 function Get-WslStatus {
     param([string]$WslPath)
     $script:WslCalls++
@@ -78,6 +84,7 @@ function Reset-Stubs {
     $script:CliHandler = { param($Arguments) [pscustomobject]@{ ExitCode = 0; Output = '' } }
     $script:WslStatus = 'ok'
     $script:WslCalls = 0
+    $script:NodesAvailable = $true
 }
 
 function New-TestDirectory {
@@ -494,7 +501,7 @@ try {
         $runDirectory = $runDirectories[0].FullName
         $manifest = @(Get-Content -LiteralPath (Join-Path $runDirectory 'manifest.txt'))
         $runDirectories.Count -eq 1 -and (Get-TestBytesHex (Join-Path $runDirectory 'desktop\config.toml')) -ceq $before.desktop -and (Get-TestBytesHex (Join-Path $runDirectory 'accounts\acct-a\config.toml')) -ceq $before.a -and
-        (Get-TestBytesHex (Join-Path $runDirectory 'accounts\acct-b\config.toml')) -ceq $before.b -and $manifest.Count -eq 3 -and @($manifest | Where-Object { $_.Contains($codex.Config) }).Count -eq 1 -and
+        (Get-TestBytesHex (Join-Path $runDirectory 'accounts\acct-b\config.toml')) -ceq $before.b -and $manifest.Count -eq 4 -and (Test-Path -LiteralPath (Join-Path $runDirectory 'machine\machine.json')) -and @($manifest | Where-Object { $_.Contains($codex.Config) }).Count -eq 1 -and
         @($manifest | Where-Object { $_.Contains((Get-AccountConfigPath -Fixture $accounts -Name 'acct-a')) }).Count -eq 1 -and $captured.Result[0].FlaUIResult.BackupPath -ceq (Join-Path $runDirectory 'desktop\config.toml')
     }
     Test-Case 'AC03 帳號 config.toml 不存在時略過該帳號並回報（不建立檔案），其餘帳號照常更新；問題數為 1' {
@@ -556,14 +563,14 @@ try {
         $second = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath (Join-Path (New-TestDirectory) 'none.json') -CodexConfigPath $noExecutable.Config -FlaUIPath (Join-Path $noExecutable.Directory 'none.exe') -BackupRoot $accounts.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $accounts.Machine }
         $first.Result[0].Problems -eq 1 -and $second.Result[0].Problems -eq 1 -and @($first.Result[0].AccountResults).Count -eq 0 -and @($second.Result[0].AccountResults).Count -eq 0 -and (Get-FileSnapshot -Directory $accounts.Root) -ceq $snapshot
     }
-    Test-Case 'AC08 帳號登記檔不合法時桌面版照常處理，帳號全部略過並回報，問題數為 1' {
+    Test-Case 'AC08 帳號登記檔不合法時桌面版照常處理，帳號全部略過並回報，machine.json 同樣不寫入並回報，問題數為 2（帳號一、machine.json 一）' {
         Reset-Stubs
         $codex = New-CodexFixture -Text $baseConfig
         $directory = New-TestDirectory
         $bad = Join-Path $directory 'machine.json'
         [IO.File]::WriteAllText($bad, '{ not json', $utf8)
         $captured = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath (Join-Path $directory 'none.json') -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $codex.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $bad }
-        $null -eq $captured.Error -and $captured.Result[0].FlaUIResult.Status -eq 'added' -and $captured.Result[0].Problems -eq 1 -and @($captured.Result[0].AccountResults).Count -eq 0 -and (($captured.Warnings -join "`n") -match '派工帳號登記無法讀取')
+        $null -eq $captured.Error -and $captured.Result[0].FlaUIResult.Status -eq 'added' -and $captured.Result[0].Problems -eq 2 -and $captured.Result[0].MachineResult.Status -eq 'blocked' -and @($captured.Result[0].AccountResults).Count -eq 0 -and (($captured.Warnings -join "`n") -match '派工帳號登記無法讀取') -and (($captured.Warnings -join "`n") -match 'machine\.json 沒有寫入')
     }
     Test-Case 'AC09 帳號的 config.toml 在讀取之後被改動時不寫該帳號（回報 changed，改動後的內容保留），其餘帳號與桌面版照常寫入，問題數為 1' {
         Reset-Stubs
@@ -601,7 +608,7 @@ try {
         $hash = Get-TestBytesHex $configA
         $captured = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath (Join-Path (New-TestDirectory) 'none.json') -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $accounts.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $accounts.Machine }
         $direct = Set-FlaUIMcpAccountCommand -AccountName 'acct-a' -AccountHome $accounts.Homes['acct-a'] -ExecutablePath $codex.Executable -SourceConfigPath (Join-Path (New-TestDirectory) 'none.toml') -BackupRoot $accounts.Backups -BackupContext (New-ConfigBackupContext)
-        $captured.Result[0].FlaUIResult.Status -eq 'blocked' -and @($captured.Result[0].AccountResults).Count -eq 0 -and $direct.Status -eq 'blocked' -and $direct.Message.Contains('沒有 [mcp_servers.flaui-mcp] 的 command') -and (Get-TestBytesHex $configA) -ceq $hash -and -not (Test-Path -LiteralPath $accounts.Backups)
+        $captured.Result[0].FlaUIResult.Status -eq 'blocked' -and @($captured.Result[0].AccountResults).Count -eq 0 -and $direct.Status -eq 'blocked' -and $direct.Message.Contains('沒有 [mcp_servers.flaui-mcp] 的 command') -and (Get-TestBytesHex $configA) -ceq $hash -and @(Get-ChildItem -LiteralPath $accounts.Backups -Recurse -File | Where-Object { $_.Name -ne 'manifest.txt' } | ForEach-Object { $_.FullName.Substring($accounts.Backups.Length) -replace '^\\[^\\]+\\', '' }).Count -eq 1 -and (Test-Path -LiteralPath (Join-Path @(Get-ChildItem -LiteralPath $accounts.Backups -Directory)[0].FullName 'machine\machine.json'))
     }
 
     Test-Case 'AC12 0 位元組的 config.toml（桌面版與帳號）可備份並追加項目，不以難懂的繫結錯誤失敗；帳號的結果與 Set-CodexMcpAccountConfig 對空檔的結果位元組相同' {
@@ -864,13 +871,19 @@ try {
         $matching = $accountPresentConfig.Replace('X:\old\FlaUI.Mcp.exe', $codex.Executable)
         $consistent = New-AccountFixture -Config @{ 'acct-a' = $matching; 'acct-b' = $matching }
         $inconsistent = New-AccountFixture -Config @{ 'acct-a' = $matching; 'acct-b' = $accountPresentConfig }
+        # machine.json 的 mcp_commands.flaui-mcp 也已是指定路徑，這個案例只比對帳號與桌面版。
+        foreach ($fixture in @($consistent, $inconsistent)) {
+            $document = ConvertFrom-Json -InputObject (Get-FileText -Path $fixture.Machine) -AsHashtable
+            $document['mcp_commands'] = [ordered]@{ 'flaui-mcp' = $codex.Executable }
+            [IO.File]::WriteAllText($fixture.Machine, (ConvertTo-Json -InputObject $document -Depth 8), $utf8)
+        }
         $claudeRegistered = New-UserMcpFile -FlaUICommand $codex.Executable
         $snapshot = (Get-FileSnapshot -Directory $consistent.Root) + (Get-FileSnapshot -Directory $inconsistent.Root) + (Get-FileSnapshot -Directory (Split-Path -Parent $codex.Directory))
         $ok = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $consistent.Machine }
         $bad = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $inconsistent.Machine }
         $badText = $bad.Info -join "`n"
         $okText = $ok.Info -join "`n"
-        $ok.Result[0] -eq 0 -and $okText -match '統計：共 4 項，符合 4、其他 0' -and $bad.Result[0] -eq 1 -and $badText -match '\[內容不符\] flaui-mcp（派工帳號 acct-b）' -and $badText -match 'X:\\old\\FlaUI\.Mcp\.exe' -and $badText -notmatch '\[內容不符\] flaui-mcp（派工帳號 acct-a）' -and
+        $ok.Result[0] -eq 0 -and $okText -match '統計：共 5 項，符合 5、其他 0' -and $bad.Result[0] -eq 1 -and $badText -match '\[內容不符\] flaui-mcp（派工帳號 acct-b）' -and $badText -match 'X:\\old\\FlaUI\.Mcp\.exe' -and $badText -notmatch '\[內容不符\] flaui-mcp（派工帳號 acct-a）' -and
         ((Get-FileSnapshot -Directory $consistent.Root) + (Get-FileSnapshot -Directory $inconsistent.Root) + (Get-FileSnapshot -Directory (Split-Path -Parent $codex.Directory))) -ceq $snapshot
     }
     Test-Case 'CK08 帳號缺少 config.toml、沒有 flaui-mcp 表、表沒有 command 為缺少；寫法無法確定為無法判定；桌面版沒有可比對的 command 時各帳號為無法判定；結束碼皆為 1' {
@@ -888,7 +901,7 @@ try {
         $captured.Result[0] -eq 1 -and $text -match '\[缺少\] flaui-mcp（派工帳號 acct-a）' -and $text -match '\[缺少\] flaui-mcp（派工帳號 acct-b）' -and $text -match '\[缺少\] flaui-mcp（派工帳號 acct-c）' -and $text -match '\[無法判定\] flaui-mcp（派工帳號 acct-d）' -and
         $undetermined.Result[0] -eq 1 -and @([regex]::Matches(($undetermined.Info -join "`n"), '\[無法判定\] flaui-mcp（派工帳號')).Count -eq 4
     }
-    Test-Case 'CK09 沒有登記帳號時只檢查桌面版並在備註說明，結束碼不受影響；登記檔不合法時為無法判定（結束碼 1）' {
+    Test-Case 'CK09 沒有登記帳號時只檢查桌面版並在備註說明（帳號部分不影響結束碼；machine.json 不存在時其 mcp_commands.flaui-mcp 為缺少，結束碼 1）；未提供 -MachineConfigPath 時結束碼 0；登記檔不合法時為無法判定（結束碼 1）' {
         Reset-Stubs
         $codex = New-ConsistentCodex
         $directory = New-TestDirectory
@@ -898,7 +911,282 @@ try {
         $none = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath (Join-Path $directory 'none.json') }
         $omitted = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' }
         $invalid = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath (Join-Path $directory 'none.json') -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $bad }
-        $none.Result[0] -eq 0 -and (($none.Info -join "`n") -match '備註：沒有登記的派工帳號') -and $omitted.Result[0] -eq 0 -and $invalid.Result[0] -eq 1 -and (($invalid.Info -join "`n") -match '\[無法判定\] flaui-mcp（派工帳號）')
+        $none.Result[0] -eq 1 -and (($none.Info -join "`n") -match '備註：沒有登記的派工帳號') -and (($none.Info -join "`n") -match '\[缺少\] flaui-mcp（machine\.json）') -and $omitted.Result[0] -eq 0 -and $invalid.Result[0] -eq 1 -and (($invalid.Info -join "`n") -match '\[無法判定\] flaui-mcp（派工帳號）')
+    }
+
+    # ---- FlaUI：machine.json 的 mcp_commands.flaui-mcp（agy 入口讀取的位置） ----
+    function New-MachineJsonFile {
+        # 寫出 machine.json 夾具，位元組由測試指定（BOM、換行）。回傳 machine.json 與備份根目錄。
+        param([Parameter(Mandatory)][string]$Text, [switch]$Bom)
+        $directory = New-TestDirectory
+        $path = Join-Path $directory 'machine.json'
+        [byte[]]$bytes = $utf8.GetBytes($Text)
+        if ($Bom) { $bytes = [byte[]](0xEF, 0xBB, 0xBF) + $bytes }
+        [IO.File]::WriteAllBytes($path, $bytes)
+        return [pscustomobject]@{ Path = $path; Directory = $directory; Backups = (Join-Path $directory 'backups') }
+    }
+    function Get-MachineJson {
+        param([string]$Path)
+        return (ConvertFrom-Json -InputObject (Get-FileText -Path $Path))
+    }
+    $machineCrlf = (@('{', '  "schema": "ai-agents.machine.v1",', '  "machine_id": "home",', '  "ts": "2026-12-01T00:00:00Z",', '  "codex_accounts": [', '    {', '      "name": "a-b",', '      "codex_home": "X:\\homes\\a"', '    }', '  ],', '  "extra": [1, {"k": "中文"}]', '}') -join $crlf) + $crlf
+    Test-Case 'MJ01 machine.json 不存在時建立只含 schema 與 mcp_commands 的新檔（含所在目錄），沒有備份、沒有暫存檔；重跑為 unchanged' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $path = Join-Path (Join-Path (New-TestDirectory) 'nested') 'machine.json'
+        $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $path -ExecutablePath $codex.Executable -BackupRoot $codex.Backups
+        $json = Get-MachineJson -Path $path
+        $bytes = [IO.File]::ReadAllBytes($path)
+        $again = Set-FlaUIMachineMcpCommand -MachineConfigPath $path -ExecutablePath $codex.Executable -BackupRoot $codex.Backups
+        Assert-True ($result.Status -ceq 'added' -and $null -eq $result.BackupPath) "Status=$($result.Status)"
+        Assert-True (@($json.PSObject.Properties.Name) -join ',' -ceq 'schema,mcp_commands') '只含 schema 與 mcp_commands'
+        Assert-True ($json.schema -ceq 'ai-agents.machine.v1' -and $json.mcp_commands.'flaui-mcp' -ceq $codex.Executable) '內容'
+        Assert-True ($bytes[0] -ne 0xEF) '新檔沒有 BOM'
+        Assert-True (-not (Test-Path -LiteralPath $codex.Backups) -and @(Get-ChildItem -LiteralPath (Split-Path -Parent $path) -Filter '*.tmp-*').Count -eq 0) '沒有備份與暫存檔'
+        $again.Status -ceq 'unchanged'
+    }
+    Test-Case 'MJ02 新增鍵時其他內容與鍵的順序、BOM、CRLF、檔尾換行、中文與類日期字串都不變；備份是寫入前的位元組' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $fixture = New-MachineJsonFile -Text $machineCrlf -Bom
+        $original = [IO.File]::ReadAllBytes($fixture.Path)
+        $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+        $text = Get-FileText -Path $fixture.Path
+        $bytes = [IO.File]::ReadAllBytes($fixture.Path)
+        $json = Get-MachineJson -Path $fixture.Path
+        Assert-True ($result.Status -ceq 'added') "Status=$($result.Status)"
+        Assert-True (@($json.PSObject.Properties.Name) -join ',' -ceq 'schema,machine_id,ts,codex_accounts,extra,mcp_commands') '鍵的順序'
+        Assert-True ($text.Contains('"ts": "2026-12-01T00:00:00Z"') -and $json.codex_accounts[0].codex_home -ceq 'X:\homes\a' -and $text.Contains('中文')) '既有值不變（類日期字串以原文比對，ConvertFrom-Json 會把它轉成 DateTime）'
+        Assert-True ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) '保留 BOM'
+        Assert-True ($text.EndsWith($crlf) -and -not [regex]::IsMatch($text, '(?<!\r)\n')) '保留 CRLF 與檔尾換行'
+        Assert-True ((Get-TestBytesHex $result.BackupPath) -ceq [Convert]::ToHexString($original)) '備份為原位元組'
+        (Test-Path -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $result.BackupPath)) 'manifest.txt')) -and ($result.BackupPath -like '*\machine\machine.json')
+    }
+    Test-Case 'MJ03 更新鍵時只換 flaui-mcp 的值，mcp_commands 內其他伺服器與鍵的順序保留；LF 且沒有 BOM 與沒有檔尾換行的檔案維持原樣' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $lf = ([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = 'X:\old\FlaUI.Mcp.exe'; other = 'X:\other.exe' }; machine_id = 'home' } | ConvertTo-Json -Depth 5).Replace("`r`n", "`n").TrimEnd()
+        $fixture = New-MachineJsonFile -Text $lf
+        $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+        $text = Get-FileText -Path $fixture.Path
+        $json = Get-MachineJson -Path $fixture.Path
+        Assert-True ($result.Status -ceq 'updated') "Status=$($result.Status)"
+        Assert-True ($json.mcp_commands.'flaui-mcp' -ceq $codex.Executable -and $json.mcp_commands.other -ceq 'X:\other.exe' -and $json.machine_id -ceq 'home') '值'
+        Assert-True (@($json.mcp_commands.PSObject.Properties.Name) -join ',' -ceq 'flaui-mcp,other' -and @($json.PSObject.Properties.Name) -join ',' -ceq 'schema,mcp_commands,machine_id') '順序'
+        $bytes = [IO.File]::ReadAllBytes($fixture.Path)
+        -not $text.Contains("`r") -and -not $text.EndsWith("`n") -and $bytes[0] -ne 0xEF
+    }
+    Test-Case 'MJ04 值已相同（不分大小寫）時回報 unchanged，不寫檔、不備份、位元組不變' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $fixture = New-MachineJsonFile -Text (([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = $codex.Executable.ToUpperInvariant() } } | ConvertTo-Json -Depth 5))
+        $hash = Get-TestBytesHex $fixture.Path
+        $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+        $result.Status -ceq 'unchanged' -and (Get-TestBytesHex $fixture.Path) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups)
+    }
+    Test-Case 'MJ05 -WhatIf 時不寫入、不備份、不建立檔案（既有檔與不存在的檔案兩種）' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $fixture = New-MachineJsonFile -Text $machineCrlf
+        $hash = Get-TestBytesHex $fixture.Path
+        $existing = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups -WhatIf
+        $missingPath = Join-Path (New-TestDirectory) 'machine.json'
+        $missing = Set-FlaUIMachineMcpCommand -MachineConfigPath $missingPath -ExecutablePath $codex.Executable -BackupRoot $codex.Backups -WhatIf
+        $existing.Status -ceq 'whatif' -and $missing.Status -ceq 'whatif' -and (Get-TestBytesHex $fixture.Path) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups) -and -not (Test-Path -LiteralPath $missingPath)
+    }
+    Test-Case 'MJ06 無法確定的內容一律不寫入、不備份：不是合法 JSON、不是物件、schema 不符、mcp_commands 不是物件、重複的鍵；執行檔不存在或路徑不是絕對路徑也不寫' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $cases = @{
+            unparseable = '{ not json'
+            array = '[1, 2]'
+            schema = '{ "schema": "other", "mcp_commands": {} }'
+            noSchema = '{ "mcp_commands": {} }'
+            commands = '{ "schema": "ai-agents.machine.v1", "mcp_commands": [] }'
+            duplicate = '{ "schema": "ai-agents.machine.v1", "schema": "ai-agents.machine.v1" }'
+        }
+        foreach ($name in $cases.Keys) {
+            $fixture = New-MachineJsonFile -Text $cases[$name]
+            $hash = Get-TestBytesHex $fixture.Path
+            $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+            Assert-True ($result.Status -ceq 'blocked' -and (Get-TestBytesHex $fixture.Path) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups)) "$name Status=$($result.Status)"
+        }
+        $fixture = New-MachineJsonFile -Text $machineCrlf
+        $hash = Get-TestBytesHex $fixture.Path
+        $missingExe = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath (Join-Path $codex.Directory 'no-such.exe') -BackupRoot $fixture.Backups
+        $relative = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath '.\FlaUI.Mcp.exe' -BackupRoot $fixture.Backups
+        $missingExe.Status -ceq 'executable-missing' -and $relative.Status -ceq 'invalid-path' -and (Get-TestBytesHex $fixture.Path) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups)
+    }
+    Test-Case 'MJ07 Invoke-McpRegistration 一併寫入 machine.json：帳號登記仍可讀取、codex_accounts 不變、同一個備份目錄含 machine\machine.json、問題數 0；重跑為未變更；摘要含 machine.json' {
+        Reset-Stubs
+        $codex = New-CodexFixture -Text $baseConfig
+        $accounts = New-AccountFixture -Config @{ 'acct-a' = $accountPresentConfig; 'acct-b' = $baseConfig }
+        $accountsBefore = (Get-MachineJson -Path $accounts.Machine).codex_accounts | ConvertTo-Json -Depth 5
+        $first = Get-FlaUIConsole -Codex $codex -Accounts $accounts
+        $second = Get-FlaUIConsole -Codex $codex -Accounts $accounts
+        $json = Get-MachineJson -Path $accounts.Machine
+        $runDirectory = @(Get-ChildItem -LiteralPath $accounts.Backups -Directory)[0].FullName
+        $first.Result[0].Problems -eq 0 -and $first.Result[0].MachineResult.Status -ceq 'added' -and $second.Result[0].MachineResult.Status -ceq 'unchanged' -and $second.Result[0].Problems -eq 0 -and
+        $json.mcp_commands.'flaui-mcp' -ceq $codex.Executable -and ($json.codex_accounts | ConvertTo-Json -Depth 5) -ceq $accountsBefore -and @(Read-CodexAccountConfiguration -MachineConfigPath $accounts.Machine).Count -eq 2 -and
+        (Test-Path -LiteralPath (Join-Path $runDirectory 'machine\machine.json')) -and ($first.Info -join "`n") -match 'machine\.json 新增' -and ($second.Info -join "`n") -match 'machine\.json 未變更'
+    }
+    Test-Case 'MJ08 與桌面版無關：桌面版沒有完成（設定檔不存在）時 machine.json 仍寫入，問題數只算桌面版的 1；執行檔不存在時 machine.json 不寫、不重複計數' {
+        Reset-Stubs
+        $codex = New-CodexFixture
+        $accounts = New-AccountFixture
+        $run = Get-FlaUIConsole -Codex $codex -Accounts $accounts
+        $json = Get-MachineJson -Path $accounts.Machine
+        $codex2 = New-CodexFixture -Text $baseConfig
+        $accounts2 = New-AccountFixture
+        $hash2 = Get-TestBytesHex $accounts2.Machine
+        $noExe = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath (Join-Path (New-TestDirectory) 'none.json') -CodexConfigPath $codex2.Config -FlaUIPath (Join-Path $codex2.Directory 'no-such.exe') -BackupRoot $accounts2.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $accounts2.Machine }
+        $run.Result[0].Problems -eq 1 -and $run.Result[0].MachineResult.Status -ceq 'added' -and $json.mcp_commands.'flaui-mcp' -ceq $codex.Executable -and
+        $noExe.Result[0].Problems -eq 1 -and $noExe.Result[0].MachineResult.Status -ceq 'executable-missing' -and (Get-TestBytesHex $accounts2.Machine) -ceq $hash2
+    }
+    Test-Case 'MJ09 -Check：mcp_commands.flaui-mcp 缺少（檔案不存在、沒有鍵）為缺少，不同為內容不符，值不是字串為內容不符，無法解析為無法判定，相同為符合；缺少或不同時結束碼 1；不寫入任何檔案；未提供 -MachineConfigPath 時不檢查這一項' {
+        Reset-Stubs
+        $codex = New-ConsistentCodex
+        $claudeRegistered = New-UserMcpFile -FlaUICommand $codex.Executable
+        $check = { param($MachinePath) Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $MachinePath } }
+        $noFile = & $check (Join-Path (New-TestDirectory) 'machine.json')
+        $noKey = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1" }'
+        $noKeyRun = & $check $noKey.Path
+        $different = New-MachineJsonFile -Text (([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = 'X:\old\FlaUI.Mcp.exe' } }) | ConvertTo-Json -Depth 5)
+        $differentRun = & $check $different.Path
+        $notString = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1", "mcp_commands": { "flaui-mcp": 5 } }'
+        $notStringRun = & $check $notString.Path
+        $bad = New-MachineJsonFile -Text '{ not json'
+        $badRun = & $check $bad.Path
+        $good = New-MachineJsonFile -Text (([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = $codex.Executable } }) | ConvertTo-Json -Depth 5)
+        $snapshot = (Get-FileSnapshot -Directory $good.Directory) + (Get-FileSnapshot -Directory $different.Directory)
+        $goodRun = & $check $good.Path
+        $differentAgain = & $check $different.Path
+        $omitted = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' }
+        $noFile.Result[0] -eq 1 -and (($noFile.Info -join "`n") -match '\[缺少\] flaui-mcp（machine\.json）.*-FlaUI') -and
+        $noKeyRun.Result[0] -eq 1 -and (($noKeyRun.Info -join "`n") -match '\[缺少\] flaui-mcp（machine\.json）') -and
+        $differentRun.Result[0] -eq 1 -and (($differentRun.Info -join "`n") -match '\[內容不符\] flaui-mcp（machine\.json）.*X:\\old') -and
+        $notStringRun.Result[0] -eq 1 -and (($notStringRun.Info -join "`n") -match '\[內容不符\] flaui-mcp（machine\.json）') -and
+        $badRun.Result[0] -eq 1 -and (($badRun.Info -join "`n") -match '\[無法判定\] flaui-mcp（machine\.json）') -and
+        $goodRun.Result[0] -eq 0 -and (($goodRun.Info -join "`n") -match '\[符合\] flaui-mcp（machine\.json）|統計：共 3 項，符合 3、其他 0') -and
+        $differentAgain.Result[0] -eq 1 -and $omitted.Result[0] -eq 0 -and -not (($omitted.Info -join "`n") -match 'machine\.json）') -and ((Get-FileSnapshot -Directory $good.Directory) + (Get-FileSnapshot -Directory $different.Directory)) -ceq $snapshot
+    }
+
+    Test-Case 'MJ10 JsonValue 字串判定與修正前一致：schema 為數字、布林、物件或 null 時為 invalid-schema（Set 回報 blocked 且不寫入）；flaui-mcp 為數字、布林、null、物件、空字串或純空白時為 invalid-value，Set 可更新為指定路徑；字串為 present' {
+        $codex = New-CodexFixture -Text $baseConfig
+        foreach ($schemaValue in @('1', 'true', '{}', 'null', '["ai-agents.machine.v1"]')) {
+            $fixture = New-MachineJsonFile -Text ('{ "schema": ' + $schemaValue + ', "mcp_commands": {} }')
+            $hash = Get-TestBytesHex $fixture.Path
+            $state = Get-FlaUIMachineMcpState -MachineConfigPath $fixture.Path
+            $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+            Assert-True ($state.Kind -ceq 'invalid-schema' -and $result.Status -ceq 'blocked' -and (Get-TestBytesHex $fixture.Path) -ceq $hash) "schema=$schemaValue Kind=$($state.Kind) Status=$($result.Status)"
+        }
+        foreach ($commandValue in @('5', 'true', 'null', '{}', '[]', '""', '"   "')) {
+            $fixture = New-MachineJsonFile -Text ('{ "schema": "ai-agents.machine.v1", "mcp_commands": { "flaui-mcp": ' + $commandValue + ' } }')
+            $state = Get-FlaUIMachineMcpState -MachineConfigPath $fixture.Path
+            $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+            $json = Get-MachineJson -Path $fixture.Path
+            Assert-True ($state.Kind -ceq 'invalid-value' -and $result.Status -ceq 'updated' -and $json.mcp_commands.'flaui-mcp' -ceq $codex.Executable) "flaui-mcp=$commandValue Kind=$($state.Kind) Status=$($result.Status)"
+        }
+        $fixture = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1", "mcp_commands": { "flaui-mcp": "X:\\tools\\FlaUI.Mcp.exe" } }'
+        $present = Get-FlaUIMachineMcpState -MachineConfigPath $fixture.Path
+        $present.Kind -ceq 'present' -and $present.CommandValue -ceq 'X:\tools\FlaUI.Mcp.exe'
+    }
+    Test-Case 'MJ11 System.Text.Json.Nodes 不可用（PowerShell 7.0、7.1）：合法的 machine.json 不被判為 unparseable；Set 回報 blocked 並說明需要 PowerShell 7.2 以上、不寫入不備份；-Check 該項為無法判定且結束碼 1；Invoke-McpRegistration 計為問題；可用時恢復正常' {
+        Reset-Stubs
+        $codex = New-ConsistentCodex
+        $claudeRegistered = New-UserMcpFile -FlaUICommand $codex.Executable
+        $fixture = New-MachineJsonFile -Text (([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = $codex.Executable } }) | ConvertTo-Json -Depth 5)
+        $hash = Get-TestBytesHex $fixture.Path
+        try {
+            $script:NodesAvailable = $false
+            $state = Get-FlaUIMachineMcpState -MachineConfigPath $fixture.Path
+            $parsed = ConvertFrom-MachineConfigText -Text '{ "schema": "ai-agents.machine.v1" }'
+            $set = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+            $missingFile = Set-FlaUIMachineMcpCommand -MachineConfigPath (Join-Path (New-TestDirectory) 'machine.json') -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+            $check = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $fixture.Path }
+            $register = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $fixture.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $fixture.Path }
+        }
+        finally { $script:NodesAvailable = $true }
+        $afterRecovery = Get-FlaUIMachineMcpState -MachineConfigPath $fixture.Path
+        $state.Kind -ceq 'nodes-unavailable' -and $parsed.Kind -ceq 'nodes-unavailable' -and $set.Status -ceq 'blocked' -and $set.Message.Contains('PowerShell 7.2 以上') -and $missingFile.Status -ceq 'blocked' -and
+        $check.Result[0] -eq 1 -and (($check.Info -join "`n") -match '\[無法判定\] flaui-mcp（machine\.json）') -and (($check.Info -join "`n") -match 'PowerShell 7\.2 以上') -and
+        $null -eq $register.Error -and $register.Result[0].MachineResult.Status -ceq 'blocked' -and $register.Result[0].Problems -ge 1 -and (Get-TestBytesHex $fixture.Path) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups) -and $afterRecovery.Kind -ceq 'present'
+    }
+    Test-Case 'MJ12 含跳脫字元的 flaui-mcp 字串值被正確讀出：\" 、\\ 與 \uXXXX 還原為原始字元（不含引號、跳脫已還原），Kind 為 present；schema 以 1 跳脫書寫時解碼後仍符合 ai-agents.machine.v1' {
+        $expected = 'X:\tools\a "q" \\srv\' + [char]0x4E2D + '.exe'
+        $fixture = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1", "mcp_commands": { "flaui-mcp": "X:\\tools\\a \"q\" \\\\srv\\\u4e2d.exe" } }'
+        $state = Get-FlaUIMachineMcpState -MachineConfigPath $fixture.Path
+        $schemaEscaped = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v\u0031", "mcp_commands": {} }'
+        $schemaState = Get-FlaUIMachineMcpState -MachineConfigPath $schemaEscaped.Path
+        $node = [System.Text.Json.Nodes.JsonNode]::Parse('"a\"b\\c\u4e2d"')
+        $direct = Get-MachineJsonStringValue -Node $node
+        Assert-True ($state.Kind -ceq 'present' -and $state.CommandValue -ceq $expected) "Kind=$($state.Kind) CommandValue=$($state.CommandValue)"
+        Assert-True ($schemaState.Kind -ceq 'absent') "schema 以 \u0031 跳脫寫成 v1 時應判為合法（解碼後為 ai-agents.machine.v1），Kind=$($schemaState.Kind)"
+        $direct -ceq ('a"b\c' + [char]0x4E2D)
+    }
+
+    Test-Case 'MJ13 換行不一致的 machine.json 不寫入：混合 CRLF 與 LF、只有單獨 CR 分行都回報 blocked 並說明換行不一致，位元組不變、沒有備份與暫存檔；-WhatIf 同樣 blocked；值已相同時仍為 unchanged' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $mixed = '{' + $crlf + '  "schema": "ai-agents.machine.v1",' + "`n" + '  "machine_id": "home"' + $crlf + '}' + $crlf
+        $onlyCr = '{' + "`r" + '  "schema": "ai-agents.machine.v1",' + "`r" + '  "machine_id": "home"' + "`r" + '}' + "`r"
+        $trailingCr = '{' + "`n" + '  "schema": "ai-agents.machine.v1"' + "`n" + '}' + "`r"
+        foreach ($case in @(@('mixed', $mixed, $true), @('mixed-nobom', $mixed, $false), @('onlyCr', $onlyCr, $false), @('trailingCr', $trailingCr, $false))) {
+            $fixture = New-MachineJsonFile -Text $case[1] -Bom:$case[2]
+            $hash = Get-TestBytesHex $fixture.Path
+            $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+            $whatIf = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups -WhatIf
+            Assert-True ($result.Status -ceq 'blocked' -and $result.Message.Contains('換行不一致') -and $null -eq $result.BackupPath) "$($case[0]) Status=$($result.Status)"
+            Assert-True ($whatIf.Status -ceq 'blocked') "$($case[0]) WhatIf Status=$($whatIf.Status)"
+            Assert-True ((Get-TestBytesHex $fixture.Path) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups) -and @(Get-ChildItem -LiteralPath $fixture.Directory -Filter '*.tmp-*').Count -eq 0) "$($case[0]) 位元組、備份或暫存檔"
+        }
+        $sameValue = New-MachineJsonFile -Text ('{' + $crlf + '  "schema": "ai-agents.machine.v1",' + "`n" + '  "mcp_commands": { "flaui-mcp": ' + (ConvertTo-Json -InputObject $codex.Executable) + ' }' + $crlf + '}')
+        $same = Set-FlaUIMachineMcpCommand -MachineConfigPath $sameValue.Path -ExecutablePath $codex.Executable -BackupRoot $sameValue.Backups
+        $same.Status -ceq 'unchanged'
+    }
+    Test-Case 'MJ14 換行一致的 machine.json 照常寫入並保留換行與檔尾換行：全 CRLF 有檔尾換行、全 LF 有檔尾換行、全 LF 沒有檔尾換行、完全沒有換行（單行）' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $cases = @(
+            @{ Name = 'crlf'; Text = ('{' + $crlf + '  "schema": "ai-agents.machine.v1"' + $crlf + '}' + $crlf); Newline = $crlf; Tail = $true }
+            @{ Name = 'lf'; Text = ('{' + "`n" + '  "schema": "ai-agents.machine.v1"' + "`n" + '}' + "`n"); Newline = "`n"; Tail = $true }
+            @{ Name = 'lf-notail'; Text = ('{' + "`n" + '  "schema": "ai-agents.machine.v1"' + "`n" + '}'); Newline = "`n"; Tail = $false }
+            @{ Name = 'single-line'; Text = '{ "schema": "ai-agents.machine.v1" }'; Newline = $null; Tail = $false }
+        )
+        foreach ($case in $cases) {
+            $fixture = New-MachineJsonFile -Text $case.Text
+            $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
+            $text = Get-FileText -Path $fixture.Path
+            Assert-True ($result.Status -ceq 'added') "$($case.Name) Status=$($result.Status)"
+            Assert-True (Test-MachineJsonNewlineConsistent -Text $text) "$($case.Name) 寫入後的換行一致"
+            if ($case.Newline -ceq $crlf) { Assert-True (-not [regex]::IsMatch($text, '(?<!\r)\n')) "$($case.Name) 保留 CRLF" }
+            if ($case.Newline -ceq "`n") { Assert-True (-not $text.Contains("`r")) "$($case.Name) 保留 LF" }
+            Assert-True ($text.EndsWith("`n") -eq $case.Tail) "$($case.Name) 檔尾換行"
+            Assert-True ((Get-MachineJson -Path $fixture.Path).mcp_commands.'flaui-mcp' -ceq $codex.Executable) "$($case.Name) 值"
+        }
+        $true
+    }
+    Test-Case 'MJ15 首次建立遇到競態：讀取時檔案不存在、寫入前同一路徑被其他程序先建立，回報 changed、不覆寫先出現的檔案、不留暫存檔、沒有備份；直接以過期的狀態呼叫 Invoke-FlaUIConfigWrite -NewFile 結果相同' {
+        $codex = New-CodexFixture -Text $baseConfig
+        $competitor = $utf8.GetBytes('{ "schema": "ai-agents.machine.v1", "machine_id": "other-process" }')
+
+        # 端對端：以替身在 Get-FlaUIMachineMcpState 讀到「不存在」之後、寫入之前建立檔案。
+        $path = Join-Path (Join-Path (New-TestDirectory) 'race') 'machine.json'
+        $backups = Join-Path (Split-Path -Parent $path) 'backups'
+        $originalGetState = ${function:Get-FlaUIMachineMcpState}
+        function Get-FlaUIMachineMcpState {
+            param([string]$MachineConfigPath)
+            $state = & $originalGetState -MachineConfigPath $MachineConfigPath
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $MachineConfigPath)) | Out-Null
+            [IO.File]::WriteAllBytes($MachineConfigPath, $competitor)
+            return $state
+        }
+        $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $path -ExecutablePath $codex.Executable -BackupRoot $backups
+        Remove-Item -Path 'function:Get-FlaUIMachineMcpState'
+        Assert-True ($result.Status -ceq 'changed' -and $null -eq $result.BackupPath) "Status=$($result.Status)"
+        Assert-True ((Get-TestBytesHex $path) -ceq [Convert]::ToHexString($competitor)) '先出現的檔案位元組不變'
+        Assert-True (@(Get-ChildItem -LiteralPath (Split-Path -Parent $path) -Filter '*.tmp-*').Count -eq 0 -and -not (Test-Path -LiteralPath $backups)) '沒有暫存檔與備份'
+
+        # 直接呼叫：state 為 file-missing，之後檔案出現。
+        $directPath = Join-Path (New-TestDirectory) 'machine.json'
+        $missingState = Get-FlaUIMachineMcpState -MachineConfigPath $directPath
+        [IO.File]::WriteAllBytes($directPath, $competitor)
+        $edit = Get-FlaUIMachineCommandEdit -State $missingState -ExecutablePath $codex.Executable
+        $direct = Invoke-FlaUIConfigWrite -State $missingState -ConfigPath $directPath -WriteTarget ([pscustomobject]@{ Ok = $true; Path = $directPath; InPlace = $false; Message = '' }) -NewText $edit.NewText -BackupRoot (Join-Path (Split-Path -Parent $directPath) 'backups') -BackupContext (New-ConfigBackupContext) -BackupRelativePath 'machine\machine.json' -Operation '競態測試' -NewFile
+        Assert-True ($missingState.Kind -ceq 'file-missing' -and $direct.Status -ceq 'changed') "直接呼叫 Status=$($direct.Status)"
+        (Get-TestBytesHex $directPath) -ceq [Convert]::ToHexString($competitor) -and @(Get-ChildItem -LiteralPath (Split-Path -Parent $directPath) -Filter '*.tmp-*').Count -eq 0
     }
 
     # ---- Playwright MCP（Claude Code 使用者層） ----
@@ -1159,7 +1447,7 @@ try {
         $bad = Join-Path (New-TestDirectory) 'claude.json'
         [IO.File]::WriteAllText($bad, '{ not json', $utf8)
         $unreadable = & $check $bad
-        $ok.Result[0] -eq 0 -and (($ok.Info -join "`n") -match '\[符合\] flaui-mcp（Claude Code）') -and (($ok.Info -join "`n") -match 'FlaUI\.Mcp（Codex 桌面版、派工帳號與 Claude Code）') -and
+        $ok.Result[0] -eq 0 -and (($ok.Info -join "`n") -match '\[符合\] flaui-mcp（Claude Code）') -and (($ok.Info -join "`n") -match 'FlaUI\.Mcp（Codex 桌面版、派工帳號、machine\.json 與 Claude Code）') -and
         $missing.Result[0] -eq 1 -and (($missing.Info -join "`n") -match '\[缺少\] flaui-mcp（Claude Code）.*-FlaUI') -and
         $mismatch.Result[0] -eq 1 -and (($mismatch.Info -join "`n") -match '\[內容不符\] flaui-mcp（Claude Code）.*command') -and -not (($mismatch.Info -join "`n") -match 'X:\\other') -and
         $unreadable.Result[0] -eq 1 -and (($unreadable.Info -join "`n") -match '\[無法判定\] flaui-mcp（Claude Code）')
@@ -1247,6 +1535,19 @@ try {
         [IO.File]::WriteAllText((Join-Path $environment.UserProfile '.claude.json'), ([ordered]@{ mcpServers = [ordered]@{ 'flaui-mcp' = [ordered]@{ type = 'stdio'; command = $codex.Executable; args = @(); env = [ordered]@{} } } } | ConvertTo-Json -Depth 8), $utf8)
         $check = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', '.\FlaUI.Mcp.exe') -WorkingDirectory $executableDirectory
         $run.ExitCode -eq 0 -and $text.Contains("command = '" + $codex.Executable + "'") -and -not $text.Contains("command = '.\") -and $calls.Count -eq 1 -and $calls[0].Contains('flaui-mcp -- ' + $codex.Executable) -and $check.ExitCode -eq 0
+    }
+    Test-Case 'SC15 -FlaUI 把路徑寫入 -MachineConfigPath 的 mcp_commands.flaui-mcp（檔案不存在時建立）：結束碼 0；-WhatIf 不建立檔案；-Check 在寫入前（缺少）結束碼 1、寫入後結束碼 0' {
+        $environment = New-ScriptEnvironment
+        $codex = New-CodexFixture -Text $baseConfig
+        $machine = Join-Path $environment.Root 'sc15\machine.json'
+        $whatIf = Invoke-RegisterScript -Environment $environment -Arguments @('-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', $codex.Executable, '-BackupRoot', $codex.Backups, '-MachineConfigPath', $machine, '-WhatIf')
+        $createdByWhatIf = Test-Path -LiteralPath $machine
+        [IO.File]::WriteAllText((Join-Path $environment.UserProfile '.claude.json'), ([ordered]@{ mcpServers = [ordered]@{ 'flaui-mcp' = [ordered]@{ type = 'stdio'; command = $codex.Executable; args = @(); env = [ordered]@{} } } } | ConvertTo-Json -Depth 8), $utf8)
+        $checkBefore = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', $codex.Executable, '-MachineConfigPath', $machine)
+        $run = Invoke-RegisterScript -Environment $environment -Arguments @('-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', $codex.Executable, '-BackupRoot', $codex.Backups, '-MachineConfigPath', $machine)
+        $json = if (Test-Path -LiteralPath $machine) { Get-MachineJson -Path $machine } else { $null }
+        $checkAfter = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', $codex.Executable, '-MachineConfigPath', $machine)
+        $whatIf.ExitCode -eq 0 -and -not $createdByWhatIf -and $checkBefore.ExitCode -eq 1 -and $checkBefore.StdOut -match 'machine\.json' -and $run.ExitCode -eq 0 -and $json.mcp_commands.'flaui-mcp' -ceq $codex.Executable -and $checkAfter.ExitCode -eq 0
     }
     Test-Case 'SC09 -FlaUI 同時更新 -MachineConfigPath 登記的帳號：全部完成時結束碼 0；其中一個帳號沒有 config.toml 時其餘照常更新、結束碼 1；沒有登記帳號時結束碼不受影響' {
         $environment = New-ScriptEnvironment
@@ -1384,7 +1685,7 @@ try {
         $pattern = 'Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer|DownloadFile|winget|git clone|git pull|Start-Process|docker|task bootstrap|Install-Module|npm i|dotnet tool'
         ($scriptText -cnotmatch $pattern) -and ($libText -cnotmatch $pattern)
     }
-    Test-Case 'G04 lib 沒有直接寫檔或刪檔的 API：Codex 設定檔的寫入只經 claude-user-config.ps1 的受保護寫入（Save-ConfigFileBackup、Write-ConfigFileGuarded），寫入入口只有 Set-FlaUIMcpCommand 與 Set-FlaUIMcpAccountCommand（經 Invoke-FlaUIConfigWrite）；不刪除 .codex 目錄下任何檔案' {
+    Test-Case 'G04 lib 沒有直接寫檔或刪檔的 API：Codex 設定檔的寫入只經 claude-user-config.ps1 的受保護寫入（Save-ConfigFileBackup、Write-ConfigFileGuarded），寫入入口只有 Set-FlaUIMcpCommand、Set-FlaUIMcpAccountCommand 與 Set-FlaUIMachineMcpCommand（machine.json，經 Invoke-FlaUIConfigWrite）；不刪除 .codex 目錄下任何檔案' {
         $writeHits = @($tokens | Where-Object { $_.Text -match 'Set-Content|WriteAllText|WriteAllBytes|AppendAllText|Out-File|Add-Content|Move-Item|Copy-Item|New-Item|Remove-Item|\bMove\b|\.Delete\(|\[IO\.File\]::Delete' })
         Assert-True ($writeHits.Count -eq 0) ('lib 內的直接寫入或刪除 API：' + (($writeHits | ForEach-Object { $_.Text + '@' + $_.Extent.StartLineNumber }) -join ','))
         $callers = @($libAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-FlaUIConfigWrite' }, $true) | ForEach-Object {
@@ -1392,7 +1693,7 @@ try {
             while ($null -ne $parent -and $parent -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $parent = $parent.Parent }
             $parent.Name
         } | Sort-Object -Unique)
-        ($callers -join ',') -ceq 'Set-FlaUIMcpAccountCommand,Set-FlaUIMcpCommand'
+        ($callers -join ',') -ceq 'Set-FlaUIMachineMcpCommand,Set-FlaUIMcpAccountCommand,Set-FlaUIMcpCommand'
     }
     Test-Case 'G05 腳本不引用真實的使用者目錄：路徑只由 $env:USERPROFILE、$env:LOCALAPPDATA 與參數決定' {
         $scriptText -cnotmatch '[A-Za-z]:\\Users' -and $libText -cnotmatch '[A-Za-z]:\\Users' -and $scriptText -cmatch 'LOCALAPPDATA' -and $scriptText -cmatch 'USERPROFILE'
@@ -1403,6 +1704,30 @@ try {
         $names = @($commands | ForEach-Object { $_.GetCommandName() })
         $operators = @($commands | Where-Object { $_.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Unknown })
         $null -ne $function -and $operators.Count -eq 0 -and $names -cnotcontains 'claude' -and $names -cnotcontains 'Start-Process' -and $names -cnotcontains 'Invoke-ClaudeCli' -and $names -ccontains 'Invoke-ClaudeMcpRegister'
+    }
+    Test-Case 'G07 Register-McpServer.ps1 與它載入的 lib 沒有明確指定泛型型別參數的方法呼叫（$x.Method[type]() 從 PowerShell 7.3 才支援，7.0 至 7.2 是解析錯誤，而腳本宣告最低版本為 7.0）' {
+        $files = @(
+            $scriptPath
+            $libPath
+            (Join-Path $repoRoot 'scripts\lib\claude-user-config.ps1')
+            (Join-Path $repoRoot 'scripts\codex-run\45-profile-sync.ps1')
+            (Join-Path $repoRoot 'scripts\lib\executor-registry.ps1')
+            (Join-Path $repoRoot 'scripts\dispatch\common-runtime.ps1')
+            (Join-Path $repoRoot 'scripts\dispatch\git-baseline.ps1')
+            (Join-Path $repoRoot 'scripts\dispatch\dispatch-evidence.ps1')
+        )
+        $hits = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($file in $files) {
+            $fileTokens = $null
+            $fileErrors = $null
+            $fileAst = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$fileTokens, [ref]$fileErrors)
+            Assert-True ($fileErrors.Count -eq 0) ($file + ' 有語法錯誤')
+            # GenericTypeArguments 屬性從 7.3 才有；7.0 至 7.2 沒有這個屬性，該語法在那些版本已由上一行的語法錯誤檢查攔下。
+            $invocations = @($fileAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $null -ne $node.PSObject.Properties['GenericTypeArguments'] -and $null -ne $node.GenericTypeArguments -and $node.GenericTypeArguments.Count -gt 0 }, $true))
+            foreach ($invocation in $invocations) { $hits.Add($file + '@' + $invocation.Extent.StartLineNumber + '：' + $invocation.Extent.Text) }
+        }
+        Assert-True ($hits.Count -eq 0) ('明確泛型方法呼叫：' + ($hits -join '；'))
+        $true
     }
 }
 finally {

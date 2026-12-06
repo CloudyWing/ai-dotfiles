@@ -328,7 +328,7 @@ test('P5 phase 1 remaining labels and icon contract', () => {
     const svg = iconSvg(id)
     for (const fragment of ['xmlns=', 'width="14"', 'height="14"', 'viewBox="0 0 14 14"', 'fill="none"', '</svg>']) expect(svg.includes(fragment)).toBe(true)
   }
-  expect(Object.values(ICON_ALT)).toEqual(['Session 圖示', '派工圖示', 'Codex 額度圖示', '工作線圖示', '工作目錄圖示'])
+  expect(Object.values(ICON_ALT)).toEqual(['Session 圖示', '派工圖示', '額度圖示', '工作線圖示', '工作目錄圖示'])
   expect(DIVIDER_SVG.includes('preserveAspectRatio="none"')).toBe(true)
   expect((DIVIDER_SVG.match(/<rect/g) || []).length).toBe(1)
 })
@@ -388,7 +388,7 @@ test('P5-h1 h2 block counts and ordering', () => {
   expect(BLOCK_ORDER).toEqual(['sessions', 'dispatch', 'quota', 'lines', 'workRoots'])
   expect(BLOCK_IDS).toEqual(['sessions', 'dispatch', 'lines', 'workRoots', 'quota'])
   expect(BLOCK_TITLES.dispatch).toBe('派工')
-  expect(BLOCK_TITLES.quota).toBe('Codex 額度')
+  expect(BLOCK_TITLES.quota).toBe('額度')
   expect(BLOCK_TITLES.lines).toBe('工作線')
   expect(BLOCK_TITLES.workRoots).toBe('工作目錄')
 })

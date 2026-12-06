@@ -181,8 +181,10 @@ try {
     Test-Case 'CLEAR-THEN-SELECT 清除前選派入口略過 Codex 審查執行者，清除後恢復選到它；腳本沒有改動 machine.json 與帳號目錄' {
         $e = New-ClearEnvironment -Name 'select'
         Write-ClearHealth -Environment $e -Entry @((New-ClearEntry -Environment $e -Account 'acct-a' -Reason 'usage-limit'), (New-ClearEntry -Environment $e -Account 'acct-b' -Reason 'usage-limit'))
+        # agy 執行者排在 Codex 之前，本案例只驗證 Codex 帳號健康的清除，選派入口改讀不含 antigravity 節點的登錄表。
+        $codexOnlyRegistry = New-CodexOnlyRegistry -Name 'clear-registry'
         $select = {
-            $output = & $hostPath -NoProfile -File $selectorScript -Type review -ImplementerFamily claude -MachineConfigPath $e.Machine 2>$null
+            $output = & $hostPath -NoProfile -File $selectorScript -Type review -ImplementerFamily claude -RegistryPath $codexOnlyRegistry -MachineConfigPath $e.Machine 2>$null
             return (@($output | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json
         }
         $before = & $select

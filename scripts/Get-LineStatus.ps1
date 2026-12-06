@@ -15,6 +15,10 @@ codex_accounts 各帳號的額度摘要。
 codex-account-health.json 中未過期的記錄。記錄分兩種顯示：帳號不支援檔位 model 的項目放在帳號的 Unsupported，
 帳號額度用完的項目以 UsageLimitUntilUtc 與 UsageLimitBasis 呈現（取同帳號到期最晚者；Basis 為 server-reset 或 default）。
 
+另有 Platform 為 antigravity 的項目（Name 為 agy），Platform 為 codex 的項目是 Codex 帳號。Antigravity 項目只在
+agy-health.json 存在或有 executor_platform 為 antigravity 的執行紀錄時加入（Codex 帳號的結果不取這類紀錄，缺少 executor_platform 的舊紀錄視為 Codex），其額度用完與不支援 model 的記錄經 lib\agy-health.ps1 讀取（只讀，
+未過期者才列出）；agy-health.json 無法讀取時在 warnings 加註，項目的其餘欄位照常輸出。
+
 腳本不寫入任何檔案。Git 以 --no-optional-locks 執行，避免 status 更新 index。
 執行紀錄只讀 *.record.json 與同名 events.jsonl 的最後寫入時間，不讀事件內容與報告。
 
@@ -865,6 +869,7 @@ function Get-DispatchRunRecord {
         LineSlug          = $RecordFile.Directory.Parent.Name
         DispatchSlug      = $null
         TaskType          = $null
+        ExecutorPlatform  = $null
         Profile           = $null
         Account           = $null
         Model             = $null
@@ -897,6 +902,9 @@ function Get-DispatchRunRecord {
         if ($null -ne $lineSlug) { $run.LineSlug = $lineSlug }
         $run.DispatchSlug = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $record -Name 'dispatch_slug')
         $run.TaskType = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $record -Name 'task_type')
+        # 缺少 executor_platform 的舊紀錄一律視為 codex。
+        $executorPlatform = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $record -Name 'executor_platform')
+        $run.ExecutorPlatform = if ($null -eq $executorPlatform) { 'codex' } else { $executorPlatform }
         $run.Profile = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $record -Name 'profile')
         $run.Account = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object (Get-ObjectValue -Object $record -Name 'account') -Name 'name')
         $run.Model = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $record -Name 'model')
@@ -1048,6 +1056,9 @@ function Get-DispatchSummary {
         [Parameter(Mandatory)]
         [string]$HealthPath,
 
+        # machine.json 所在目錄；agy-health.json 位於同一目錄。未提供時不讀取 Antigravity 的健康記錄。
+        [string]$AgyHealthDirectory,
+
         [Parameter(Mandatory)]
         [string]$RunScriptPath,
 
@@ -1116,9 +1127,32 @@ function Get-DispatchSummary {
         $warnings.Add('帳號狀態檔無法讀取，未顯示不支援的 model，也未顯示額度用完的資訊')
     }
 
+    # Antigravity 沒有帳號概念，執行紀錄的帳號名固定為 agy。健康記錄的讀取與到期判定共用 lib\agy-health.ps1，本檔不另做第二套。
+    $agyAccountName = 'agy'
+    $agyEntries = @()
+    $agyHealthFileExists = $false
+    if (-not [string]::IsNullOrWhiteSpace($AgyHealthDirectory)) {
+        $agyHealthFileExists = Test-Path -LiteralPath (Join-Path -Path $AgyHealthDirectory -ChildPath 'agy-health.json') -PathType Leaf
+        if ($agyHealthFileExists) {
+            try {
+                . (Join-Path -Path $PSScriptRoot -ChildPath 'lib\agy-health.ps1')
+                $agyState = Read-AgyHealthState -HealthDirectory $AgyHealthDirectory -NowUtc ([DateTimeOffset]::new([DateTime]::SpecifyKind($NowUtc, [DateTimeKind]::Utc)))
+                if ([bool]$agyState.state_file_invalid) {
+                    $warnings.Add('Antigravity 狀態檔無法讀取，未顯示額度用完與不支援的 model')
+                }
+                else {
+                    $agyEntries = @($agyState.entries)
+                }
+            }
+            catch {
+                $warnings.Add('Antigravity 狀態檔無法讀取，未顯示額度用完與不支援的 model')
+            }
+        }
+    }
+
     $accounts = @(foreach ($accountName in $AccountNames) {
             if ([string]::IsNullOrWhiteSpace($accountName)) { continue }
-            $last = @($runs | Where-Object { $_.State -eq 'ended' -and [string]::Equals([string]$_.Account, $accountName, [StringComparison]::OrdinalIgnoreCase) } |
+            $last = @($runs | Where-Object { $_.State -eq 'ended' -and $_.ExecutorPlatform -cne 'antigravity' -and [string]::Equals([string]$_.Account, $accountName, [StringComparison]::OrdinalIgnoreCase) } |
                     Sort-Object -Property @{ Expression = { if ($null -eq $_.EndedUtc) { $_.RecordUpdatedUtc } else { $_.EndedUtc } }; Descending = $true } |
                     Select-Object -First 1)
             $lastRun = if ($last.Count -gt 0) { $last[0] } else { $null }
@@ -1126,6 +1160,7 @@ function Get-DispatchSummary {
             $usageLimit = @($accountHealth | Where-Object { [string]$_.ReasonCode -ceq 'usage-limit' } | Sort-Object -Property ExpiresAtUtc -Descending | Select-Object -First 1)
             [pscustomobject][ordered]@{
                 Name              = $accountName
+                Platform          = 'codex'
                 LastResult        = if ($null -ne $lastRun) { $lastRun.Result } else { $null }
                 LastFailureReason = if ($null -ne $lastRun) { $lastRun.FailureReason } else { $null }
                 LastRejectionKind = if ($null -ne $lastRun) { $lastRun.RejectionKind } else { $null }
@@ -1137,6 +1172,39 @@ function Get-DispatchSummary {
                 UsageLimitBasis   = if ($usageLimit.Count -gt 0) { $usageLimit[0].ExpiresBasis } else { $null }
             }
         })
+
+    # 只在健康記錄檔存在或有 agy 的執行紀錄時加入 Antigravity 項目，沒有使用 agy 的電腦不出現這一項。
+    $agyRuns = @($runs | Where-Object { $_.ExecutorPlatform -ceq 'antigravity' -and [string]::Equals([string]$_.Account, $agyAccountName, [StringComparison]::OrdinalIgnoreCase) })
+    if ($agyHealthFileExists -or $agyRuns.Count -gt 0) {
+        $agyLast = @($agyRuns | Where-Object { $_.State -eq 'ended' } |
+                Sort-Object -Property @{ Expression = { if ($null -eq $_.EndedUtc) { $_.RecordUpdatedUtc } else { $_.EndedUtc } }; Descending = $true } |
+                Select-Object -First 1)
+        $agyLastRun = if ($agyLast.Count -gt 0) { $agyLast[0] } else { $null }
+        $agyItems = @(foreach ($entry in $agyEntries) {
+                [pscustomobject]@{
+                    ReasonCode   = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'reason_code')
+                    ExecutorId   = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'executor_id')
+                    Model        = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'model')
+                    ExpiresBasis = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $entry -Name 'expires_basis')
+                    ExpiresAt    = ConvertTo-UtcDateTime -Value (Get-ObjectValue -Object $entry -Name 'expires_at_utc')
+                }
+            })
+        $agyUsageLimit = @($agyItems | Where-Object { $_.ReasonCode -ceq 'usage-limit' -and $null -ne $_.ExpiresAt } | Sort-Object -Property ExpiresAt -Descending | Select-Object -First 1)
+        $accounts = @($accounts) + [pscustomobject][ordered]@{
+            Name              = $agyAccountName
+            Platform          = 'antigravity'
+            LastResult        = if ($null -ne $agyLastRun) { $agyLastRun.Result } else { $null }
+            LastFailureReason = if ($null -ne $agyLastRun) { $agyLastRun.FailureReason } else { $null }
+            LastRejectionKind = if ($null -ne $agyLastRun) { $agyLastRun.RejectionKind } else { $null }
+            LastLimitResetLocal = if ($null -ne $agyLastRun) { $agyLastRun.LimitResetLocal } else { $null }
+            LastEndedUtc      = if ($null -ne $agyLastRun) { if ($null -eq $agyLastRun.EndedUtc) { $agyLastRun.RecordUpdatedUtc } else { $agyLastRun.EndedUtc } } else { $null }
+            Unsupported       = @($agyItems | Where-Object { $_.ReasonCode -ceq 'model-not-supported' -and $null -ne $_.ExpiresAt } |
+                    ForEach-Object { [pscustomobject][ordered]@{ Profile = $_.ExecutorId; Model = $_.Model; ExpiresAtUtc = (ConvertTo-IsoUtcText -Value $_.ExpiresAt) } })
+            UsageLimitUntilUtc = if ($agyUsageLimit.Count -gt 0) { ConvertTo-IsoUtcText -Value $agyUsageLimit[0].ExpiresAt } else { $null }
+            # agy-health.json 的 reset-time 對應面板的 server-reset，其餘（default）視為預估。
+            UsageLimitBasis   = if ($agyUsageLimit.Count -gt 0) { if ($agyUsageLimit[0].ExpiresBasis -ceq 'reset-time') { 'server-reset' } else { 'default' } } else { $null }
+        }
+    }
 
     return [pscustomobject][ordered]@{
         timeoutSeconds      = $limit.TimeoutSeconds
@@ -1215,6 +1283,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             $accountNames = @($accountList | ForEach-Object { [string](Get-ObjectValue -Object $_ -Name 'name') } | Where-Object { $_.Length -gt 0 })
             $dispatchSummary = Get-DispatchSummary -Roots @($roots) -AccountNames $accountNames `
                 -HealthPath (Join-Path -Path (Split-Path -Parent $MachineConfigPath) -ChildPath 'codex-account-health.json') `
+                -AgyHealthDirectory (Split-Path -Parent $MachineConfigPath) `
                 -RunScriptPath (Join-Path -Path $PSScriptRoot -ChildPath 'codex-run\70-run.ps1')
         }
         catch {

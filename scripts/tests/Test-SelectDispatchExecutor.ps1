@@ -8,12 +8,14 @@ $scriptPath = (Resolve-Path (Join-Path $PSScriptRoot '..\Select-DispatchExecutor
 $registryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\dispatch\executor-registry.json')).Path
 $libraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\executor-registry.ps1')).Path
 $healthLibraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\codex-account-health.ps1')).Path
+$agyHealthLibraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\agy-health.ps1')).Path
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('select-executor-' + [guid]::NewGuid().ToString('N'))
 # 預設不讀真實帳號健康狀態檔：未指定 -MachineConfigPath 時一律指向不存在的 machine.json。
 $noMachinePath = Join-Path $tempRoot 'no-machine\machine.json'
 $hostPath = (Get-Process -Id $PID).Path
 $failed = 0
 $passed = 0
+$script:DefaultRegistry = $null
 
 function Test-Case {
     param([string]$Id, [scriptblock]$Check)
@@ -38,6 +40,8 @@ function ConvertTo-QuotedArgument {
 function Invoke-Selector {
     param([string[]]$Arguments = @(), [string]$Registry, [string]$WorkingDirectory, [switch]$NoDefaultMachine)
 
+    # 未指定 -Registry 時使用 $script:DefaultRegistry（預設為空，即出貨登錄表）；T046 之後的 Codex 與 Claude 選派案例改指向不含 antigravity 節點的副本。
+    if ([string]::IsNullOrWhiteSpace($Registry) -and -not [string]::IsNullOrWhiteSpace($script:DefaultRegistry)) { $Registry = $script:DefaultRegistry }
     $all = @('-NoProfile', '-NonInteractive', '-File', $scriptPath) + $Arguments
     if (-not $NoDefaultMachine -and @($Arguments) -notcontains '-MachineConfigPath') { $all += @('-MachineConfigPath', $noMachinePath) }
     if (-not [string]::IsNullOrWhiteSpace($Registry)) { $all += @('-RegistryPath', $Registry) }
@@ -79,6 +83,8 @@ function New-RegistryCopy {
     param([string]$Name, [scriptblock]$Mutate)
 
     $registry = Get-Content -LiteralPath $registryPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    # 預設登錄表切換為不含 antigravity 節點的副本之後，衍生副本同樣不含 antigravity 節點。
+    if (-not [string]::IsNullOrWhiteSpace($script:DefaultRegistry)) { $registry.executors = @($registry.executors | Where-Object { $_.platform -cne 'antigravity' }) }
     & $Mutate $registry
     $path = Join-Path $tempRoot ($Name + '.json')
     [IO.File]::WriteAllText($path, ($registry | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding($false)))
@@ -115,6 +121,7 @@ function New-FixtureRegistry {
         tags            = [pscustomobject]@{ hard = @('write', 'run', 'net', 'gui'); constraint = @('family', 'gated') }
         flags           = @('E', 'T')
         codexEfforts    = @('low', 'medium', 'high')
+        agyEfforts      = @('low', 'medium', 'high', 'xhigh')
         retiredProfiles = @('old')
         maxIncomplete   = 3
         types           = [pscustomobject]@{
@@ -173,6 +180,7 @@ try {
     $text = [IO.File]::ReadAllText($scriptPath)
     $libraryText = [IO.File]::ReadAllText($libraryPath)
     $healthLibraryText = [IO.File]::ReadAllText($healthLibraryPath)
+    $agyHealthLibraryText = [IO.File]::ReadAllText($agyHealthLibraryPath)
     Test-Case S01 {
         $bytes = [IO.File]::ReadAllBytes($scriptPath)
         $tokens = $null; $errors = $null
@@ -181,13 +189,13 @@ try {
     }
     Test-Case S02 { $text -match '(?m)^#Requires -Version 7\.0' -and $text -match '(?m)^Set-StrictMode -Version Latest' }
     Test-Case S03 {
-        # 選派入口與其載入的兩個共用函式檔都不寫檔、不呼叫網路、不讀取環境變數。
+        # 選派入口與其載入的三個共用函式檔都不寫檔、不呼叫網路、不讀取環境變數。
         $forbidden = 'Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|Tee-Object|Export-|Invoke-WebRequest|Invoke-RestMethod|\$env:|GetEnvironmentVariable|WriteAllText|>>'
-        $text -notmatch $forbidden -and $libraryText -notmatch $forbidden -and $healthLibraryText -notmatch $forbidden
+        $text -notmatch $forbidden -and $libraryText -notmatch $forbidden -and $healthLibraryText -notmatch $forbidden -and $agyHealthLibraryText -notmatch $forbidden
     }
     Test-Case S06 {
-        # 選派入口只 dot-source 兩個檔：以 $PSScriptRoot 為基準的 lib\executor-registry.ps1 與 lib\codex-account-health.ps1；
-        # 兩個共用函式檔本身不 dot-source 任何檔，也不含頂層陳述（只定義函式）。選派入口不內嵌到期判定與共用函式的定義。
+        # 選派入口只 dot-source 三個檔：以 $PSScriptRoot 為基準的 lib\executor-registry.ps1、lib\codex-account-health.ps1 與 lib\agy-health.ps1；
+        # 三個共用函式檔本身不 dot-source 任何檔，也不含頂層陳述（只定義函式）。選派入口不內嵌到期判定與共用函式的定義。
         $dotSourceFilter = { param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot }
         $selectorAst = [Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$null, [ref]$null)
         $dotSources = @($selectorAst.FindAll($dotSourceFilter, $true))
@@ -198,10 +206,17 @@ try {
         $healthDotSources = @($healthAst.FindAll($dotSourceFilter, $true))
         $healthTopLevel = @($healthAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
         $healthFunctionNames = @($healthAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+        $agyAst = [Management.Automation.Language.Parser]::ParseFile($agyHealthLibraryPath, [ref]$null, [ref]$null)
+        $agyDotSources = @($agyAst.FindAll($dotSourceFilter, $true))
+        $agyTopLevel = @($agyAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
+        $agyFunctionNames = @($agyAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
         $selectorFunctionNames = @($selectorAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
-        $dotSources.Count -eq 2 -and $dotSources[0].Extent.Text -ceq '. $script:RegistryLibraryPath' -and $dotSources[1].Extent.Text -ceq '. $script:HealthLibraryPath' -and
+        $dotSources.Count -eq 3 -and $dotSources[0].Extent.Text -ceq '. $script:RegistryLibraryPath' -and $dotSources[1].Extent.Text -ceq '. $script:HealthLibraryPath' -and $dotSources[2].Extent.Text -ceq '. $script:AgyHealthLibraryPath' -and
         $text -match [regex]::Escape("`$script:RegistryLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\executor-registry.ps1'") -and
         $text -match [regex]::Escape("`$script:HealthLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\codex-account-health.ps1'") -and
+        $text -match [regex]::Escape("`$script:AgyHealthLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\agy-health.ps1'") -and
+        $agyDotSources.Count -eq 0 -and $agyTopLevel.Count -eq 0 -and $agyFunctionNames.Count -gt 0 -and
+        @($selectorFunctionNames | Where-Object { $agyFunctionNames -contains $_ }).Count -eq 0 -and @($healthFunctionNames | Where-Object { $agyFunctionNames -contains $_ }).Count -eq 0 -and
         $text -notmatch '(?im)^\s*(Import-Module|using\s+module)' -and $libraryDotSources.Count -eq 0 -and $libraryTopLevel.Count -eq 0 -and
         $healthDotSources.Count -eq 0 -and $healthTopLevel.Count -eq 0 -and $healthFunctionNames.Count -gt 0 -and
         $text -notmatch 'expires_at_utc' -and @($selectorFunctionNames | Where-Object { $healthFunctionNames -contains $_ }).Count -eq 0 -and
@@ -226,6 +241,11 @@ try {
             Set-Content -LiteralPath (Join-Path $isolated 'lib\codex-account-health.ps1') -Value 'function Get-CodexHealthContext { ' -Encoding utf8
             $healthBroken = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
             Copy-Item -LiteralPath $healthLibraryPath -Destination (Join-Path $isolated 'lib\codex-account-health.ps1') -Force
+            # agy 健康記錄共用函式檔不存在或有語法錯誤時，以 SelectorAgyHealthLibraryUnavailable 結束碼 1 明確失敗，stdout 為空。
+            $agyMissing = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
+            Set-Content -LiteralPath (Join-Path $isolated 'lib\agy-health.ps1') -Value 'function Get-AgyHealthContext { ' -Encoding utf8
+            $agyBroken = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
+            Copy-Item -LiteralPath $agyHealthLibraryPath -Destination (Join-Path $isolated 'lib\agy-health.ps1') -Force
             $otherDirectory = Join-Path $tempRoot 'other-cwd'
             $null = New-Item -ItemType Directory -Path $otherDirectory -Force
             $loaded = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath -WorkingDirectory $otherDirectory
@@ -235,6 +255,8 @@ try {
         $broken.ExitCode -eq 1 -and $broken.StdErr.StartsWith('SelectorRegistryLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($broken.StdOut) -and
         $healthMissing.ExitCode -eq 1 -and $healthMissing.StdErr.StartsWith('SelectorHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($healthMissing.StdOut) -and
         $healthBroken.ExitCode -eq 1 -and $healthBroken.StdErr.StartsWith('SelectorHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($healthBroken.StdOut) -and
+        $agyMissing.ExitCode -eq 1 -and $agyMissing.StdErr.StartsWith('SelectorAgyHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($agyMissing.StdOut) -and
+        $agyBroken.ExitCode -eq 1 -and $agyBroken.StdErr.StartsWith('SelectorAgyHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($agyBroken.StdOut) -and
         $loaded.ExitCode -eq 0 -and $loaded.Json.executor.id -ceq 'sonnet'
     }
     Test-Case S04 {
@@ -252,7 +274,7 @@ try {
     $registryRaw = Get-Content -LiteralPath $registryPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Test-Case D01 {
         $d = $describe.Json
-        $describe.ExitCode -eq 0 -and @($d.tags.hard).Count -eq 6 -and @($d.tags.constraint).Count -eq 2 -and (@($d.tags.hard).Count + @($d.tags.constraint).Count) -le 8 -and
+        $describe.ExitCode -eq 0 -and @($d.tags.hard).Count -eq 7 -and (@($d.tags.hard) -contains 'uiux') -and @($d.tags.constraint).Count -eq 2 -and (@($d.tags.hard).Count + @($d.tags.constraint).Count) -le 9 -and
         @($d.executors).Count -eq @($registryRaw.executors).Count -and @($d.types).Count -eq @($registryRaw.types.PSObject.Properties).Count -and (@($d.flags) -join ',') -eq 'E,T'
     }
     Test-Case D02 {
@@ -290,11 +312,11 @@ try {
         $expected.Count -gt 0 -and ($profiles -join ',') -ceq ($expected -join ',')
     }
     Test-Case D07 {
-        # design 類型：不要求旗標、禁用 write、沒有優先條件、不可略過；受理者依排序為 sonnet、opus。
+        # design 類型：不要求旗標、禁用 write、沒有優先條件、不可略過；受理者依排序為 agy-design、sonnet、opus（agy-design 只在帶 uiux 標籤時入選）。
         $design = @($describe.Json.types | Where-Object { $_.name -eq 'design' })[0]
         $acceptors = @($describe.Json.executors | Where-Object { @($_.accepts) -contains 'design' } | ForEach-Object { $_.id })
         $null -ne $design -and @($design.requiredFlags).Count -eq 0 -and (@($design.forbiddenTags) -join ',') -eq 'write,browse,desktop-control' -and @($design.preferred).Count -eq 0 -and $design.skippable -eq $false -and
-        ($acceptors -join ',') -ceq 'sonnet,opus'
+        ($acceptors -join ',') -ceq 'agy-design,sonnet,opus'
     }
     Test-Case D08 {
         # -Describe 的 Claude 執行者含 selfRepair（haiku 為否，sonnet、opus 為是），Codex 執行者沒有。
@@ -304,6 +326,14 @@ try {
         $byId['haiku'].selfRepair -eq $false -and $byId['sonnet'].selfRepair -eq $true -and $byId['opus'].selfRepair -eq $true -and
         $codexRows.Count -gt 0 -and @($codexRows | Where-Object { $null -ne $_.PSObject.Properties['selfRepair'] }).Count -eq 0
     }
+
+    # T046：出貨登錄表加入 antigravity 執行者後，同類任務的 antigravity 排序值在 Codex 之前。
+    # 以下驗證 Codex 與 Claude 選派邏輯的案例（P、F、L、EN、H、X 系列）改指向「不含 antigravity 節點」的登錄表副本，期望值維持原意；
+    # antigravity 的優先、離線改派與健康記錄行為由出貨登錄表案例 AG 系列驗證。
+    $codexOnlyRegistry = New-RegistryCopy 'codex-claude-only' { param($r) $r.executors = @($r.executors | Where-Object { $_.platform -cne 'antigravity' }) }
+    $script:DefaultRegistry = $codexOnlyRegistry
+    $shippedRegistryRaw = $registryRaw
+    $registryRaw = Get-Content -LiteralPath $codexOnlyRegistry -Raw -Encoding UTF8 | ConvertFrom-Json
 
     # 每類任務的選派
     Test-Case P01 { Assert-Selected '-Type edit -E true -T false' 'haiku' }
@@ -1296,6 +1326,7 @@ try {
             Copy-Item -LiteralPath $scriptPath -Destination (Join-Path $Directory 'scripts\Select-DispatchExecutor.ps1')
             Copy-Item -LiteralPath $libraryPath -Destination (Join-Path $Directory 'scripts\lib\executor-registry.ps1')
             Copy-Item -LiteralPath $healthLibraryPath -Destination (Join-Path $Directory 'scripts\lib\codex-account-health.ps1')
+            Copy-Item -LiteralPath $agyHealthLibraryPath -Destination (Join-Path $Directory 'scripts\lib\agy-health.ps1')
             return (Join-Path $Directory 'scripts\Select-DispatchExecutor.ps1')
         }
         $main = Join-Path $tempRoot 'default-main'
@@ -1379,6 +1410,299 @@ try {
             ((ConvertTo-Json -InputObject @($r.Json.candidates) -Depth 6) -ceq (ConvertTo-Json -InputObject @($expected.Json.candidates) -Depth 6))
         }
         $ok
+    }
+    # antigravity 執行者節點（T013）：假登錄表加入第三平台節點後的驗證與輸出
+    function New-AgyFixtureNode {
+        param([string]$Id = 'agy-one', [int]$Order = 55, [hashtable]$Override = @{})
+
+        $node = [ordered]@{ id = $Id; display = 'Agy'; platform = 'antigravity'; model = 'gemini-fixture'; effort = 'high'; family = 'gemini'; entry = 'scripts/Invoke-AgyRun.ps1'; accepts = @('look'); tags = @('net'); when = [pscustomobject]@{}; order = $Order; gated = $false }
+        foreach ($key in $Override.Keys) {
+            if ($null -eq $Override[$key]) { $node.Remove($key) } else { $node[$key] = $Override[$key] }
+        }
+        return [pscustomobject]$node
+    }
+    function New-AgyRegistry {
+        param([string]$Name, [hashtable]$Override = @{}, [scriptblock]$Mutate)
+
+        # New-FixtureRegistry 也有名為 $Mutate 的參數；內層區塊以動態範圍解析變數名稱，改用不同名稱的區域變數避免取到自己而無限遞迴。
+        $extraMutate = $Mutate
+        $nodeOverride = $Override
+        return (New-FixtureRegistry $Name {
+                param($r)
+                $r.executors = @($r.executors) + @(New-AgyFixtureNode -Override $nodeOverride)
+                if ($null -ne $extraMutate) { & $extraMutate $r }
+            })
+    }
+    Test-Case A01 {
+        $path = New-AgyRegistry 'a01'
+        $r = Invoke-Fixture '-Describe' $path
+        $row = @($r.Json.executors | Where-Object { $_.id -ceq 'agy-one' })[0]
+        $r.ExitCode -eq 0 -and $row.platform -ceq 'antigravity' -and $row.model -ceq 'gemini-fixture' -and $row.effort -ceq 'high' -and $row.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and
+        $null -eq $row.PSObject.Properties['profile'] -and $null -eq $row.PSObject.Properties['profileSettings'] -and $null -eq $row.PSObject.Properties['selfRepair'] -and
+        (@($r.Json.agyEfforts) -join ',') -ceq 'low,medium,high,xhigh'
+    }
+    Test-Case A02 { Assert-Rejected '-Type look' 'SelectorRegistryInvalid' 3 (New-AgyRegistry 'a02' @{ model = 'claude-x' }) }
+    Test-Case A03 { Assert-Rejected '-Type look' 'SelectorRegistryInvalid' 3 (New-AgyRegistry 'a03' @{ family = 'codex' }) }
+    Test-Case A04 { Assert-Rejected '-Type look' 'SelectorRegistryInvalid' 3 (New-AgyRegistry 'a04' @{ effort = 'ultra' }) }
+    Test-Case A05 { Assert-Rejected '-Type look' 'SelectorRegistryInvalid' 3 (New-AgyRegistry 'a05' @{ effort = $null }) }
+    Test-Case A06 {
+        $all = @('gemini-x-low', 'gemini-x-medium', 'gemini-x-high', 'gemini-x-xhigh', 'gemini-x-max')
+        $bad = @($all | Where-Object { (Invoke-Fixture '-Type look' (New-AgyRegistry ('a06-' + $_) @{ model = $_ })).ExitCode -ne 3 })
+        $bad.Count -eq 0
+    }
+    Test-Case A07 {
+        # 其他平台的節點不得有 effort
+        $claude = New-FixtureRegistry 'a07a' { param($r) $r.executors[0] | Add-Member -NotePropertyName effort -NotePropertyValue 'high' }
+        $codex = New-FixtureRegistry 'a07b' { param($r) $r.executors[1] | Add-Member -NotePropertyName effort -NotePropertyValue 'high' }
+        (Invoke-Fixture '-Type look' $claude).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $codex).ExitCode -eq 3
+    }
+    Test-Case A08 {
+        $selfRepair = New-AgyRegistry 'a08a' @{ selfRepair = $false }
+        $profile = New-AgyRegistry 'a08b' @{ profile = 'implement' }
+        $settings = New-AgyRegistry 'a08c' @{ profileSettings = [pscustomobject]@{ model = 'x' } }
+        (Invoke-Fixture '-Type look' $selfRepair).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $profile).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $settings).ExitCode -eq 3
+    }
+    Test-Case A09 {
+        # onlyForTags 不是 tags 的子集、不是陣列或重複時拒絕
+        $notSubset = New-AgyRegistry 'a09a' @{ onlyForTags = @('gui') }
+        $notArray = New-AgyRegistry 'a09b' @{ onlyForTags = 'net' }
+        $duplicate = New-AgyRegistry 'a09c' @{ onlyForTags = @('net', 'net') }
+        (Invoke-Fixture '-Type look' $notSubset).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $notArray).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $duplicate).ExitCode -eq 3
+    }
+    Test-Case A10 {
+        # 沒有 agyEfforts 時，含 antigravity 執行者的登錄表被拒絕；沒有 antigravity 執行者時不要求 agyEfforts
+        $without = New-AgyRegistry 'a10a' -Mutate { param($r) $r.PSObject.Properties.Remove('agyEfforts') }
+        $withoutNoAgy = New-FixtureRegistry 'a10b' { param($r) $r.PSObject.Properties.Remove('agyEfforts') }
+        (Invoke-Fixture '-Type look' $without).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $withoutNoAgy).ExitCode -eq 0
+    }
+    Test-Case A11 {
+        # entry 必須是 scripts 下的 .ps1
+        $bad = New-AgyRegistry 'a11a' @{ entry = '../x.ps1' }
+        $missing = New-AgyRegistry 'a11b' @{ entry = $null }
+        (Invoke-Fixture '-Type look' $bad).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $missing).ExitCode -eq 3
+    }
+    Test-Case A12 {
+        # 選出的 antigravity 執行者輸出 model、effort、entry，沒有 profile
+        $path = New-AgyRegistry 'a12' @{ order = 5 }
+        $r = Invoke-Fixture '-Type look -Offline charlie,delta' $path
+        $e = $r.Json.executor
+        $r.ExitCode -eq 0 -and $e.id -ceq 'agy-one' -and $e.model -ceq 'gemini-fixture' -and $e.effort -ceq 'high' -and $e.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and
+        $null -eq $e.PSObject.Properties['profile'] -and $null -eq $e.PSObject.Properties['selfRepair'] -and $e.platform -ceq 'antigravity'
+    }
+    Test-Case A13 {
+        # onlyForTags：任務有效標籤未涵蓋時以 tag-required 排除，涵蓋時成為候選
+        $path = New-AgyRegistry 'a13' @{ accepts = @('probe'); onlyForTags = @('net'); order = 5 }
+        $without = Invoke-Fixture '-Type probe' $path
+        $with = Invoke-Fixture '-Type probe -Tags net' $path
+        $reason = @($without.Json.considered | Where-Object { $_.id -ceq 'agy-one' })[0].reason
+        $reason -ceq 'tag-required:net' -and @($without.Json.candidates) -cnotcontains 'agy-one' -and @($with.Json.candidates) -ccontains 'agy-one'
+    }
+    Test-Case A14 {
+        # onlyForTags 未宣告的 antigravity 節點不受該條件影響；-Describe 只在有值時輸出 onlyForTags
+        $plain = Invoke-Fixture '-Describe' (New-AgyRegistry 'a14a')
+        $tagged = Invoke-Fixture '-Describe' (New-AgyRegistry 'a14b' @{ onlyForTags = @('net') })
+        $plainRow = @($plain.Json.executors | Where-Object { $_.id -ceq 'agy-one' })[0]
+        $taggedRow = @($tagged.Json.executors | Where-Object { $_.id -ceq 'agy-one' })[0]
+        $null -eq $plainRow.PSObject.Properties['onlyForTags'] -and (@($taggedRow.onlyForTags) -join ',') -ceq 'net'
+    }
+    Test-Case A15 {
+        # antigravity 節點頂層的 mcpServers 通過與 Codex 共用的驗證，-Describe 不輸出 mcpServers
+        $server = [ordered]@{ command = 'npx'; args = @('-y', '@playwright/mcp'); envVars = @('PLAYWRIGHT_MCP_OUTPUT_DIR'); enabledTools = @('browser_navigate', 'browser_snapshot') }
+        $path = New-AgyRegistry 'a15' @{ mcpServers = [ordered]@{ playwright = $server } }
+        $r = Invoke-Fixture '-Describe' $path
+        $row = @($r.Json.executors | Where-Object { $_.id -ceq 'agy-one' })[0]
+        $r.ExitCode -eq 0 -and $row.platform -ceq 'antigravity' -and $null -eq $row.PSObject.Properties['mcpServers']
+    }
+    Test-Case A16 {
+        # antigravity 的 mcpServers 驗證與 Codex 相同：enabledTools 空、名稱不合法、未知欄位、command 含不合法字元、省略 command 卻有 args 都拒絕
+        $cases = @{
+            'a16a' = @{ mcpServers = [ordered]@{ pw = [ordered]@{ command = 'cmd'; enabledTools = @() } } }
+            'a16b' = @{ mcpServers = [ordered]@{ 'Bad Name' = [ordered]@{ command = 'cmd'; enabledTools = @('t') } } }
+            'a16c' = @{ mcpServers = [ordered]@{ pw = [ordered]@{ command = 'cmd'; enabledTools = @('t'); url = 'x' } } }
+            'a16d' = @{ mcpServers = [ordered]@{ pw = [ordered]@{ command = 'a b;c'; enabledTools = @('t') } } }
+            'a16e' = @{ mcpServers = [ordered]@{ pw = [ordered]@{ args = @('x'); enabledTools = @('t') } } }
+        }
+        $bad = @($cases.Keys | Where-Object { (Invoke-Fixture '-Type look' (New-AgyRegistry $_ $cases[$_])).ExitCode -ne 3 })
+        $bad.Count -eq 0
+    }
+    Test-Case A17 {
+        # 只有 antigravity 節點可有頂層 mcpServers，Claude 與 Codex 節點有則拒絕
+        $server = [ordered]@{ command = 'cmd'; enabledTools = @('t') }
+        $claude = New-FixtureRegistry 'a17a' { param($r) $r.executors[0] | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{ pw = [pscustomobject]$server }) }
+        $codex = New-FixtureRegistry 'a17b' { param($r) $r.executors[1] | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{ pw = [pscustomobject]$server }) }
+        (Invoke-Fixture '-Type look' $claude).ExitCode -eq 3 -and (Invoke-Fixture '-Type look' $codex).ExitCode -eq 3
+    }
+    # AG 系列：出貨登錄表（含 antigravity 執行者）的選派行為（T043、T046）
+    function Invoke-ShippedSelect {
+        param([string]$ArgumentText, [string[]]$Extra = @())
+
+        return (Invoke-Selector -Arguments ((Split-Args $ArgumentText) + $Extra) -Registry $registryPath)
+    }
+    function New-AgyHealthEnvironment {
+        param([string]$Name, [object[]]$Entry = @(), [string]$RawText)
+
+        $root = Join-Path $tempRoot ('agyhealth-' + $Name)
+        $null = New-Item -ItemType Directory -Path $root -Force
+        $machine = Join-Path $root 'machine.json'
+        [IO.File]::WriteAllText($machine, '{"schema":"ai-agents.machine.v1","codex_accounts":[]}', $utf8NoBom)
+        $healthFile = Join-Path $root 'agy-health.json'
+        if ($PSBoundParameters.ContainsKey('RawText')) { [IO.File]::WriteAllText($healthFile, $RawText, $utf8NoBom) }
+        elseif ($Entry.Count -gt 0) { [IO.File]::WriteAllText($healthFile, ([ordered]@{ schema = 'ai-agents.agy-health.v1'; entries = @($Entry) } | ConvertTo-Json -Depth 6), $utf8NoBom) }
+        return [pscustomobject]@{ Machine = $machine; Health = $healthFile }
+    }
+    function New-AgyHealthEntry {
+        param([string]$Reason, [string]$ExecutorId = 'agy-review', [string]$Model = 'gemini-4-neon', [string]$ExpiresUtc = '2026-12-04T01:00:00Z')
+
+        return [ordered]@{ executor_id = $ExecutorId; model = $Model; reason_code = $Reason; recorded_at_utc = '2026-12-03T23:00:00Z'; expires_at_utc = $ExpiresUtc; evidence = [ordered]@{ test = 'fixture' } }
+    }
+    $agyNow = @('-NowUtc', '2026-12-04T00:00:00Z')
+    Test-Case AG01 {
+        # 同類任務的 antigravity 執行者排序在 Codex 之前：review、factcheck 與（授權後）advise 先選 antigravity
+        $review = Invoke-ShippedSelect '-Type review -ImplementerFamily claude'
+        $factcheck = Invoke-ShippedSelect '-Type factcheck'
+        $advise = Invoke-ShippedSelect '-Type advise -Authorized -ImplementerFamily claude'
+        $unauthorized = Invoke-ShippedSelect '-Type advise -ImplementerFamily claude'
+        $review.ExitCode -eq 0 -and $review.Json.executor.id -ceq 'agy-review' -and $review.Json.executor.platform -ceq 'antigravity' -and $review.Json.executor.model -ceq 'gemini-4-neon' -and $review.Json.executor.effort -ceq 'high' -and
+        $null -eq $review.Json.executor.PSObject.Properties['profile'] -and $review.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and
+        $factcheck.Json.executor.id -ceq 'agy-factcheck' -and $advise.Json.executor.id -ceq 'agy-advisor' -and
+        $unauthorized.ExitCode -eq 20 -and $unauthorized.Json.status -ceq 'needs-authorization' -and $unauthorized.Json.executor.id -ceq 'agy-advisor'
+    }
+    Test-Case AG02 {
+        # agy 不受理的類型維持原執行者：edit 與 design 沿用 Claude；test 由 agy-test 受理（排序 18 在 codex-test 之前），離線改選 codex-test，再離線改選 sonnet
+        $test = Invoke-ShippedSelect '-Type test'
+        $offline = Invoke-ShippedSelect '-Type test -Offline agy-test'
+        $claude = Invoke-ShippedSelect '-Type test -Tags browse -Offline agy-test,codex-test'
+        $edit = Invoke-ShippedSelect '-Type edit -E true -T false'
+        $design = Invoke-ShippedSelect '-Type design'
+        $test.Json.executor.id -ceq 'agy-test' -and $test.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and (@($test.Json.candidates) -join ',') -ceq 'agy-test,codex-test,sonnet' -and
+        $offline.Json.executor.id -ceq 'codex-test' -and $claude.Json.executor.id -ceq 'sonnet' -and
+        $edit.Json.executor.id -ceq 'haiku' -and $design.Json.executor.id -ceq 'sonnet'
+    }
+    Test-Case AG03 {
+        # 實作者為 codex 家族時，gemini 家族的 agy-review 滿足 family 優先條件，排序值最小而被選出；Codex 審查者因同家族排在其後
+        $r = Invoke-ShippedSelect '-Type review -ImplementerFamily codex'
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'agy-review,sonnet,opus,codex-review'
+    }
+    Test-Case AG04 {
+        # antigravity 離線時改派同類 Codex，再離線改派 Claude；advise 全部離線為 omitted
+        $codex = Invoke-ShippedSelect '-Type review -ImplementerFamily claude -Offline agy-review'
+        $claude = Invoke-ShippedSelect '-Type review -ImplementerFamily claude -Offline agy-review,codex-review'
+        $factcheck = Invoke-ShippedSelect '-Type factcheck -Offline agy-factcheck'
+        $advise = Invoke-ShippedSelect '-Type advise -Authorized -ImplementerFamily claude -Offline agy-advisor'
+        $omitted = Invoke-ShippedSelect '-Type advise -Authorized -ImplementerFamily claude -Offline agy-advisor,codex-advisor'
+        $codex.Json.executor.id -ceq 'codex-review' -and $claude.Json.executor.id -ceq 'sonnet' -and (@($claude.Json.unmetPreferences) -join ',') -ceq 'family' -and
+        $factcheck.Json.executor.id -ceq 'codex-factcheck' -and $advise.Json.executor.id -ceq 'codex-advisor' -and $omitted.ExitCode -eq 21 -and $omitted.Json.status -ceq 'omitted'
+    }
+    Test-Case AG05 {
+        # 未完成次數達上限的 antigravity 執行者略過，改選下一位
+        $r = Invoke-ShippedSelect ('-Type review -ImplementerFamily claude -Incomplete agy-review:' + $shippedRegistryRaw.maxIncomplete)
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review'
+    }
+    Test-Case AG06 {
+        # -Describe 列出六位 antigravity 執行者，輸出 model 與 effort，沒有 profile、selfRepair 與 profileSettings，並附 agyEfforts
+        $r = Invoke-ShippedSelect '-Describe'
+        $rows = @($r.Json.executors | Where-Object { $_.platform -ceq 'antigravity' })
+        $ids = ($rows | ForEach-Object { $_.id }) -join ','
+        $r.ExitCode -eq 0 -and $rows.Count -eq 6 -and $ids -ceq 'agy-test,agy-review,agy-factcheck,agy-generate,agy-advisor,agy-design' -and
+        @($rows | Where-Object { $null -ne $_.PSObject.Properties['profile'] -or $null -ne $_.PSObject.Properties['selfRepair'] -or $null -ne $_.PSObject.Properties['profileSettings'] }).Count -eq 0 -and
+        @($rows | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.model) -or [string]::IsNullOrWhiteSpace([string]$_.effort) }).Count -eq 0 -and (@($r.Json.agyEfforts) -join ',') -ceq 'low,medium,high,xhigh'
+    }
+    Test-Case AG07 {
+        # 健康記錄檔不存在時 labels.agyHealth.state 為 absent，仍選 antigravity
+        $env1 = New-AgyHealthEnvironment 'absent'
+        $r = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and $r.Json.labels.agyHealth.state -ceq 'absent' -and $r.Json.labels.agyHealth.path -ceq $env1.Health -and @($r.Json.skipped).Count -eq 0
+    }
+    Test-Case AG08 {
+        # usage-limit 有效時全部 antigravity 執行者都略過，原因為 agy-health，改選 Codex；到期後恢復
+        $env1 = New-AgyHealthEnvironment 'usage' -Entry @(New-AgyHealthEntry 'usage-limit' -ExpiresUtc '2026-12-04T01:00:00Z')
+        $blocked = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $factcheck = Invoke-ShippedSelect '-Type factcheck' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $expired = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $env1.Machine, '-NowUtc', '2026-12-04T01:00:00Z'))
+        $row = @($blocked.Json.skipped | Where-Object { $_.id -ceq 'agy-review' })[0]
+        $blocked.Json.executor.id -ceq 'codex-review' -and $blocked.Json.labels.agyHealth.state -ceq 'ok' -and $row.reason -ceq 'agy-health' -and (@($row.kinds) -join ',') -ceq 'usage-limit' -and
+        $factcheck.Json.executor.id -ceq 'codex-factcheck' -and @($factcheck.Json.skipped | Where-Object { $_.id -ceq 'agy-factcheck' }).Count -eq 1 -and
+        $blocked.Json.dispatchLine -match 'Antigravity 額度用完' -and $expired.Json.executor.id -ceq 'agy-review' -and @($expired.Json.skipped).Count -eq 0
+    }
+    Test-Case AG09 {
+        # model-not-supported 只擋 model 相同的執行者
+        $same = New-AgyHealthEnvironment 'unsupported-same' -Entry @(New-AgyHealthEntry 'model-not-supported' -Model 'gemini-4-neon')
+        $other = New-AgyHealthEnvironment 'unsupported-other' -Entry @(New-AgyHealthEntry 'model-not-supported' -Model 'gemini-other')
+        $blocked = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $same.Machine) + $agyNow)
+        $free = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $other.Machine) + $agyNow)
+        $row = @($blocked.Json.skipped | Where-Object { $_.id -ceq 'agy-review' })[0]
+        $blocked.Json.executor.id -ceq 'codex-review' -and (@($row.kinds) -join ',') -ceq 'model-not-supported' -and $blocked.Json.dispatchLine -match 'Antigravity 不支援該 model' -and
+        $free.Json.executor.id -ceq 'agy-review' -and @($free.Json.skipped).Count -eq 0
+    }
+    Test-Case AG10 {
+        # 健康記錄檔毀損時 state 為 invalid，不擋任何 antigravity 執行者
+        $bad = New-AgyHealthEnvironment 'invalid' -RawText '{ not json'
+        $wrongSchema = New-AgyHealthEnvironment 'wrong-schema' -RawText '{"schema":"other","entries":[]}'
+        $a = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $bad.Machine) + $agyNow)
+        $b = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $wrongSchema.Machine) + $agyNow)
+        $a.ExitCode -eq 0 -and $a.Json.executor.id -ceq 'agy-review' -and $a.Json.labels.agyHealth.state -ceq 'invalid' -and $b.Json.labels.agyHealth.state -ceq 'invalid' -and $b.Json.executor.id -ceq 'agy-review'
+    }
+    Test-Case AG11 {
+        # 健康記錄只影響 antigravity：Codex 執行者不因 agy 記錄略過（略過的只有 agy-test），選派入口不寫入或建立 agy-health.json
+        $env1 = New-AgyHealthEnvironment 'readonly' -Entry @(New-AgyHealthEntry 'usage-limit')
+        $before = [IO.File]::ReadAllText($env1.Health)
+        $r = Invoke-ShippedSelect '-Type test' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $absent = New-AgyHealthEnvironment 'readonly-absent'
+        $null = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $absent.Machine) + $agyNow)
+        $r.Json.executor.id -ceq 'codex-test' -and (@($r.Json.skipped | ForEach-Object { $_.id }) -join ',') -ceq 'agy-test' -and [IO.File]::ReadAllText($env1.Health) -ceq $before -and -not (Test-Path -LiteralPath $absent.Health)
+    }
+    Test-Case AG12 {
+        # UIUX 分流：帶 uiux 標籤的 design 選中 agy-design，離線改選 sonnet；未帶標籤的 design 候選清單不含 agy-design，原因為 tag-required:uiux
+        $tagged = Invoke-ShippedSelect '-Type design -Tags uiux'
+        $offline = Invoke-ShippedSelect '-Type design -Tags uiux -Offline agy-design'
+        $plain = Invoke-ShippedSelect '-Type design'
+        $plainRow = @($plain.Json.considered | Where-Object { $_.id -ceq 'agy-design' })[0]
+        $tagged.Json.executor.id -ceq 'agy-design' -and $tagged.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and (@($tagged.Json.candidates) -join ',') -ceq 'agy-design,sonnet,opus' -and
+        $offline.Json.executor.id -ceq 'sonnet' -and
+        $plain.Json.executor.id -ceq 'sonnet' -and (@($plain.Json.candidates) -join ',') -ceq 'sonnet,opus' -and $plainRow.reason -ceq 'tag-required:uiux'
+    }
+    Test-Case AG13 {
+        # agy-design 的其他類型與其他標籤：不受理 review，帶 uiux 的 test 與 edit 不選 agy-design；Claude 執行者帶 uiux 標籤（opus 與 sonnet 受理 design 時皆可滿足）
+        $edit = Invoke-ShippedSelect '-Type edit -Tags uiux -E true -T false'
+        $review = Invoke-ShippedSelect '-Type review -Tags uiux -ImplementerFamily claude'
+        $rawDesign = @($shippedRegistryRaw.executors | Where-Object { $_.id -ceq 'agy-design' })[0]
+        $claudeTags = @($shippedRegistryRaw.executors | Where-Object { $_.platform -ceq 'claude' -and $_.id -cne 'haiku' } | ForEach-Object { @($_.tags) -contains 'uiux' })
+        $edit.ExitCode -eq 0 -and $edit.Json.executor.id -cne 'agy-design' -and $review.Json.executor.id -cne 'agy-design' -and
+        $rawDesign.order -eq 45 -and (@($rawDesign.onlyForTags) -join ',') -ceq 'uiux' -and (@($claudeTags | Where-Object { -not $_ }).Count -eq 0)
+    }
+    Test-Case AG14 {
+        # 影像產生：agy-generate（image-gen）排在 codex-factcheck 之前，離線改選 codex-factcheck，兩者都離線為 stopped；agy-test 不受理 generate
+        $selected = Invoke-ShippedSelect '-Type generate'
+        $offline = Invoke-ShippedSelect '-Type generate -Offline agy-generate'
+        $both = Invoke-ShippedSelect '-Type generate -Offline agy-generate,codex-factcheck'
+        $describe = Invoke-ShippedSelect '-Describe'
+        $ids = @($describe.Json.executors | ForEach-Object { $_.id })
+        $selected.Json.executor.id -ceq 'agy-generate' -and (@($selected.Json.candidates) -join ',') -ceq 'agy-generate,codex-factcheck' -and
+        $selected.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and $selected.Json.dispatchLine -ceq '[派工] 交給 Antigravity generate：產生影像' -and
+        $offline.Json.executor.id -ceq 'codex-factcheck' -and $both.ExitCode -eq 22 -and $both.Json.status -ceq 'stopped' -and
+        ($ids -ccontains 'agy-test') -and ($ids -ccontains 'agy-generate') -and ($ids -ccontains 'agy-design')
+    }
+    Test-Case AG15 {
+        # agy-test 的登錄內容：排序 18、受理 test、標籤 web、browse、desktop-control，playwright 與 flaui-mcp 兩個 MCP 伺服器各自只開放需要的工具，flaui-mcp 的 command 不寫入登錄表
+        $raw = @($shippedRegistryRaw.executors | Where-Object { $_.id -ceq 'agy-test' })[0]
+        $codexRaw = @($shippedRegistryRaw.executors | Where-Object { $_.id -ceq 'codex-test' })[0]
+        $servers = @($raw.mcpServers.PSObject.Properties.Name) -join ','
+        $codexServers = @($codexRaw.profileSettings.mcpServers.PSObject.Properties.Name) -join ','
+        $sameTools = $true
+        foreach ($name in $raw.mcpServers.PSObject.Properties.Name) {
+            if ((@($raw.mcpServers.$name.enabledTools) -join ',') -cne (@($codexRaw.profileSettings.mcpServers.$name.enabledTools) -join ',')) { $sameTools = $false }
+        }
+        $raw.order -eq 18 -and $raw.platform -ceq 'antigravity' -and (@($raw.accepts) -join ',') -ceq 'test' -and (@($raw.tags | Sort-Object) -join ',') -ceq 'browse,desktop-control,web' -and
+        $servers -ceq $codexServers -and $sameTools -and $null -eq $raw.mcpServers.'flaui-mcp'.PSObject.Properties['command'] -and $null -eq $raw.PSObject.Properties['profileSettings']
+    }
+    Test-Case AG16 {
+        # agy-test 的健康記錄與未完成次數：usage-limit 有效時略過並改選 codex-test；未完成次數達上限同樣略過；model-not-supported 只擋 model 相同者
+        $usage = New-AgyHealthEnvironment 'ag16-usage' -Entry @(New-AgyHealthEntry 'usage-limit' -ExecutorId 'agy-test' -Model 'gemini-4-hydrogen')
+        $model = New-AgyHealthEnvironment 'ag16-model' -Entry @(New-AgyHealthEntry 'model-not-supported' -ExecutorId 'agy-test' -Model 'gemini-other')
+        $blocked = Invoke-ShippedSelect '-Type test' (@('-MachineConfigPath', $usage.Machine) + $agyNow)
+        $free = Invoke-ShippedSelect '-Type test' (@('-MachineConfigPath', $model.Machine) + $agyNow)
+        $incomplete = Invoke-ShippedSelect ('-Type test -Incomplete agy-test:' + $shippedRegistryRaw.maxIncomplete)
+        $blocked.Json.executor.id -ceq 'codex-test' -and $free.Json.executor.id -ceq 'agy-test' -and $incomplete.Json.executor.id -ceq 'codex-test'
     }
     # 結束碼與 stderr 格式彙整
     Test-Case Z01 {

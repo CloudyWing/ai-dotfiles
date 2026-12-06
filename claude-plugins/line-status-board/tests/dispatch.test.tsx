@@ -70,6 +70,49 @@ test('Z2a result texts follow the action the user can take', () => {
   expect(dispatchResultText(null, null, null)).toBe('結果不明')
   expect([durationText(null), durationText(-1), durationText(59.9), durationText(3600)]).toEqual(['', '', '59 秒', '1 小時'])
 })
+test('Z2a every failure reason written by the Codex, Antigravity and Claude run records has a plain-language text', () => {
+  const expected: Record<string, string> = {
+    'timeout': '超過時限',
+    'nonzero-exit': '執行異常結束',
+    'no-last-message': '沒有產出結論',
+    'response-empty': '沒有產出結論',
+    'report-missing': '沒有產出報告',
+    'report-empty': '沒有產出報告',
+    'launch-failed': '無法啟動',
+    'unauthorized': '登入失效',
+    'agent-error': '執行時發生錯誤',
+    'output-invalid': '輸出內容無法解讀',
+    'permission-skipped': '需要的權限被略過',
+    'questions-missing': '部分題目沒有回答',
+    'source-changed': '唯讀的目標被改動',
+    'demo-empty': '沒有產出 Demo 檔',
+    'demo-path-invalid': 'Demo 檔的路徑不符規定',
+    'demo-locked': 'Demo 目的地正被使用',
+    'image-missing': '沒有產出圖片',
+    'image-copy-failed': '圖片無法存到目的地',
+    'dispatch-changed': '派遣檔在執行中被改動',
+    'review-report-invalid': '審查報告格式不符',
+  }
+  for (const [reason, text] of Object.entries(expected)) {
+    expect(dispatchResultText('failed', reason, null)).toBe(`失敗（${text}）`)
+    expect(text).not.toContain(reason)
+  }
+  // 登入失效的失敗紀錄（Antigravity 以 failed 記錄）不被歸為原因不明。
+  expect(dispatchResultText('failed', 'unauthorized', 'unauthorized')).toBe('失敗（登入失效）')
+  expect(dispatchResultText('failed', 'toString', null)).toBe('失敗（原因不明）')
+  expect(dispatchResultText('failed', null, null)).toBe('失敗（原因不明）')
+})
+test('Z2a antigravity run keeps its executor platform and records without the field still parse', () => {
+  const parsed = parseDispatch({ runs: [{ RunKey: 'a', LineSlug: 'l', State: 'ended', ExecutorPlatform: 'antigravity', Account: 'agy' }, { RunKey: 'c', LineSlug: 'l', State: 'ended', ExecutorPlatform: 'codex', Account: 'agy' }, { RunKey: 'old', LineSlug: 'l', State: 'ended', Account: 'agy' }, { RunKey: 'bad', LineSlug: 'l', State: 'ended', ExecutorPlatform: 5 }], accounts: [], totalCount: 4, warnings: [], error: null })
+  expect(parsed?.runs.map(run => [run.RunKey, run.ExecutorPlatform ?? null])).toEqual([['a', 'antigravity'], ['c', 'codex'], ['old', null]])
+  // 帳號名相同的 Codex 與 Antigravity 兩個項目，各自只取自己平台的最近結果。
+  const value = documentWith({ runs: [], accounts: [{ Name: 'agy', Platform: 'codex', LastResult: 'failed', LastFailureReason: 'timeout', LastEndedUtc: '2026-11-16T11:00:00Z', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', LastResult: 'success', LastEndedUtc: '2026-11-16T11:30:00Z', Unsupported: [] }], totalCount: 0, warnings: [], error: null })
+  value.quota = [{ Name: 'agy', State: 'ok', PrimaryRemaining: 40 }]
+  const snap = buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now)
+  expect(snap.quota.rows.map(item => item.name)).toEqual(['agy', 'Antigravity'])
+  expect(segmentsText(snap.quota.rows[0].extra)).toContain('上次派工失敗（超過時限）')
+  expect(segmentsText(snap.quota.rows[1].extra)).toBe('上次派工完成 · 30 分鐘前')
+})
 test('Z2a dispatch block lists running and overdue runs first and limits the rest', () => {
   const ended = Array.from({ length: 8 }, (_, i): DispatchRun => ({ ...base, RunKey: `e${i}`, LineSlug: `ended-${i}`, Result: 'success', EndedUtc: '2026-11-16T11:00:00Z' }))
   const value = dispatch([{ ...base, RunKey: 'r', LineSlug: 'running-1', State: 'running', StartedUtc: '2026-11-16T11:00:00Z' }, { ...base, RunKey: 'o', LineSlug: 'overdue-1', State: 'overdue', StartedUtc: '2026-11-16T09:00:00Z' }, ...ended], { totalCount: 30, warnings: ['讀不到派工的逾時設定'] })
@@ -135,6 +178,54 @@ test('usage-limit-display account row shows the recorded recovery time between t
 test('usage-limit-display lenient parse keeps the account when the new fields have the wrong type', () => {
   const parsed = parseDispatch({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [], UsageLimitUntilUtc: 123, UsageLimitBasis: { a: 1 } }, { Name: 'acct-b', Unsupported: [], UsageLimitUntilUtc: '2026-11-16T15:00:00Z', UsageLimitBasis: 'default' }, { Name: 'acct-c', Unsupported: [] }], totalCount: 0, warnings: [], error: null })
   expect(parsed?.accounts.map(item => [item.Name, item.UsageLimitUntilUtc ?? null, item.UsageLimitBasis ?? null])).toEqual([['acct-a', null, null], ['acct-b', '2026-11-16T15:00:00Z', 'default'], ['acct-c', null, null]])
+})
+test('antigravity-row quota block adds an Antigravity row after the Codex rows from the antigravity dispatch account', () => {
+  const pad2 = (value: number) => String(value).padStart(2, '0')
+  const localStamp = (at: Date) => `${pad2(at.getMonth() + 1)}/${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+  const snapshotFor = (accounts: Record<string, unknown>[]) => {
+    const value = documentWith({ runs: [], accounts, totalCount: 0, warnings: [], error: null })
+    value.quota = [{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
+    return buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now)
+  }
+  const codex = { Name: 'acct-a', Platform: 'codex', Unsupported: [] }
+  const until = new Date(now.getTime() + 3 * 3600000)
+  const untilText = until.toISOString()
+  const limited = snapshotFor([codex, { Name: 'agy', Platform: 'antigravity', Unsupported: [], LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z', UsageLimitUntilUtc: untilText, UsageLimitBasis: 'server-reset' }])
+  expect(limited.quota.rows.map(item => item.name)).toEqual(['acct-a', 'Antigravity'])
+  expect(limited.quota.rows[1].right).toBe('-')
+  expect(limited.quota.rows[1].dot).toBe('error')
+  expect(limited.quota.rows[1].bar).toBe(null)
+  expect(segmentsText(limited.quota.rows[1].extra)).toBe(`上次派工完成 · 1 小時前 · 額度用完 · 恢復 ${localStamp(until)}（約 3 小時後）`)
+  expect(limited.quota.rows[0].extra ?? null).toBe(null)
+  const estimated = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], UsageLimitUntilUtc: untilText, UsageLimitBasis: 'default' }])
+  expect(segmentsText(estimated.quota.rows[1].extra)).toBe(`額度用完 · 預估恢復 ${localStamp(until)}（約 3 小時後）`)
+  const unsupported = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [{ Profile: 'agy-neon', Model: 'gemini-4-neon' }] }])
+  expect(unsupported.quota.rows[1].dot).toBe('warning')
+  expect(segmentsText(unsupported.quota.rows[1].extra)).toBe('不支援 gemini-4-neon')
+  const quiet = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' }])
+  expect(quiet.quota.rows[1].dot).toBe('inactive')
+  expect(segmentsText(quiet.quota.rows[1].extra)).toBe('上次派工完成 · 1 小時前')
+  // 時間已過時不顯示額度用完，圓點依上次結果。
+  const past = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], LastResult: 'failed', LastFailureReason: 'timeout', UsageLimitUntilUtc: '2026-11-16T11:00:00Z', UsageLimitBasis: 'default' }])
+  expect(past.quota.rows[1].dot).toBe('error')
+  expect(segmentsText(past.quota.rows[1].extra)).toBe('上次派工失敗（超過時限）')
+})
+test('antigravity-row no antigravity dispatch account leaves the quota block unchanged and never matches a Codex row by name', () => {
+  const none = documentWith({ runs: [], accounts: [{ Name: 'acct-a', Platform: 'codex', Unsupported: [] }, { Name: 'acct-b', Unsupported: [] }], totalCount: 0, warnings: [], error: null })
+  none.quota = [{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
+  const plain = buildSnapshot({ ok: true, value: none }, { ok: true, value: [] }, now)
+  expect(plain.quota.rows.map(item => item.name)).toEqual(['acct-a'])
+  expect(buildSnapshot({ ok: true, value: documentWith(undefined) }, { ok: true, value: [] }, now).quota.rows).toEqual([])
+  // Codex 帳號名剛好是 agy 時，不會取到 Antigravity 項目的資料。
+  const clash = documentWith({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [{ Model: 'gemini-4-neon' }] }], totalCount: 0, warnings: [], error: null })
+  clash.quota = [{ Name: 'agy', State: 'ok', PrimaryRemaining: 40 }]
+  const snap = buildSnapshot({ ok: true, value: clash }, { ok: true, value: [] }, now)
+  expect(snap.quota.rows.map(item => item.name)).toEqual(['agy', 'Antigravity'])
+  expect(snap.quota.rows[0].extra ?? null).toBe(null)
+  expect(segmentsText(snap.quota.rows[1].extra)).toBe('不支援 gemini-4-neon')
+  // 舊版腳本沒有 Platform 欄位，解析為 null 並維持 Codex 行為。
+  const old = parseDispatch({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', Unsupported: [] }, { Name: 'x', Platform: 5, Unsupported: [] }] })
+  expect(old?.accounts.map(item => item.Platform ?? null)).toEqual([null, 'antigravity', null])
 })
 test('quota-reset-display limit-reached account row shows the server reset time only while it is in the future', () => {
   // 重設時間不含時區，以本地時間解析；測試以本地時間建構 now，避免依賴執行機器的時區。

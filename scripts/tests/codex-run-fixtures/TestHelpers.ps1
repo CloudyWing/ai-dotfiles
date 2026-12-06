@@ -15,6 +15,19 @@ function Get-TestTempRoot {
     return [IO.Path]::GetTempPath().TrimEnd('\', '/')
 }
 
+function New-CodexOnlyRegistry {
+    # 出貨登錄表移除 antigravity 節點後寫成暫存檔，回傳路徑。供以選派入口驗證 Codex 帳號健康行為的測試使用，結果不受 agy 執行者的順序影響。
+    [CmdletBinding()]
+    param([string]$Name = 'registry')
+
+    $shipped = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'dispatch\executor-registry.json'
+    $registry = [IO.File]::ReadAllText($shipped) | ConvertFrom-Json
+    $registry.executors = @($registry.executors | Where-Object { $_.platform -cne 'antigravity' })
+    $path = Join-Path (New-TestDirectory -Name $Name) 'executor-registry.json'
+    [IO.File]::WriteAllText($path, ($registry | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding($false)))
+    return $path
+}
+
 function New-TestDirectory {
     [CmdletBinding()]
     param([string]$Name = 'dir')

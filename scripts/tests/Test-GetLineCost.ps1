@@ -44,7 +44,8 @@ function Write-Record {
         [Parameter(Mandatory)][string]$RunId,
         [Parameter(Mandatory)][string]$Result,
         [Parameter(Mandatory)][object]$Usage,
-        [object]$Duration = 100.5
+        [object]$Duration = 100.5,
+        [string]$Platform = ''
     )
     $record = [ordered]@{
         run_id = $RunId; dispatch_slug = "d-$RunId"; task_type = 'review'; model = 'model-a'
@@ -53,6 +54,7 @@ function Write-Record {
         started_utc = '2026-11-01T00:00:00Z'; ended_utc = "2026-11-01T00:10:0$($RunId.Substring($RunId.Length - 1))Z"; duration_seconds = $Duration
         usage = $Usage
     }
+    if ($Platform -ne '') { $record['executor_platform'] = $Platform }
     [IO.File]::WriteAllText((Join-Path $Report "runs\x-$RunId.record.json"), ($record | ConvertTo-Json -Depth 5), $utf8)
 }
 function Write-Ledger {
@@ -77,6 +79,7 @@ try {
     if ($null -ne $r.json.claude) { throw 'empty claude should be null' }
     if (-not $r.json.claude_unavailable_reason) { throw 'empty claude reason missing' }
     Assert-Equal @($r.json.warnings).Count 1 'empty warnings'
+    Assert-Equal @($r.json.warnings)[0] '此線沒有任何外部執行者的執行紀錄或成本事件列。' 'empty warning text'
 
     # 只有成功：記錄加同 runId 的事件列，循環標示取自事件列。
     $report = New-Line 'ok-line'
@@ -151,6 +154,19 @@ try {
     Assert-Equal $r.json.codex.totals.input_tokens $null 'nouse input null'
     Assert-Equal $r.json.codex.totals.cached_input_tokens $null 'nouse cached null'
     Assert-Equal $r.json.codex.by_model.'model-a'.output_tokens $null 'nouse model output null'
+
+    # Antigravity 執行者的執行紀錄：platform 為 antigravity，usage 有值時併入合計。
+    $report = New-Line 'agy-line'
+    Write-Record $report 'r1' 'success' ([ordered]@{ status = 'recorded'; input_tokens = 400; cached_input_tokens = 100; output_tokens = 20 }) 100.5 'antigravity'
+    Write-Record $report 'r2' 'success' ([ordered]@{ status = 'recorded'; input_tokens = 600; cached_input_tokens = 0; output_tokens = 30 })
+    $r = Invoke-LineCost @('-WorkRoot', $root, '-LineSlug', 'agy-line')
+    Assert-Equal $r.code 0 'agy exit'
+    Assert-Equal $r.json.codex.run_count 2 'agy run_count'
+    Assert-Equal $r.json.codex.runs[0].platform 'antigravity' 'agy platform'
+    Assert-Equal $r.json.codex.runs[1].platform 'codex' 'codex platform kept'
+    Assert-Equal $r.json.codex.totals.input_tokens 1000 'agy input'
+    Assert-Equal $r.json.codex.totals.claude_runs_without_usage 0 'agy not counted as claude'
+    Assert-Equal @($r.json.warnings).Count 0 'agy warnings'
 
     # 不存在的線與無效 slug 以結束碼 1 回報。
     Assert-Equal (Invoke-LineCost @('-WorkRoot', $root, '-LineSlug', 'no-such-line')).code 1 'missing line exit'

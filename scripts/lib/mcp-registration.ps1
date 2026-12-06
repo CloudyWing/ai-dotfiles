@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# MCP 登記腳本（Register-McpServer.ps1）的實際內容：mcp-lab、infra-lab 與 Playwright MCP 登記到 Claude Code 使用者層，FlaUI.Mcp 的指令寫入 Codex 桌面版設定檔並登記到 Claude Code 使用者層，以及各項的唯讀檢查。
+# MCP 登記腳本（Register-McpServer.ps1）的實際內容：mcp-lab、infra-lab 與 Playwright MCP 登記到 Claude Code 使用者層，FlaUI.Mcp 的指令寫入 Codex 桌面版設定檔、登記到 Claude Code 使用者層並寫入 machine.json（agy 入口讀取），以及各項的唯讀檢查。
 # 由 Register-McpServer.ps1 在版本判斷之後以 dot-source 載入，只定義函式，不在載入時執行任何動作。
 # 本檔使用 lib\claude-user-config.ps1 的函式（範本讀取、登記計畫、Claude CLI 呼叫、WSL 與連接埠探測），
 # 以及 codex-run\45-profile-sync.ps1 的 Read-CodexAccountConfigState、Test-CodexMcpServerMentioned（讀取 TOML 設定檔的編碼與行尾、判斷伺服器是否可能已被定義）。
@@ -7,6 +7,9 @@
 # 兩者都只新增或更新 [mcp_servers.flaui-mcp] 的 command（派工帳號缺少該表時依 Setup 複製的形式追加整張表，含 enabled = false），其餘位元組不變；
 # 每個檔案寫入前各備份一份（同一次執行共用一個備份目錄，以相對路徑區分來源），寫入前確認原檔自讀取後未被改動，設定檔是連結時寫入連結指向的實際檔案；
 # 不建立設定檔，不刪除 .codex 目錄下的任何檔案（暫存檔只在寫入流程內建立並取代原檔）。
+# 另一個寫入點是 Set-FlaUIMachineMcpCommand：只新增或更新 .local\machine.json 的 mcp_commands.flaui-mcp（agy 入口讀取的位置，與 Claude 和 Codex 的設定無關），
+# 其餘內容、BOM 與換行不變，同樣經備份與受保護寫入；machine.json 不存在時建立只含 schema 與 mcp_commands 的新檔（僅此一處會建立檔案，沒有原檔可備份）。
+# machine.json 以 System.Text.Json.Nodes 剖析與輸出，不經 ConvertFrom-Json（後者會轉換類日期字串、重排數字）。
 # 派工帳號的清單取自 dispatch\dispatch-evidence.ps1 的 Read-CodexAccountConfiguration，呼叫端須先載入 dispatch\common-runtime.ps1、git-baseline.ps1 與 dispatch-evidence.ps1。
 
 function Get-FlaUIMcpState {
@@ -91,7 +94,9 @@ function Invoke-FlaUIConfigWrite {
         [Parameter(Mandatory)][string]$BackupRoot,
         [Parameter(Mandatory)]$BackupContext,
         [Parameter(Mandatory)][string]$BackupRelativePath,
-        [Parameter(Mandatory)][string]$Operation
+        [Parameter(Mandatory)][string]$Operation,
+        # 檔案原本不存在（machine.json 的建立）：沒有原檔可備份，寫入時預期目標仍不存在。
+        [switch]$NewFile
     )
 
     $backupPath = $null
@@ -103,8 +108,10 @@ function Invoke-FlaUIConfigWrite {
         [byte[]]$originalBytes = $encoding.GetBytes($State.Text)
         [byte[]]$newBytes = $encoding.GetBytes($NewText)
         if ($State.HasBom) { $originalBytes = [byte[]]($bom + $originalBytes); $newBytes = [byte[]]($bom + $newBytes) }
-        $backupPath = Save-ConfigFileBackup -Context $BackupContext -BackupRoot $BackupRoot -RelativePath $BackupRelativePath -Bytes $originalBytes -SourcePath $ConfigPath -Operation $Operation
-        $writeStatus = Write-ConfigFileGuarded -Path $WriteTarget.Path -ExpectedBytes $originalBytes -NewBytes $newBytes -InPlace:$WriteTarget.InPlace
+        $expectedBytes = $originalBytes
+        if ($NewFile) { $expectedBytes = $null }
+        else { $backupPath = Save-ConfigFileBackup -Context $BackupContext -BackupRoot $BackupRoot -RelativePath $BackupRelativePath -Bytes $originalBytes -SourcePath $ConfigPath -Operation $Operation }
+        $writeStatus = Write-ConfigFileGuarded -Path $WriteTarget.Path -ExpectedBytes $expectedBytes -NewBytes $newBytes -InPlace:$WriteTarget.InPlace
         if ($writeStatus -ceq 'changed') {
             return [pscustomobject]@{ Status = 'changed'; Message = "$ConfigPath 在讀取之後被其他程式改動，為避免遺失該次變更，未寫入。確認沒有程式正在寫入該檔後重新執行"; BackupPath = $backupPath }
         }
@@ -319,6 +326,220 @@ function Get-FlaUIAccountCheckItem {
     return @($items.ToArray())
 }
 
+function Test-MachineJsonNodesAvailable {
+    # System.Text.Json.Nodes 需要 .NET 6（PowerShell 7.2 起）；腳本宣告的最低版本是 7.0，7.0 與 7.1 載入不到這個型別。抽成函式，測試可替換以模擬不可用。
+    [CmdletBinding()]
+    param()
+
+    return ($null -ne ('System.Text.Json.Nodes.JsonNode' -as [type]))
+}
+
+function Test-MachineJsonStringNode {
+    # JsonNode 是否為字串值。不用 .NET 8 才有的 API（PowerShell 7.4 起）；
+    # JsonValue.ToJsonString() 在 .NET 6 就有，字串值一律以雙引號開頭，數字、布林不會；JsonNode 為 null（JSON null）或非 JsonValue（物件、陣列）時為否。
+    [CmdletBinding()]
+    param($Node)
+
+    if ($Node -isnot [System.Text.Json.Nodes.JsonValue]) { return $false }
+    return $Node.ToJsonString().StartsWith('"', [System.StringComparison]::Ordinal)
+}
+
+function Get-MachineJsonStringValue {
+    # 取出字串型 JsonValue 的字串值（跳脫已還原，不含引號）。呼叫前須先以 Test-MachineJsonStringNode 確認為字串。
+    # 以反射呼叫 JsonNode.GetValue<T>()：PowerShell 方法呼叫上明確指定泛型型別參數的語法從 7.3 才支援，7.0 至 7.2 是解析錯誤。
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Node)
+
+    $method = [System.Text.Json.Nodes.JsonNode].GetMethod('GetValue', [type[]]@())
+    return [string]$method.MakeGenericMethod([string]).Invoke($Node, $null)
+}
+
+function ConvertFrom-MachineConfigText {
+    # machine.json 的文字剖析（System.Text.Json.Nodes，不經 ConvertFrom-Json：後者會把類日期字串轉成 DateTime、重排數字格式）。
+    # 回傳 Kind 與 Root（JsonObject；包在屬性內以免被管線列舉）。Kind：ok、unparseable（不是合法 JSON、不是物件、有重複的鍵）、
+    # invalid-schema（schema 不是 ai-agents.machine.v1）、invalid-commands（mcp_commands 存在但不是物件）、
+    # nodes-unavailable（PowerShell 7.0 或 7.1 沒有 System.Text.Json.Nodes，無法處理；不是 machine.json 的內容問題）。
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    $result = [pscustomobject]@{ Kind = 'ok'; Root = $null }
+    if (-not (Test-MachineJsonNodesAvailable)) { $result.Kind = 'nodes-unavailable'; return $result }
+    try {
+        $root = [System.Text.Json.Nodes.JsonNode]::Parse($Text)
+        if ($root -isnot [System.Text.Json.Nodes.JsonObject]) { $result.Kind = 'unparseable'; return $result }
+        $schema = $null
+        if (-not $root.TryGetPropertyValue('schema', [ref]$schema) -or -not (Test-MachineJsonStringNode -Node $schema) -or (Get-MachineJsonStringValue -Node $schema) -cne 'ai-agents.machine.v1') {
+            $result.Kind = 'invalid-schema'
+            return $result
+        }
+        $commands = $null
+        if ($root.TryGetPropertyValue('mcp_commands', [ref]$commands) -and $commands -isnot [System.Text.Json.Nodes.JsonObject]) { $result.Kind = 'invalid-commands'; return $result }
+        $result.Root = $root
+    }
+    catch { $result.Kind = 'unparseable' }
+    return $result
+}
+
+function Get-FlaUIMachineMcpState {
+    # 讀取 .local\machine.json（只讀），判定 mcp_commands.flaui-mcp 的狀態。
+    # Kind：nodes-unavailable（PowerShell 7.0 或 7.1 沒有 System.Text.Json.Nodes，本機 machine.json 的 mcp_commands 處理需要 7.2 以上）、file-missing、unreadable（讀不到或不是合法 UTF-8）、unparseable、invalid-schema、invalid-commands、absent（沒有 flaui-mcp 鍵）、
+    # invalid-value（flaui-mcp 的值不是非空字串）、present（CommandValue 為字串）。
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$MachineConfigPath)
+
+    if (-not (Test-MachineJsonNodesAvailable)) {
+        return [pscustomobject][ordered]@{ Kind = 'nodes-unavailable'; Text = $null; HasBom = $false; Newline = "`n"; Error = $null; CommandValue = $null }
+    }
+    $state = Read-CodexAccountConfigState -Path $MachineConfigPath
+    $result = [ordered]@{ Kind = 'absent'; Text = $state.text; HasBom = $state.has_bom; Newline = $state.newline; Error = $state.error; CommandValue = $null }
+    if (-not $state.exists) { $result.Kind = 'file-missing'; return [pscustomobject]$result }
+    if ($null -ne $state.error) { $result.Kind = 'unreadable'; return [pscustomobject]$result }
+    $parsed = ConvertFrom-MachineConfigText -Text $state.text
+    if ($parsed.Kind -cne 'ok') { $result.Kind = $parsed.Kind; return [pscustomobject]$result }
+    $commands = $null
+    if (-not $parsed.Root.TryGetPropertyValue('mcp_commands', [ref]$commands)) { return [pscustomobject]$result }
+    $value = $null
+    if (-not $commands.TryGetPropertyValue('flaui-mcp', [ref]$value)) { return [pscustomobject]$result }
+    if (-not (Test-MachineJsonStringNode -Node $value)) {
+        $result.Kind = 'invalid-value'
+        return [pscustomobject]$result
+    }
+    $commandValue = Get-MachineJsonStringValue -Node $value
+    if ([string]::IsNullOrWhiteSpace($commandValue)) {
+        $result.Kind = 'invalid-value'
+        return [pscustomobject]$result
+    }
+    $result.Kind = 'present'
+    $result.CommandValue = $commandValue
+    return [pscustomobject]$result
+}
+
+function Test-MachineJsonNewlineConsistent {
+    # machine.json 全文的換行是否一致：全部是 CRLF，或全部是單獨的 LF，或完全沒有換行。含單獨的 CR，或同時有 CRLF 與單獨的 LF 時為 $false。
+    # 重新序列化只能輸出一種換行，換行不一致的原檔無法在改寫後保持原樣，呼叫端據此不寫入。
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    if ([regex]::IsMatch($Text, "`r(?!`n)")) { return $false }
+    if ($Text.Contains("`r`n") -and [regex]::IsMatch($Text, "(?<!`r)`n")) { return $false }
+    return $true
+}
+
+function Get-FlaUIMachineCommandEdit {
+    # 依 machine.json 的狀態算出寫入 mcp_commands.flaui-mcp 後的全文。只新增或更新該鍵，其餘鍵與鍵的順序、原檔的 BOM、換行與檔尾換行都保留。
+    # 保留的前提是原檔的換行一致（全部 CRLF 或全部 LF）；換行不一致的原檔無法保留原樣，由呼叫端（Set-FlaUIMachineMcpCommand）在本函式回傳的 Status 不是 unchanged 時阻擋寫入，本函式不判定。
+    # 檔案不存在（file-missing）時建立只含 schema 與 mcp_commands 的內容。回傳 Status（added、updated、unchanged）與 NewText；狀態無法處理時回傳 $null。
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$State, [Parameter(Mandatory)][string]$ExecutablePath)
+
+    if ($State.Kind -ceq 'present' -and [string]::Equals($State.CommandValue, $ExecutablePath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return [pscustomobject]@{ Status = 'unchanged'; NewText = $State.Text }
+    }
+    $status = 'updated'
+    if ($State.Kind -ceq 'file-missing') {
+        $root = [System.Text.Json.Nodes.JsonObject]::new()
+        $root.Add('schema', [System.Text.Json.Nodes.JsonValue]::Create('ai-agents.machine.v1'))
+        $root.Add('mcp_commands', [System.Text.Json.Nodes.JsonObject]::new())
+        $status = 'added'
+    }
+    elseif ($State.Kind -cin @('present', 'absent', 'invalid-value')) {
+        $root = (ConvertFrom-MachineConfigText -Text $State.Text).Root
+        if ($State.Kind -ceq 'absent') { $status = 'added' }
+    }
+    else { return $null }
+    $commands = $null
+    if (-not $root.TryGetPropertyValue('mcp_commands', [ref]$commands)) {
+        $commands = [System.Text.Json.Nodes.JsonObject]::new()
+        $root.Add('mcp_commands', $commands)
+    }
+    $commands['flaui-mcp'] = [System.Text.Json.Nodes.JsonValue]::Create($ExecutablePath)
+    $options = [System.Text.Json.JsonSerializerOptions]::new()
+    $options.WriteIndented = $true
+    $options.Encoder = [System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+    $json = $root.ToJsonString($options).Replace("`r`n", "`n")
+    if ($State.Kind -cne 'file-missing' -and $State.Text.EndsWith("`n")) { $json += "`n" }
+    if ($State.Newline -ceq "`r`n") { $json = $json.Replace("`n", "`r`n") }
+    return [pscustomobject]@{ Status = $status; NewText = $json }
+}
+
+function Set-FlaUIMachineMcpCommand {
+    # 把 FlaUI.Mcp 的絕對路徑寫入 .local\machine.json 的 mcp_commands.flaui-mcp（agy 入口讀這個位置，與 Claude、Codex 的設定無關）。
+    # 只新增或更新這個鍵；寫入前備份原檔（檔案不存在時沒有可備份的內容，建立新檔），經受保護寫入（寫入前確認原檔未被改動）；值已相同時不寫。
+    # 回傳 Status：added、updated、unchanged、whatif、invalid-path、executable-missing、blocked、unresolved、changed、failed；只有 added 與 updated 寫入檔案。
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$MachineConfigPath,
+        [Parameter(Mandatory)][string]$ExecutablePath,
+        [Parameter(Mandatory)][string]$BackupRoot,
+        $BackupContext
+    )
+
+    $outcome = { param($Status, $Message, $BackupPath) [pscustomobject]@{ Status = $Status; Message = $Message; BackupPath = $BackupPath } }
+    if ($null -eq $BackupContext) { $BackupContext = New-ConfigBackupContext }
+    if (-not [IO.Path]::IsPathFullyQualified($ExecutablePath)) {
+        return (& $outcome 'invalid-path' "FlaUI.Mcp 的路徑 $ExecutablePath 不是完整的絕對路徑，寫入 machine.json 會因啟動時的工作目錄不同而找不到，未寫入" $null)
+    }
+    if (-not (Test-Path -LiteralPath $ExecutablePath -PathType Leaf)) {
+        return (& $outcome 'executable-missing' "找不到 FlaUI.Mcp 執行檔 $ExecutablePath，未寫入 machine.json。依 README 取得並解壓後重新執行，或以 -FlaUIPath 指定實際位置" $null)
+    }
+    $state = Get-FlaUIMachineMcpState -MachineConfigPath $MachineConfigPath
+    switch ($state.Kind) {
+        'nodes-unavailable' { return (& $outcome 'blocked' 'machine.json 的 mcp_commands 處理需要 PowerShell 7.2 以上（目前的版本沒有 System.Text.Json.Nodes），未寫入。請改用 PowerShell 7.2 以上重新執行' $null) }
+        'unreadable' { return (& $outcome 'blocked' ("machine.json $MachineConfigPath 讀取失敗，未寫入：" + $state.Error) $null) }
+        'unparseable' { return (& $outcome 'blocked' "machine.json $MachineConfigPath 不是合法的 JSON 物件，未寫入。請自行修正該檔" $null) }
+        'invalid-schema' { return (& $outcome 'blocked' "machine.json $MachineConfigPath 的 schema 不是 ai-agents.machine.v1，未寫入。請自行修正該檔" $null) }
+        'invalid-commands' { return (& $outcome 'blocked' "machine.json $MachineConfigPath 的 mcp_commands 不是物件，未寫入。請自行修正該檔" $null) }
+    }
+    $edit = Get-FlaUIMachineCommandEdit -State $state -ExecutablePath $ExecutablePath
+    if ($edit.Status -ceq 'unchanged') {
+        return (& $outcome 'unchanged' 'machine.json 的 mcp_commands.flaui-mcp 已是指定的執行檔路徑，未寫入' $null)
+    }
+    if ($state.Kind -cne 'file-missing' -and -not (Test-MachineJsonNewlineConsistent -Text $state.Text)) {
+        return (& $outcome 'blocked' "machine.json $MachineConfigPath 的換行不一致（混合 CRLF 與 LF，或含單獨的 CR），改寫後無法保留原本的換行，未寫入。請自行統一換行（全部 CRLF 或全部 LF）後重新執行" $null)
+    }
+
+    $newFile = ($state.Kind -ceq 'file-missing')
+    $writeTarget = [pscustomobject]@{ Ok = $true; Path = $MachineConfigPath; InPlace = $false; Message = '' }
+    if (-not $newFile) {
+        $writeTarget = Resolve-ConfigWriteTarget -Path $MachineConfigPath
+        if (-not $writeTarget.Ok) { return (& $outcome 'unresolved' ("machine.json $MachineConfigPath 的寫入目標無法確定，未寫入：" + $writeTarget.Message) $null) }
+    }
+    if (-not $PSCmdlet.ShouldProcess($MachineConfigPath, 'machine.json 的 mcp_commands.flaui-mcp：寫入執行檔路徑')) {
+        return (& $outcome 'whatif' ("預演：將在 $MachineConfigPath 的 mcp_commands " + $(if ($newFile) { '建立檔案並新增 flaui-mcp' } elseif ($edit.Status -ceq 'added') { '新增 flaui-mcp' } else { '更新 flaui-mcp' }) + '，未寫入任何檔案') $null)
+    }
+
+    if ($newFile) {
+        try { [IO.Directory]::CreateDirectory((Split-Path -Parent $MachineConfigPath)) | Out-Null }
+        catch { return (& $outcome 'failed' ("無法建立 machine.json 的所在目錄：" + $_.Exception.Message) $null) }
+    }
+    $written = Invoke-FlaUIConfigWrite -State $state -ConfigPath $MachineConfigPath -WriteTarget $writeTarget -NewText $edit.NewText -BackupRoot $BackupRoot -BackupContext $BackupContext -BackupRelativePath 'machine\machine.json' -Operation '寫入 machine.json 的 mcp_commands.flaui-mcp' -NewFile:$newFile
+    if ($written.Status -ne 'written') { return (& $outcome $written.Status ("machine.json：" + $written.Message) $written.BackupPath) }
+    $message = if ($newFile) { "已建立 $MachineConfigPath 並寫入 mcp_commands.flaui-mcp" } elseif ($edit.Status -ceq 'added') { "已在 $MachineConfigPath 新增 mcp_commands.flaui-mcp" } else { "已更新 $MachineConfigPath 的 mcp_commands.flaui-mcp" }
+    return (& $outcome $edit.Status $message $written.BackupPath)
+}
+
+function Get-FlaUIMachineCheckItem {
+    # machine.json 的 mcp_commands.flaui-mcp 是否為指定的執行檔路徑（只讀）。agy 入口只讀這個位置，這一項為 ok 代表入口取得的是同一個路徑。
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$MachineConfigPath, [Parameter(Mandatory)][string]$ExecutablePath)
+
+    $name = 'flaui-mcp（machine.json）'
+    $expected = 'machine.json 的 mcp_commands.flaui-mcp 為 ' + $ExecutablePath
+    $state = Get-FlaUIMachineMcpState -MachineConfigPath $MachineConfigPath
+    switch ($state.Kind) {
+        'nodes-unavailable' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'unknown' -Expected $expected -Detail 'machine.json 的 mcp_commands 處理需要 PowerShell 7.2 以上（目前的版本沒有 System.Text.Json.Nodes），無法判定；請改用 PowerShell 7.2 以上重新執行') }
+        'file-missing' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'missing' -Expected $expected -Detail ("machine.json $MachineConfigPath 不存在；執行 Register-McpServer.ps1 -FlaUI 建立")) }
+        'unreadable' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'unknown' -Expected $expected -Detail ('machine.json 無法讀取：' + $state.Error)) }
+        'unparseable' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'unknown' -Expected $expected -Detail 'machine.json 不是合法的 JSON 物件，無法判定') }
+        'invalid-schema' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'unknown' -Expected $expected -Detail 'machine.json 的 schema 不是 ai-agents.machine.v1，無法判定') }
+        'invalid-commands' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'unknown' -Expected $expected -Detail 'machine.json 的 mcp_commands 不是物件，無法判定') }
+        'invalid-value' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'mismatch' -Expected $expected -Detail 'mcp_commands.flaui-mcp 不是非空字串；執行 Register-McpServer.ps1 -FlaUI 更新') }
+        'absent' { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'missing' -Expected $expected -Detail 'machine.json 沒有 mcp_commands.flaui-mcp；執行 Register-McpServer.ps1 -FlaUI 寫入') }
+    }
+    if ([string]::Equals($state.CommandValue, $ExecutablePath, [System.StringComparison]::OrdinalIgnoreCase)) { return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'ok' -Expected $expected) }
+    return (New-McpCheckItem -Target 'flaui' -Name $name -Status 'mismatch' -Expected $expected -Detail ('mcp_commands.flaui-mcp 為 ' + $state.CommandValue + '，與指定的執行檔路徑不同；以 Register-McpServer.ps1 -FlaUI 更新，或以 -FlaUIPath 指定目前使用的路徑'))
+}
+
 function Get-PlaywrightMcpDefinition {
     # Playwright MCP 在 Claude Code 使用者層的登記內容（單一常數來源）。命令與引數與 Codex test 檔位（登錄表 codex-test 的 playwright）相同，沿用 @playwright/mcp@latest；
     # 原生 Windows 的 npx 是批次檔，以 cmd /c 啟動使 CLI 不論是否直接啟動批次檔都能執行。輸出目錄以環境變數 PLAYWRIGHT_MCP_OUTPUT_DIR 設定，避免自動命名的檔案落在受測專案的根目錄。
@@ -505,7 +726,7 @@ function Invoke-McpRegistrationCheck {
         [Parameter(Mandatory)][AllowEmptyString()][string]$FlaUIPath,
         [AllowNull()][AllowEmptyString()][string]$InfraLabDistro,
         [AllowNull()][AllowEmptyString()][string]$InfraLabWslRepo,
-        # .local\machine.json 的路徑；FlaUI 檢查時一併檢查其 codex_accounts 登記的派工帳號。省略或檔案不存在時只檢查桌面版。
+        # .local\machine.json 的路徑；FlaUI 檢查時一併檢查其 codex_accounts 登記的派工帳號與 mcp_commands.flaui-mcp（agy 入口讀取的位置）。省略時不檢查這兩項；檔案不存在時帳號部分只檢查桌面版，mcp_commands.flaui-mcp 為缺少。
         [AllowNull()][AllowEmptyString()][string]$MachineConfigPath,
         # Playwright MCP 的輸出目錄（絕對路徑）；省略時依 Resolve-PlaywrightOutputDir 取預設值 <LocalAppData>\ai-agents\playwright-mcp。LocalAppData 供測試注入，省略時讀 %LOCALAPPDATA%。
         [AllowNull()][AllowEmptyString()][string]$PlaywrightOutputDir,
@@ -525,6 +746,7 @@ function Invoke-McpRegistrationCheck {
         foreach ($accountItem in @(Get-FlaUIAccountCheckItem -MachineConfigPath $MachineConfigPath -DesktopConfigPath $CodexConfigPath -Note $notes)) { $items.Add($accountItem) }
         $items.Add((Get-ClaudeFixedStdioCheckItem -Definition (Get-FlaUIClaudeMcpDefinition -ExecutablePath $FlaUIPath) -Registered $registeredFixed -Target 'flaui' -ItemName 'flaui-mcp（Claude Code）' `
                     -Expected ('stdio，command 為 ' + $FlaUIPath) -RegisterHint '執行 Register-McpServer.ps1 -FlaUI 登記（Claude Code 使用者層）'))
+        if (-not [string]::IsNullOrWhiteSpace($MachineConfigPath)) { $items.Add((Get-FlaUIMachineCheckItem -MachineConfigPath $MachineConfigPath -ExecutablePath $FlaUIPath)) }
     }
     if ($Target -contains 'playwright') {
         $playwrightName = 'playwright（Claude Code）'
@@ -547,7 +769,7 @@ function Invoke-McpRegistrationCheck {
     foreach ($group in @('mcp-lab', 'infra-lab', 'flaui', 'playwright', 'claude')) {
         $groupItems = @($items | Where-Object { $_.Target -ceq $group })
         if ($groupItems.Count -eq 0) { continue }
-        Write-Host ("`n" + $(switch ($group) { 'mcp-lab' { 'mcp-lab（Claude Code）' } 'infra-lab' { 'infra-lab（Claude Code）' } 'flaui' { 'FlaUI.Mcp（Codex 桌面版、派工帳號與 Claude Code）' } 'playwright' { 'Playwright MCP（Claude Code）' } default { 'Claude Code' } })) -ForegroundColor Cyan
+        Write-Host ("`n" + $(switch ($group) { 'mcp-lab' { 'mcp-lab（Claude Code）' } 'infra-lab' { 'infra-lab（Claude Code）' } 'flaui' { 'FlaUI.Mcp（Codex 桌面版、派工帳號、machine.json 與 Claude Code）' } 'playwright' { 'Playwright MCP（Claude Code）' } default { 'Claude Code' } })) -ForegroundColor Cyan
         foreach ($item in $groupItems) {
             $color = switch ($item.Status) { 'ok' { 'DarkGreen' } 'unknown' { 'Yellow' } default { 'Red' } }
             $line = '  [' + $label[$item.Status] + '] ' + $item.Name
@@ -580,7 +802,7 @@ function Invoke-McpRegistration {
         [Parameter(Mandatory)][string]$BackupRoot,
         [AllowNull()][AllowEmptyString()][string]$InfraLabDistro,
         [AllowNull()][AllowEmptyString()][string]$InfraLabWslRepo,
-        # .local\machine.json 的路徑；FlaUI 寫入完成後一併處理其 codex_accounts 登記的派工帳號。省略或檔案不存在時只處理桌面版。
+        # .local\machine.json 的路徑；FlaUI 寫入完成後一併處理其 codex_accounts 登記的派工帳號，並把同一個路徑寫入 mcp_commands.flaui-mcp（agy 入口讀取的位置）。省略時不寫 machine.json；檔案不存在時帳號部分只處理桌面版，machine.json 建立新檔。
         [AllowNull()][AllowEmptyString()][string]$MachineConfigPath,
         # Playwright MCP 的輸出目錄（絕對路徑）；省略時依 Resolve-PlaywrightOutputDir 取預設值 <LocalAppData>\ai-agents\playwright-mcp。LocalAppData 供測試注入，省略時讀 %LOCALAPPDATA%。
         [AllowNull()][AllowEmptyString()][string]$PlaywrightOutputDir,
@@ -592,6 +814,7 @@ function Invoke-McpRegistration {
     $fixedStdioResults = @()
     $flauiResult = $null
     $accountResults = @()
+    $machineResult = $null
     $backupContext = New-ConfigBackupContext
     # Claude 端的前置失敗（找不到 claude CLI、登記檔無法讀取）整個 Claude 端只計一個問題，之後的 Claude 步驟略過。
     $claudeFailed = $false
@@ -666,8 +889,23 @@ function Invoke-McpRegistration {
         else {
             Write-Warning '桌面版的 flaui-mcp 沒有完成，派工帳號沒有被更動。請排除上面桌面版的問題後，重新執行同一個命令。'
         }
+
+        # machine.json 的 mcp_commands.flaui-mcp（agy 入口讀取的位置）：只依執行檔存在且路徑為完整的絕對路徑判定，與 Codex 桌面版是否完成無關（不使用 Codex 的人仍可使用 agy）。
+        # 執行檔不存在或路徑無效已由上方桌面版步驟計一個問題，這裡略過並說明，不重複計數。
+        $machineSummary = 'machine.json 未處理'
+        if (-not [string]::IsNullOrWhiteSpace($MachineConfigPath)) {
+            Write-Host "`n>>> 正在寫入 machine.json 的 flaui-mcp 指令（agy 取證使用）..." -ForegroundColor Cyan
+            $machineResult = Set-FlaUIMachineMcpCommand -MachineConfigPath $MachineConfigPath -ExecutablePath $FlaUIPath -BackupRoot $BackupRoot -BackupContext $backupContext -WhatIf:$WhatIfPreference
+            switch ($machineResult.Status) {
+                { $_ -in @('added', 'updated') } { Write-Host ('  ✅  ' + $machineResult.Message) -ForegroundColor DarkGreen; if ($machineResult.BackupPath) { Write-Host ('    原檔備份：' + $machineResult.BackupPath) }; $machineSummary = 'machine.json ' + $(if ($machineResult.Status -ceq 'added') { '新增' } else { '更新' }) }
+                'unchanged' { Write-Host ('  ' + $machineResult.Message) -ForegroundColor DarkGray; $machineSummary = 'machine.json 未變更' }
+                'whatif' { Write-Host ('  ' + $machineResult.Message); $machineSummary = 'machine.json 預覽（未寫入）' }
+                { $_ -in @('invalid-path', 'executable-missing') } { Write-Host ('  ' + $machineResult.Message) -ForegroundColor Yellow; $machineSummary = 'machine.json 未寫入（執行檔無效）' }
+                default { Write-Warning ('machine.json 沒有寫入：' + $machineResult.Message); $problems++; $machineSummary = 'machine.json 未完成' }
+            }
+        }
         $summaryPrefix = if ($WhatIfPreference) { 'FlaUI 摘要（預覽，沒有寫入任何檔案）' } else { 'FlaUI 摘要' }
-        Write-Host ("`n${summaryPrefix}：桌面版 $desktopLabel；$accountSummary。") -ForegroundColor $(if ($problems -eq 0) { 'Green' } else { 'Yellow' })
+        Write-Host ("`n${summaryPrefix}：桌面版 $desktopLabel；$accountSummary；$machineSummary。") -ForegroundColor $(if ($problems -eq 0) { 'Green' } else { 'Yellow' })
     }
     # Playwright MCP 與 FlaUI.Mcp 的 Claude 使用者層登記，在 mcp-lab、infra-lab 與 Codex 端的 FlaUI 步驟之後執行。
     $fixedDefinitions = New-Object 'System.Collections.Generic.List[object]'
@@ -702,5 +940,5 @@ function Invoke-McpRegistration {
             }
         }
     }
-    return [pscustomobject]@{ Problems = $problems; ClaudeResults = $claudeResults; ClaudeFixedStdioResults = $fixedStdioResults; FlaUIResult = $flauiResult; AccountResults = $accountResults }
+    return [pscustomobject]@{ Problems = $problems; ClaudeResults = $claudeResults; ClaudeFixedStdioResults = $fixedStdioResults; FlaUIResult = $flauiResult; AccountResults = $accountResults; MachineResult = $machineResult }
 }

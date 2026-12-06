@@ -25,7 +25,7 @@ export const QUOTA_ALERT_KEY = 'quota-alert'
 export const EXPAND_KEY = 'expanded-sections'
 export const EXPAND_IDS: ExpandId[] = ['stalledLines']
 export const BLOCK_ORDER: BlockId[] = ['sessions', 'dispatch', 'quota', 'lines', 'workRoots']
-export const BLOCK_TITLES: Record<BlockId, string> = { sessions: 'Session', dispatch: '派工', quota: 'Codex 額度', lines: '工作線', workRoots: '工作目錄' }
+export const BLOCK_TITLES: Record<BlockId, string> = { sessions: 'Session', dispatch: '派工', quota: '額度', lines: '工作線', workRoots: '工作目錄' }
 export const TONE_HEX: Record<DotTone, string> = { success: '#3fb950', warning: '#d29922', error: '#f85149', inactive: '#808080' }
 export const NAME_SHRINK = 1
 export const NOTE_SHRINK = 8
@@ -162,7 +162,7 @@ export function blockTitleText(id: BlockId, value: BoardBlock | undefined, isCol
   return `${BLOCK_TITLES[id]}${counts ? ' ' + countText(id, counts.shown, counts.total) : ''} ${isCollapsed ? '▸' : '▾'}`
 }
 export function stalledToggleText(count: number, expanded: boolean): string { return `已結束／停擺 ${count} 條 ${expanded ? '▾' : '▸'}` }
-export const ICON_ALT: Record<BlockId, string> = { sessions: 'Session 圖示', dispatch: '派工圖示', quota: 'Codex 額度圖示', lines: '工作線圖示', workRoots: '工作目錄圖示' }
+export const ICON_ALT: Record<BlockId, string> = { sessions: 'Session 圖示', dispatch: '派工圖示', quota: '額度圖示', lines: '工作線圖示', workRoots: '工作目錄圖示' }
 export function iconSvg(id: BlockId): string {
   const paths: Record<BlockId, string> = {
     sessions: '<path d="M3 2h8a1.5 1.5 0 0 1 1.5 1.5V8A1.5 1.5 0 0 1 11 9.5H7L4.5 12V9.5H3A1.5 1.5 0 0 1 1.5 8V3.5A1.5 1.5 0 0 1 3 2z"/>',
@@ -686,7 +686,8 @@ export function buildSnapshot(script: Result<Document>, sessions: Result<Session
     const secondary = roundPercent(account.SecondaryRemaining)
     return row(account.Name, { dot: quotaDotTone(primary, secondary), right: primary === null ? '-' : `剩 ${primary}%`, bar: { percent: primary, tone: quotaTone(primary), window: windowLabel(account.PrimaryWindowMinutes) }, detail: quotaDetail(secondary, account.SecondaryResetsAtLocal ? time(account.SecondaryResetsAtLocal) : null), extra })
   })
-  const quotaBlock = block(quota)
+  const antigravity = (dispatch?.accounts ?? []).filter(isAntigravityAccount).map(account => antigravityRow(account, now))
+  const quotaBlock = block([...quota, ...antigravity])
   if (data.warnings.length) quotaBlock.warning = data.warnings.join(' / ')
   return { sessions: sessionBlock, dispatch: dispatchBlock(dispatch, now), lines: block(normalLines, LINE_LIMIT, stalledLines), workRoots: block(roots), quota: quotaBlock, currentLabel: currentLabel(current), scannedRoots: data.scannedRoots, waitingCount: activeWaiting.length, dispatchDetail: dispatchDetailText(dispatch, waitingDiagnostics(waiting, sessions.ok ? sessions.value : [], now.getTime())) }
 }
@@ -699,9 +700,9 @@ export const WAITING_MAX_AGE_MS = DIM_AFTER_MS
 // 寫入時間晚於讀取時間超過一個更新週期，視為時鐘不一致而不採信。
 export const WAITING_FUTURE_TOLERANCE_MS = REFRESH_MS
 export const WAITING_TOOL_NAMES = ['Bash', 'PowerShell', 'Write', 'Edit', 'NotebookEdit', 'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Skill']
-export type DispatchRun = { RunKey: string; LineSlug: string; State: string; LimitSource?: string | null; DispatchSlug?: string | null; TaskType?: string | null; Profile?: string | null; Account?: string | null; Model?: string | null; WorkRoot?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; TerminatedByEntry?: string | null; Error?: string | null }
+export type DispatchRun = { RunKey: string; LineSlug: string; State: string; LimitSource?: string | null; DispatchSlug?: string | null; TaskType?: string | null; ExecutorPlatform?: string | null; Profile?: string | null; Account?: string | null; Model?: string | null; WorkRoot?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; TerminatedByEntry?: string | null; Error?: string | null }
 export type DispatchUnsupported = { Profile?: string | null; Model?: string | null }
-export type DispatchAccount = { Name: string; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null }
+export type DispatchAccount = { Name: string; Platform?: string | null; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null }
 export type Dispatch = { runs: DispatchRun[]; accounts: DispatchAccount[]; totalCount: number; warnings: string[]; error: string | null; errorDetail?: string | null }
 export type WaitingKind = 'permission' | 'question' | 'plan'
 export type WaitingEntry = { key: string; sessionId: string; callId: string; kind: WaitingKind; tool: string | null; at: number }
@@ -710,14 +711,14 @@ export type ScriptCache = { signature: string; owner: string; at: number; stdout
 function isDispatchRun(value: unknown): value is DispatchRun {
   return isRecord(value) && typeof value.RunKey === 'string' && typeof value.LineSlug === 'string' && typeof value.State === 'string'
     && optional(value.DurationSeconds, 'number')
-    && ['LimitSource', 'DispatchSlug', 'TaskType', 'Profile', 'Account', 'Model', 'WorkRoot', 'StartedUtc', 'EndedUtc', 'LastEventUtc', 'RecordUpdatedUtc', 'Result', 'FailureReason', 'RejectionKind', 'TerminatedByEntry', 'Error'].every(key => optional(value[key], 'string'))
+    && ['LimitSource', 'DispatchSlug', 'TaskType', 'ExecutorPlatform', 'Profile', 'Account', 'Model', 'WorkRoot', 'StartedUtc', 'EndedUtc', 'LastEventUtc', 'RecordUpdatedUtc', 'Result', 'FailureReason', 'RejectionKind', 'TerminatedByEntry', 'Error'].every(key => optional(value[key], 'string'))
 }
 function toDispatchAccount(value: unknown): DispatchAccount | null {
   if (!isRecord(value) || typeof value.Name !== 'string') return null
   if (!['LastResult', 'LastFailureReason', 'LastRejectionKind', 'LastLimitResetLocal', 'LastEndedUtc'].every(key => optional(value[key], 'string'))) return null
   const text = (item: unknown): string | null => typeof item === 'string' ? item : null
   const list = Array.isArray(value.Unsupported) ? value.Unsupported : isRecord(value.Unsupported) ? [value.Unsupported] : []
-  return { Name: value.Name, LastResult: text(value.LastResult), LastFailureReason: text(value.LastFailureReason), LastRejectionKind: text(value.LastRejectionKind), LastLimitResetLocal: text(value.LastLimitResetLocal), LastEndedUtc: text(value.LastEndedUtc),
+  return { Name: value.Name, Platform: text(value.Platform), LastResult: text(value.LastResult), LastFailureReason: text(value.LastFailureReason), LastRejectionKind: text(value.LastRejectionKind), LastLimitResetLocal: text(value.LastLimitResetLocal), LastEndedUtc: text(value.LastEndedUtc),
     Unsupported: list.filter(isRecord).map(item => ({ Profile: text(item.Profile), Model: text(item.Model) })),
     UsageLimitUntilUtc: text(value.UsageLimitUntilUtc), UsageLimitBasis: text(value.UsageLimitBasis) }
 }
@@ -745,9 +746,31 @@ export function durationText(seconds: number | null | undefined): string {
 export function rejectionLabel(kind: string | null | undefined): string {
   return kind === 'usage-limit' ? '額度用完' : kind === 'unauthorized' ? '登入失效' : kind === 'model-not-supported' ? '帳號不支援這個 model' : kind === 'rate-limited' ? '請求過於頻繁' : '服務端拒絕'
 }
+// 失敗原因的白話文字，涵蓋 Invoke-CodexRun.ps1、Invoke-AgyRun.ps1 與 Write-ClaudeRunRecord.ps1 寫入執行紀錄的值；沒有對應時顯示「原因不明」。
+const FAILURE_LABELS: Record<string, string> = {
+  'timeout': '超過時限',
+  'nonzero-exit': '執行異常結束',
+  'no-last-message': '沒有產出結論',
+  'response-empty': '沒有產出結論',
+  'report-missing': '沒有產出報告',
+  'report-empty': '沒有產出報告',
+  'launch-failed': '無法啟動',
+  'unauthorized': '登入失效',
+  'agent-error': '執行時發生錯誤',
+  'output-invalid': '輸出內容無法解讀',
+  'permission-skipped': '需要的權限被略過',
+  'questions-missing': '部分題目沒有回答',
+  'source-changed': '唯讀的目標被改動',
+  'demo-empty': '沒有產出 Demo 檔',
+  'demo-path-invalid': 'Demo 檔的路徑不符規定',
+  'demo-locked': 'Demo 目的地正被使用',
+  'image-missing': '沒有產出圖片',
+  'image-copy-failed': '圖片無法存到目的地',
+  'dispatch-changed': '派遣檔在執行中被改動',
+  'review-report-invalid': '審查報告格式不符',
+}
 export function failureLabel(reason: string | null | undefined): string {
-  return reason === 'timeout' ? '超過時限' : reason === 'nonzero-exit' ? '執行異常結束' : reason === 'no-last-message' ? '沒有產出結論'
-    : reason === 'report-missing' || reason === 'report-empty' ? '沒有產出報告' : reason === 'launch-failed' ? '無法啟動' : '原因不明'
+  return (typeof reason === 'string' && Object.prototype.hasOwnProperty.call(FAILURE_LABELS, reason) ? FAILURE_LABELS[reason] : null) ?? '原因不明'
 }
 export function dispatchResultText(result: string | null | undefined, failureReason: string | null | undefined, rejectionKind: string | null | undefined): string {
   if (result === 'success') return '完成'
@@ -845,8 +868,14 @@ export function accountExtra(account: DispatchAccount | undefined, now: Date, sh
   }
   return result.length ? result : null
 }
+export function isAntigravityAccount(account: DispatchAccount): boolean { return account.Platform === 'antigravity' }
 export function findDispatchAccount(dispatch: Dispatch | null, name: string): DispatchAccount | undefined {
-  return dispatch?.accounts.find(account => account.Name.toLowerCase() === name.toLowerCase())
+  return dispatch?.accounts.find(account => !isAntigravityAccount(account) && account.Name.toLowerCase() === name.toLowerCase())
+}
+// Antigravity 沒有額度查詢，只顯示上次派工結果、額度用完的恢復時間與不支援的 model。
+export function antigravityRow(account: DispatchAccount, now: Date): BoardRow {
+  const limited = futureTimeText(account.UsageLimitUntilUtc, now) !== ''
+  return row('Antigravity', { dot: limited ? 'error' : account.Unsupported.length ? 'warning' : dispatchResultTone(account.LastResult), right: '-', extra: accountExtra(account, now) })
 }
 
 const STORE_ID = /^[A-Za-z0-9_-]{1,128}$/

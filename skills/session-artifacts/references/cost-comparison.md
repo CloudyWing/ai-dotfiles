@@ -5,7 +5,7 @@
 ## 適用範圍
 
 - 計算單位是 `Get-LineCost.ps1` 輸出的 `codex.runs` 各列。`cycle_id` 不是 null 的列屬循環內的 run，Codex 端的循環 run 都是審查。
-- M1 計入 `cycle_id` 不是 null 的全部 run，M1u 只計其中有 usage 的 run。M2 只計 `platform` 為 `codex` 的 run，M3 以 `platform` 為 `codex` 的 run 為母體。
+- M1 計入 `cycle_id` 不是 null 的全部 run，M1u 只計其中有 usage 的 run。M2 只計 `platform` 為 `codex` 的 run，M3 以 `platform` 為 `codex` 的 run 為母體。`codex.runs` 也收錄 `platform` 為 `antigravity` 的 run（該節實際是外部執行者的執行紀錄集合），它們計入 M1 與 M1u，不計入 M2、M3；需要比較 Antigravity 時，以相同算式改篩 `platform` 為 `antigravity` 另列一行，不與 Codex 合併。
 - Claude 審查者的執行紀錄沒有 token 用量，不計入 M1u、M2、M3；其 `cycle_id` 取自執行紀錄（派遣檔有 `cycle` 時才非 null），非 null 者進 M1。
 
 ## 名詞

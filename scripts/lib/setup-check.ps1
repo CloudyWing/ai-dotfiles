@@ -4,7 +4,7 @@
 # 本檔使用 Setup 已定義的 Get-BrokenConfigLink、Get-ClaudePluginSpec，
 # 已載入的檔位設定檔模組函式（Read-CodexProfileSpec、Sync-CodexProfileGeneratedFile、Get-CodexProfileAccountState、Read-CodexAccountConfiguration 等），
 # 以及 lib\claude-user-config.ps1 的唯讀函式（Invoke-ClaudeCli、Get-ClaudeList、Get-ClaudeProperty、Read-ClaudeSettingsFile、Get-ClaudeSettingsPlan、
-# Get-ClaudeRequiredOfficialPlugin）。不呼叫任何寫入函式。
+# Get-ClaudeRequiredOfficialPlugin），以及 lib\agy-settings.ps1 的 Test-AgyPermissionSettings 與 Setup 定義的 Get-AgyLegacyConfigLink。不呼叫任何寫入函式。
 
 $script:SetupCheckStatusLabel = @{
     'ok'           = '符合'
@@ -31,6 +31,9 @@ $script:SetupCheckCategoryLabel = [ordered]@{
     'codex-profile-generated' = 'Codex 檔位產生檔'
     'codex-profile-link'    = 'Codex 檔位設定檔連結'
     'codex-mcp-command'     = 'Codex 帳號的 MCP 指令'
+    'agy-cli'               = 'Antigravity（agy）安裝'
+    'agy-permissions'       = 'Antigravity 全域權限設定'
+    'agy-legacy-link'       = 'Antigravity 殘留舊設定連結'
 }
 
 function New-SetupCheckItem {
@@ -403,6 +406,50 @@ function Get-SetupCheckCodexItem {
     return @($items.ToArray())
 }
 
+function Get-SetupCheckAgyItem {
+    param(
+        [hashtable]$Expected,
+        [System.Collections.Generic.List[string]]$Note
+    )
+
+    # 只用 Setup 已判定的 agy 位置（Expected.AgyExecutable）、讀檔與 Get-AgyLegacyConfigLink，不啟動 agy，不寫入任何東西。
+    # 權限設定與殘留舊連結的檢查函式由 Setup 載入（Test-AgyPermissionSettings、Get-AgyLegacyConfigLink）。
+    $items = New-Object 'System.Collections.Generic.List[object]'
+    $executable = if ($Expected.ContainsKey('AgyExecutable')) { [string]$Expected.AgyExecutable } else { '' }
+    if ([string]::IsNullOrWhiteSpace($executable)) {
+        # agy 屬選用：不使用 Antigravity 派工的電腦可以不裝，未安裝只列備註，不影響結束碼。
+        $installHint = '安裝方式見 https://antigravity.google/docs/install/'
+        $items.Add((New-SetupCheckItem -Category 'agy-cli' -Path 'agy' -Expected 'PATH 上有 agy，或預設位置 %LOCALAPPDATA%\agy\bin\agy.exe 存在' -Actual '未安裝' -Status 'ok' -Detail ('找不到 agy，不使用 Antigravity 派工時可忽略；' + $installHint)))
+        if ($null -ne $Note) { $Note.Add('找不到 agy（Antigravity），未檢查 agy 的權限設定。不使用 Antigravity 派工時可忽略，不影響結束碼；要使用時' + $installHint + '，安裝後重新執行 Setup。') }
+    }
+    else {
+        $items.Add((New-SetupCheckItem -Category 'agy-cli' -Path $executable -Expected 'agy 已安裝' -Actual '存在' -Status 'ok'))
+        if ($Expected.ContainsKey('AgySettingsPath') -and -not [string]::IsNullOrWhiteSpace([string]$Expected.AgySettingsPath)) {
+            $settingsPath = [string]$Expected.AgySettingsPath
+            $permission = Test-AgyPermissionSettings -SettingsPath $settingsPath
+            $filesText = (@($permission.files | ForEach-Object { $_.path + '：' + $_.state }) -join '；')
+            switch ([string]$permission.status) {
+                'ok' { $items.Add((New-SetupCheckItem -Category 'agy-permissions' -Path $settingsPath -Expected 'allow 規則沒有寫入類或無法辨識的項目' -Actual $filesText -Status 'ok')) }
+                'mismatch' {
+                    $rules = (@($permission.findings | ForEach-Object { $_.rule + '（' + $_.reason + '）' }) -join '；')
+                    $items.Add((New-SetupCheckItem -Category 'agy-permissions' -Path $settingsPath -Expected 'allow 規則沒有寫入類或無法辨識的項目' -Actual $rules -Status 'mismatch' -Detail '派工入口會拒絕執行；請自行移除該 allow 規則'))
+                }
+                default { $items.Add((New-SetupCheckItem -Category 'agy-permissions' -Path $settingsPath -Expected 'allow 規則沒有寫入類或無法辨識的項目' -Actual $filesText -Status 'unknown' -Detail '權限設定檔無法解析，無法判定 allow 規則')) }
+            }
+        }
+    }
+    $geminiRoot = if ($Expected.ContainsKey('AgyGeminiRoot')) { [string]$Expected.AgyGeminiRoot } else { '' }
+    $legacy = @(Get-AgyLegacyConfigLink -GeminiRoot $geminiRoot)
+    if ($legacy.Count -eq 0) {
+        $items.Add((New-SetupCheckItem -Category 'agy-legacy-link' -Path $geminiRoot -Expected '沒有指向 .antigravity-agents 的舊連結' -Actual '無' -Status 'ok'))
+    }
+    foreach ($link in $legacy) {
+        $target = (@(if ($link.Target) { $link.Target } else { $link.LinkTarget }) -join '')
+        $items.Add((New-SetupCheckItem -Category 'agy-legacy-link' -Path $link.FullName -Expected '連結已移除' -Actual $target -Status 'wrong-target' -Detail '殘留的舊 agy 設定連結；Setup 不會刪除，請自行移除'))
+    }
+    return @($items.ToArray())
+}
+
 function Get-SetupCheckPrerequisiteItem {
     # 前置軟體：pwsh 7、git、Claude Code CLI。缺少時 detail 附補救方式。登入狀態沒有唯讀的判定方式，不在檢查範圍。WSL 只有 infra-lab 的登記需要，由 Register-McpServer.ps1 -Check 檢查。
     $items = New-Object 'System.Collections.Generic.List[object]'
@@ -515,6 +562,7 @@ function Invoke-SetupCheck {
     foreach ($item in @(Get-SetupCheckClaudeSettingsItem -Expected $Expected -Note $notes)) { $items.Add($item) }
     foreach ($item in @(Get-SetupCheckGitItem -Expected $Expected)) { $items.Add($item) }
     foreach ($item in @(Get-SetupCheckCodexItem -Expected $Expected -Note $notes)) { $items.Add($item) }
+    foreach ($item in @(Get-SetupCheckAgyItem -Expected $Expected -Note $notes)) { $items.Add($item) }
 
     $summary = [ordered]@{ total = $items.Count }
     foreach ($status in @('ok', 'missing', 'wrong-target', 'mismatch', 'unknown')) {
@@ -549,6 +597,7 @@ function Invoke-SetupCheck {
                 if (-not [string]::IsNullOrEmpty($item.actual)) { $line += '；實際：' + (& $display $item.actual) }
                 if (-not [string]::IsNullOrEmpty($item.detail)) { $line += '；' + $item.detail }
             }
+            elseif (-not [string]::IsNullOrEmpty($item.detail)) { $line += '；' + $item.detail }
             Write-Host $line -ForegroundColor $color
         }
     }

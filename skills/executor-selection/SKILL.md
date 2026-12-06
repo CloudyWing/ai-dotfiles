@@ -1,6 +1,6 @@
 ---
 name: executor-selection
-description: '派工執行者選派：替任務標註類型、旗標與標籤，呼叫 Select-DispatchExecutor.ps1 依執行者登錄表選出執行者，並處理離線改派、執行者轉移與交接單。Use when 需要判定派工執行者、標註任務、發動選派入口、處理 Codex 離線或執行者轉移時。'
+description: '派工執行者選派：替任務標註類型、旗標與標籤，呼叫 Select-DispatchExecutor.ps1 依執行者登錄表選出執行者，並處理離線改派、執行者轉移與交接單。Use when 需要判定派工執行者、標註任務、發動選派入口、處理 Codex 或 Antigravity 離線或執行者轉移時。'
 audience: agent
 policy.allow_implicit_invocation: true
 ---
@@ -12,7 +12,7 @@ policy.allow_implicit_invocation: true
 ## 使用時機
 
 - 讀取本 Skill 的時點為工作已通過 `rules/claude/30-dispatch.md` 的不派清單與下限三題，需要由主 Agent 以外的執行者處理時。
-- 確認選出 Codex 執行者後，再載入 `codex-dispatch` skill 走資源派遣；選出 Claude 執行者時不經 `codex-dispatch`。
+- 確認選出 Codex 執行者後，再載入 `codex-dispatch` skill 走資源派遣；選出 Antigravity 執行者後載入 `agy-dispatch` skill；選出 Claude 執行者時不經這兩個 skill。
 - 修改登錄表或選派入口時，依「擴充登錄表」執行。
 
 ## 任務標註
@@ -25,12 +25,12 @@ policy.allow_implicit_invocation: true
 | --- | --- |
 | `edit` | 修改專案原始檔（含測試碼）與批次改檔；文件最終編輯（結案前文件同步）以 `E=否`、`T=否` 標註（見 `workflow-orchestration` skill `references/doc-sync.md`） |
 | `survey` | 盤點、跨檔取證、診斷指令、單元測試與建置的執行及回報、文件一致性檢查（結案前文件同步）。不修改專案原始檔 |
-| `design` | 設計起草：`Architect` 起草 `design.md`、`Prototyper` 起草 Demo 畫面。不修改專案原始檔 |
+| `design` | 設計起草：`Architect` 起草 `design.md`、`Prototyper` 起草 Demo 畫面。不修改專案原始檔。畫面設計評估與 Demo 起草加標籤 `uiux`，由 Antigravity 優先承接；不帶 `uiux` 的 `design` 由 Claude 執行者承接 |
 | `test` | 煙霧驗證的取證，例如 `integration-verify`、`browser-smoke`、`desktop-smoke`、`api-smoke` 的操作與擷取 |
 | `generate` | 影像產生 |
 | `factcheck` | 事實校閱、事實查核與上網查證 |
 | `review` | 審查，含 `Reviewer`、`Frontend Reviewer`、`Contract Auditor`。三者依 `executor.entry` 發動 |
-| `advise` | 顧問諮詢（高風險決策的跨家族交叉檢查），只有 Codex `advisor` 受理 |
+| `advise` | 顧問諮詢（高風險決策的跨家族交叉檢查），只有 Antigravity `agy-advisor` 與 Codex `advisor` 受理 |
 
 ### 旗標
 
@@ -59,10 +59,11 @@ Workflow 的判定單位為 `design.md` 的 Phase。E=是代表該 Phase 的每�
 | `browse` | 硬能力 | 操作瀏覽器，含登入流程。只允許 `test` 使用 |
 | `desktop-control` | 硬能力 | 控制 Windows 桌面程式、擷取桌面截圖。只允許 `test` 使用 |
 | `image-gen` | 硬能力 | 產生影像 |
+| `uiux` | 硬能力 | 畫面設計評估與 Demo 起草，用於 `design`。登錄表以 `onlyForTags` 宣告的執行者（`agy-design`）只在任務帶這個標籤時入選 |
 | `family` | 優先條件 | 執行者家族不等於實作者家族，以 `-ImplementerFamily` 傳入實作者家族。`review` 預設帶這個優先條件 |
 | `gated` | 約束 | 執行者需使用者當輪授權，以 `-Authorized` 表示已取得 |
 
-`review` 必須提供 `-ImplementerFamily`。Codex 不承擔實作，實作者家族目前恆為 `claude`。
+`review` 必須提供 `-ImplementerFamily`。Codex 與 Antigravity 不承擔實作，實作者家族目前恆為 `claude`。
 
 ## 選派入口
 
@@ -76,19 +77,19 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 - 以逗號連接 `-Tags`、`-Prefer`、`-Offline` 與 `-Incomplete` 的多個值，不含空白，例如 `-Offline codex-test,codex-factcheck`。`pwsh -File` 與同一行程 `&` 呼叫都適用這個寫法。以空白分隔時，多餘的值會成為位置參數，入口以結束碼 2、錯誤碼 `SelectorParameterBinding` 拒絕。
 - 傳入 `-Incomplete` 的次數為 0 至 999 的整數，同一 id 只能出現一次（重複時即使次數相同也以 `SelectorIncompleteInvalid` 拒絕）。上限 999 與登錄表 `maxIncomplete` 的上限相同。
-- 輸出 stdout 單一 JSON 物件（schema `ai-agents.executor-selection.v1`），欄位含 `status`、`executor`、`unmetPreferences`、`candidates`、`skipped`、`requiresUserDecision`、`reason`、`considered` 與 `dispatchLine`。Claude 執行者的 `executor` 含 `model` 與 `selfRepair`（驗證失敗時可否自行修正重跑）；Codex 執行者的 `executor` 含 `profile` 與 `entry`，`entry` 的值為該執行者使用的入口腳本。
+- 輸出 stdout 單一 JSON 物件（schema `ai-agents.executor-selection.v1`），欄位含 `status`、`executor`、`unmetPreferences`、`candidates`、`skipped`、`requiresUserDecision`、`reason`、`considered` 與 `dispatchLine`。Claude 執行者的 `executor` 含 `model` 與 `selfRepair`（驗證失敗時可否自行修正重跑）；Codex 執行者的 `executor` 含 `profile` 與 `entry`，`entry` 的值為該執行者使用的入口腳本；Antigravity 執行者的 `executor` 含 `model`、`effort` 與 `entry`（`scripts/Invoke-AgyRun.ps1`），派遣檔的 `profile` 填 `executor.id`。
 - 輸出 `dispatchLine` 原文作為本輪的 `[派工]` 判定行，不自行改寫。該行格式為 `[派工] 交給 <執行者顯示名>：<做什麼>，<條件的白話說明>`，選中者未滿足優先條件或有執行者被略過時，於行尾以分號附白話說明，對照見「判定行的白話對照」。`type`、`E`、`T` 只用於標註與 JSON 欄位，不出現在判定行。
 - 查詢 `-Describe` 取得登錄表目前的類型、旗標需求、優先條件、未完成次數上限與執行者，不做選擇。
-- 選派入口無副作用，讀取登錄表與帳號健康狀態檔，不寫檔、不呼叫網路、不查額度。健康狀態檔由 `Invoke-CodexRun.ps1` 寫入，選派入口只讀；未完成次數由呼叫端傳入，入口不保存。
+- 選派入口無副作用，讀取登錄表、Codex 帳號健康狀態檔與 agy 健康狀態檔，不寫檔、不呼叫網路、不查額度。前者由 `Invoke-CodexRun.ps1` 寫入，後者（`agy-health.json`）由 `Invoke-AgyRun.ps1` 寫入，選派入口只讀；未完成次數由呼叫端傳入，入口不保存。
 - 健康狀態檔位於 `machine.json` 同目錄。未指定 `-MachineConfigPath` 時，入口解析主 checkout 的 `.local\machine.json`，從線工作樹呼叫也讀主 checkout 那一份；解析不到、檔案不存在或內容無效時視為沒有記錄。輸出的 `labels.health` 記錄實際讀取的路徑與狀態。`-MachineConfigPath` 與 `-NowUtc` 供測試與診斷指定。
 
 選擇演算法如下，結果由輸入、登錄表、帳號健康狀態檔與現在時間決定。
 
 1. 過濾出候選：受理該類型、能力涵蓋有效標籤、`when` 全部符合的執行者。
 2. 排序候選：依有效優先條件逐項比較，滿足者在前；第一項相同再比下一項，全部相同時排序值小者在前。結果輸出為 `candidates`。
-3. 依序略過 `-Offline` 列出者（理由 `offline`）、檔位在全部登記帳號上都不可用的 Codex 執行者（理由 `account-health`，附 `kinds` 與 `until_utc`；帳號有未過期的 usage-limit 記錄，或檔位的主要 model 與全部備援 model 都有未過期的 model not supported 記錄，該帳號才算不可用），以及 `-Incomplete` 次數達登錄表 `maxIncomplete` 者（理由 `incomplete-limit`），第一位未被略過者為選中者。被略過者輸出為 `skipped`。
+3. 依序略過 `-Offline` 列出者（理由 `offline`）、檔位在全部登記帳號上都不可用的 Codex 執行者（理由 `account-health`，附 `kinds` 與 `until_utc`；帳號有未過期的 usage-limit 記錄，或檔位的主要 model 與全部備援 model 都有未過期的 model not supported 記錄，該帳號才算不可用）、agy 健康記錄有效期間內的 Antigravity 執行者（理由 `agy-health`，附 `kinds` 與 `until_utc`；usage-limit 記錄略過全部 Antigravity 執行者，model-not-supported 記錄只略過 model 相同者），以及 `-Incomplete` 次數達登錄表 `maxIncomplete` 者（理由 `incomplete-limit`），第一位未被略過者為選中者。被略過者輸出為 `skipped`。
 4. 選中者需授權且未提供 `-Authorized` 時為 `needs-authorization`，否則為 `selected`。選中者未滿足的優先條件輸出為 `unmetPreferences`。
-5. 沒有選中者時：沒有候選為 `stopped`（`no-eligible-executor`）；候選全部被略過且至少一位是因未完成次數達上限為 `needs-user-decision`，其餘被略過者可以是離線；全部只因離線被略過為 `stopped`（`offline`）；至少一位因帳號健康記錄被略過、且沒有因未完成次數被略過者為 `stopped`（`account-health`），其餘被略過者可以是離線。因未完成次數被略過者與因帳號健康記錄被略過者並存時，依未完成次數判定為 `needs-user-decision`。類型宣告 `skippable` 時，上述四種情形一律為 `omitted`，`reason` 不變。
+5. 沒有選中者時：沒有候選為 `stopped`（`no-eligible-executor`）；候選全部被略過且至少一位是因未完成次數達上限為 `needs-user-decision`，其餘被略過者可以是離線；全部只因離線被略過為 `stopped`（`offline`）；至少一位因帳號健康記錄被略過、且沒有因未完成次數被略過者為 `stopped`（`account-health`），其餘被略過者可以是離線；沒有因帳號健康記錄被略過、而至少一位因 agy 健康記錄被略過者為 `stopped`（`agy-health`）。因未完成次數被略過者與因帳號健康記錄被略過者並存時，依未完成次數判定為 `needs-user-decision`。類型宣告 `skippable` 時，上述五種情形一律為 `omitted`，`reason` 不變。
 
 ### 判定行的白話對照
 
@@ -116,6 +117,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 | 未滿足優先條件 `family` | `找不到不同模型家族的執行者，改由同家族審查` |
 | 略過理由 `offline`、`incomplete-limit` | `已略過 <id>（離線）`、`已略過 <id>（未完成次數已達上限）` |
 | 略過理由 `account-health` | `已略過 <id>（帳號額度用完，記錄至 MM/dd HH:mm 到期）`；只有 model-not-supported 時寫「帳號不支援檔位 model」，兩者皆有時寫「帳號額度用完或不支援檔位 model」 |
+| 略過理由 `agy-health` | `已略過 <id>（Antigravity 額度用完，記錄至 MM/dd HH:mm 到期）`；只有 model-not-supported 時寫「Antigravity 不支援該 model」，兩者皆有時寫「Antigravity 額度用完或不支援該 model」 |
 
 範例：`[派工] 交給 <執行者顯示名>：改檔，範圍已列明、不需建置測試`。有 `-Label` 時，說明置於動詞之前，例如 `[派工] 交給 <執行者顯示名>：P3 重構，改檔，範圍需自行探索、需要建置測試`。
 
@@ -131,7 +133,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 | 狀態 | 結束碼 | 主 Agent 處置 |
 | --- | --- | --- |
-| `selected` | 0 | Claude 執行者以 Agent 工具派生，`model` 取自 `executor.model`；Codex 執行者載入 `codex-dispatch`，讀取 `references/run.md` 並以派遣檔發動，`profile` 取自 `executor.profile`。`unmetPreferences` 含 `family` 時為同家族審查，屬選派的正常結果，不追加 exceptions，在報告註明實際執行者。`skipped` 非空時在報告或回報註明原應承接者 |
+| `selected` | 0 | Claude 執行者以 Agent 工具派生，`model` 取自 `executor.model`；Codex 執行者載入 `codex-dispatch`，讀取 `references/run.md` 並以派遣檔發動，`profile` 取自 `executor.profile`；Antigravity 執行者載入 `agy-dispatch`，讀取 `references/run.md` 並以派遣檔發動，`profile` 取自 `executor.id`。`unmetPreferences` 含 `family` 時為同家族審查，屬選派的正常結果，不追加 exceptions，在報告註明實際執行者。`skipped` 非空時在報告或回報註明原應承接者 |
 | `needs-user-decision` | 10 | 類型未宣告 `skippable`，候選全部不可選，且至少一位是因未完成次數達上限被略過；其餘候選可能是離線，不代表也達到上限。停止該任務，依 `skipped` 的理由分開回報：`incomplete-limit` 者附未完成紀錄與證據，`offline` 者附服務端拒絕的證據，由使用者決定 |
 | `needs-authorization` | 20 | 輸出 `rules/claude/30-dispatch.md` 規定的 `[advisor 諮詢授權]` 請求，等待使用者當輪回覆 |
 | `omitted` | 21 | 類型宣告 `skippable`，且沒有可選候選（全部離線、未完成次數達上限，或沒有執行者受理）。這項工作不執行，協調者依自己的判斷續行，不向使用者提問，也不改由其他執行者頂替；回報註明未執行與 `skipped` 的原因 |
@@ -146,8 +148,9 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 - 判定離線的唯一來源是服務端拒絕，額度數值不參與。拒絕包含 usage-limit、401、model not supported、rate limit，以及尚無 item 進度即以未分類錯誤終局失敗者。其中只有 usage-limit 與尚無進度時的 model not supported 由 `Invoke-CodexRun.ps1` 寫入帳號健康狀態檔，記錄有效期間選派入口與派工入口依下一項的範圍略過；其餘拒絕不寫入，只在當次派工換帳號。model not supported 表示該帳號的方案不含檔位設定的 model，停用訂閱的帳號也以此訊息呈現，視為該帳號在該檔位上的該 model 不可用。
 - 派工時不指定 `-CodexHome`。`Invoke-CodexRun.ps1` 依 `machine.json` `codex_accounts` 登記順序選第一個可用帳號，遭服務端拒絕且尚無 item 進度時自動改試下一個帳號；已有進度後才因額度用完或未授權被拒時（`test` 除外），在下一個帳號整筆重跑。重試只限換帳號，同一帳號不重送。帳號在尚無進度時回報 model not supported 後記入帳號健康狀態檔，24 小時內略過該帳號與檔位 model 的組合，該帳號仍可用其他備援 model。帳號被 usage-limit 拒絕時，不論是否已有進度、任務類型為何都記入健康狀態檔，略過該帳號的全部檔位。全部帳號都在 usage-limit 記錄期間內時，入口不啟動 Codex，直接回報 `CodexAccountsAllUnavailable`。細節見 `codex-dispatch` skill `references/run.md`「帳號」。
 - 帳號不支援檔位的主要 model 時，`Invoke-CodexRun.ps1` 改用登錄表 `profileSettings.fallbackModels` 中第一個未被記為不支援的備援 model，執行紀錄與結果 JSON 的 `model` 記錄實際使用的 model，`model_source` 記錄它是檔位的主要 model（`primary`）或備援 model（`fallback`）。備援 model 也都不支援時才略過該帳號。
-- `Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，結果 JSON 的 `fallback.selection` 已是選派入口以該執行者離線重新選出的結果，直接依其 `status` 與 `dispatchLine` 處置；`fallback` 為 `null` 時，由主 Agent 把不可用的 Codex 執行者 id 以逗號連接傳入 `-Offline` 重新呼叫選派入口。Codex 不可用時 `factcheck`、`review` 由登錄表中受理該類型的 Claude 執行者承接，`generate` 回傳 `stopped`，宣告 `skippable` 的類型回傳 `omitted`。經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，選出 Sonnet，依「Claude 測試取證者派生契約」承接；不含這兩類操作的測試取證（`build-test`）本來就不走 Codex，由呼叫端標註 `build-test` 選到 Claude 執行者。
-- 下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔判定；記錄到期後自動恢復選 Codex。帳號重新訂閱或額度提前恢復時，執行 `pwsh -NoProfile -File scripts\Clear-CodexAccountHealth.ps1` 清除記錄（`-Account <名稱>` 只清指定帳號，`-WhatIf` 只列出將清除的項目）。
+- `Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，結果 JSON 的 `fallback.selection` 已是選派入口以該執行者離線重新選出的結果，直接依其 `status` 與 `dispatchLine` 處置；`fallback` 為 `null` 時，由主 Agent 把不可用的 Codex 執行者 id 以逗號連接傳入 `-Offline` 重新呼叫選派入口。Codex 不可用時 `factcheck`、`review` 由選派入口選出的下一位承接（Antigravity 執行者可用時為它，否則為受理該類型的 Claude 執行者），`generate` 在 Antigravity `agy-generate` 也不可用時回傳 `stopped`，宣告 `skippable` 的類型在 Antigravity 執行者也不可用時回傳 `omitted`。經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，選出 Antigravity `agy-test` 時依 `agy-dispatch` skill 發動，`agy-test` 也不可用時選出 Sonnet，依「Claude 測試取證者派生契約」承接；不含這兩類操作的測試取證（`build-test`）本來就不走 Codex，由呼叫端標註 `build-test` 選到 Claude 執行者。
+- Antigravity 執行者沒有多帳號，入口不換帳號、不自動重試。`Invoke-AgyRun.ps1` 被服務端以 usage-limit 或 model not supported 拒絕時寫入 `agy-health.json`、以結束碼 4 回報，結果 JSON 的 `fallback.selection` 是選派入口以該執行者離線重新選出的結果，依其 `status` 與 `dispatchLine` 處置；排序在後的 Codex 與 Claude 執行者依序承接。細節與 `scripts\Clear-AgyHealth.ps1` 見 `agy-dispatch` skill `references/run.md`「健康記錄與改派」。
+- 下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔判定；記錄到期後自動恢復選 Codex 或 Antigravity。帳號重新訂閱或額度提前恢復時，執行 `pwsh -NoProfile -File scripts\Clear-CodexAccountHealth.ps1` 清除記錄（`-Account <名稱>` 只清指定帳號，`-WhatIf` 只列出將清除的項目）。
 
 ## Claude 取證者派生契約
 
@@ -161,7 +164,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 ## Claude 測試取證者派生契約
 
-`test` 選出的 `executor.platform` 為 `claude` 時，以 Agent 工具派生冷啟動的測試取證者。標註含 `build-test` 的 `test`（例如 API 煙霧驗證、單元測試與可重跑 E2E 的取證）選出 Claude 執行者，因為 Codex `test` 檔位只做 MCP 臨場操作（標籤 `browse`、`desktop-control`、`web`），不執行建置與測試命令。標註含 `browse` 或 `desktop-control` 的 `test` 以 Codex `test` 優先，Codex 不可用或未完成次數達上限時選出 Sonnet，另依「瀏覽器與桌面操作」承接。
+`test` 選出的 `executor.platform` 為 `claude` 時，以 Agent 工具派生冷啟動的測試取證者。標註含 `build-test` 的 `test`（例如 API 煙霧驗證、單元測試與可重跑 E2E 的取證）選出 Claude 執行者，因為 Antigravity `agy-test` 與 Codex `test` 只做 MCP 臨場操作（標籤 `web`、`browse`、`desktop-control`），不執行建置與測試命令。標註含 `browse` 或 `desktop-control` 的 `test` 以 Antigravity `agy-test` 優先、其次 Codex `test`，兩者都不可用或未完成次數達上限時選出 Sonnet，另依「瀏覽器與桌面操作」承接。
 
 - 設定 `subagent_type` 為 `general-purpose`、`model` 為選派結果的 `executor.model`。
 - 寫入 prompt 的內容含 `LineContext`、呼叫端 skill 規定的驗證步驟與命令、目標端點或檔案的絕對路徑、預期結果，以及輸出落點 `<work-root>/.local/ai-sessions/report/<lineSlug>/test-<slug>.md`。
@@ -186,7 +189,7 @@ prompt 必含：
 
 - `LineContext`、派遣檔絕對路徑（要求先完整讀取）、`output_dir`、`report_path`。
 - 受測對象（網址，或視窗行程名稱與標題）、逐條操作步驟與每步預期、驗收條件編號。
-- 工具範圍：只用登錄表 `codex-test` 的 `profileSettings.mcpServers.*.enabledTools` 列出的工具。Playwright 為 `browser_navigate`、`browser_navigate_back`、`browser_snapshot`、`browser_click`、`browser_hover`、`browser_type`、`browser_fill_form`、`browser_press_key`、`browser_select_option`、`browser_wait_for`、`browser_take_screenshot`、`browser_console_messages`、`browser_network_requests`、`browser_tabs`、`browser_close`；FlaUI.Mcp 為 `windows_attach`、`windows_inspect`、`windows_snapshot`、`windows_click`、`windows_get_text`、`windows_screenshot`。登錄表的 `enabledTools` 改動時同步本清單。
+- 工具範圍：只用登錄表 `codex-test` 的 `profileSettings.mcpServers.*.enabledTools` 列出的工具。Playwright 為 `browser_navigate`、`browser_navigate_back`、`browser_snapshot`、`browser_click`、`browser_hover`、`browser_type`、`browser_fill_form`、`browser_press_key`、`browser_select_option`、`browser_wait_for`、`browser_take_screenshot`、`browser_console_messages`、`browser_network_requests`、`browser_tabs`、`browser_close`；FlaUI.Mcp 為 `windows_attach`、`windows_inspect`、`windows_snapshot`、`windows_click`、`windows_get_text`、`windows_screenshot`。登錄表 `codex-test` 或 `agy-test` 的 `enabledTools` 改動時同步本清單，兩者的清單維持相同。
 - 第一個動作是確認工具存在：載入並列出 `mcp__playwright__` 或 `mcp__flaui-mcp__` 開頭的工具。工具不存在或呼叫被權限拒絕時，報告寫 `blocked: tool-unavailable`、原文錯誤與補救命令 `Register-McpServer.ps1 -Playwright` 或 `-FlaUI`，不繼續。
 - 截圖規定：
   - 網頁：`browser_take_screenshot` 不指定檔名，因為指定檔名會寫到受測專案的工作目錄。取證者以 `Move-Item` 把工具回傳路徑指名的檔案搬到 `output_dir`，命名 `<slug>-web-<序號>.png`，只搬本次回傳指名的檔案。
@@ -243,7 +246,7 @@ prompt 必含：
 
 ## 擴充登錄表
 
-1. 修改 `scripts/dispatch/executor-registry.json`，新增或調整執行者、類型或優先條件。標籤詞彙合計不超過 8 個，排序值全表唯一。每個 Codex 執行者必填 `entry`，值為相對於 repo 根目錄的入口腳本路徑，格式為 `scripts/<檔名>.ps1`；Claude 執行者不得有此欄位。每個 Codex 執行者另必填 `profileSettings`（`model`、`effort`、`subagentModel`、`subagentEffort` 四個字串），Claude 執行者不得有此欄位。`profileSettings` 另可選填 `fallbackModels`（字串陣列，依序，不得重複、不得含主要 model），供帳號不支援主要 model 時改用。每個 Claude 執行者另必填 `selfRepair`（布林，驗證失敗時可否自行修正重跑），Codex 執行者不得有此欄位。檔位設定檔由 `profileSettings` 的欄位產生，見步驟 4。
+1. 修改 `scripts/dispatch/executor-registry.json`，新增或調整執行者、類型或優先條件。標籤詞彙合計不超過 9 個，排序值全表唯一。每個 Codex 與 Antigravity 執行者必填 `entry`，值為相對於 repo 根目錄的入口腳本路徑，格式為 `scripts/<檔名>.ps1`；Claude 執行者不得有此欄位。每個 Antigravity 執行者另必填 `model`（Gemini 基底名稱，不得以 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 結尾）與 `effort`（必須在頂層 `agyEfforts` 內），`family` 固定為 `gemini`，不得有 `profile`、`profileSettings` 與 `selfRepair`；承接 `test` 的 Antigravity 執行者另以頂層 `mcpServers` 宣告 MCP 伺服器，結構與 Codex 的 `profileSettings.mcpServers` 相同，其他平台的執行者不得有頂層 `mcpServers`。任何執行者可選填 `onlyForTags`（硬能力標籤陣列，須為其 `tags` 的子集），任務的有效標籤未涵蓋全部時該執行者排除（`considered` 的理由為 `tag-required:<標籤>`）。每個 Codex 執行者另必填 `profileSettings`（`model`、`effort`、`subagentModel`、`subagentEffort` 四個字串），Claude 執行者不得有此欄位。`profileSettings` 另可選填 `fallbackModels`（字串陣列，依序，不得重複、不得含主要 model），供帳號不支援主要 model 時改用。每個 Claude 執行者另必填 `selfRepair`（布林，驗證失敗時可否自行修正重跑），Codex 執行者不得有此欄位。檔位設定檔由 `profileSettings` 的欄位產生，見步驟 4。
 2. 確認每個類型至少有一位執行者受理，每個 Codex 執行者的 `profile` 在登錄表內唯一，且不在登錄表頂層的 `retiredProfiles`（已退役的檔位名稱）內；`profileSettings.effort` 與 `subagentEffort` 必須在頂層 `codexEfforts` 內。檔位名稱、退役名稱與 effort 允許清單都只存在登錄表，沒有第二份。`platform` 與 `id` 的格式同樣受驗證。登錄表的讀取與結構驗證只寫在 `scripts/lib/executor-registry.ps1`，選派入口、檔位設定檔的產生器、Setup、帳號建立與派工前比對都載入這個檔並呼叫同一組函式，不另有規則；要改驗證規則只改這個檔。類型的 `preferred` 只能列硬能力標籤或 `family`，含 `family` 時呼叫端必須提供 `-ImplementerFamily`；類型的 `skippable` 選填，必須為布林；頂層 `maxIncomplete` 為 1 至 999 的整數。已移除的欄位 `crossFamily`、`degradable`、`escalationOnly`、`escalatesTo`、`onOffline` 出現時登錄表無效。
 3. 執行 `pwsh -NoProfile -File scripts/tests/Test-SelectDispatchExecutor.ps1`，全部通過才算完成。
 4. 修改 `profile` 或 `profileSettings` 後，commit 時 `.githooks/Update-CodexProfiles.ps1` 會重新產生 `scripts/codex-profiles/<檔位>.config.toml` 並暫存；需要提早確認時手動執行 `pwsh -NoProfile -File .githooks\Update-CodexProfiles.ps1`。新增檔位後，各機器重跑 `scripts\Setup-AIGlobalConfig.ps1` 為帳號目錄建立連結；未建立或內容與產生檔不一致時，`Invoke-CodexRun.ps1` 在啟動前停止（`CodexProfileDrift`）。`-Describe` 輸出每個 Codex 執行者的 `profileSettings`（含 `fallbackModels`）。

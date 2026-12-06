@@ -8,21 +8,25 @@
 驗證任務標註（類型、旗標、標籤、優先條件、實作者家族、離線清單、未完成次數），讀取
 scripts\dispatch\executor-registry.json，依固定演算法選出執行者並產生 [派工] 行。
 
-演算法：受理該類型、硬能力涵蓋有效標籤且條件全部符合的執行者為候選（必要條件）；
+演算法：受理該類型、硬能力涵蓋有效標籤、onlyForTags 全部出現在有效標籤（原因 tag-required:<標籤>）且條件全部符合的執行者為候選（必要條件）；
 候選依優先條件逐項比較，滿足者在前，第一項相同再比下一項，全部相同時排序值小者在前；
 依序略過 -Offline 列出者、帳號健康記錄有效期間內在全部登記帳號上都不可用的 Codex 執行者（reason 為 account-health）、
+agy 健康記錄有效期間內被擋下的 antigravity 執行者（reason 為 agy-health）、
 未完成次數達登錄表 maxIncomplete 者，第一位未被略過者為選中者。
 
 登錄表的讀取與結構驗證載入同目錄 lib\executor-registry.ps1（產生器、Setup、帳號建立與派工前比對共用同一份）。
 帳號健康記錄（usage-limit 與 model-not-supported，到期自動恢復）的唯讀判定載入同目錄 lib\codex-account-health.ps1
 （派工入口共用同一份）。健康狀態檔取 machine.json 同目錄的 codex-account-health.json；未指定 -MachineConfigPath 時以純檔案讀取
 解出主 checkout 的 machine.json，解不出時視為沒有記錄。
-腳本與這兩個檔都不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程，輸出由輸入、登錄表、讀到的檔案與現在時間決定。
+agy 健康記錄（usage-limit 擋下全部 antigravity 執行者，model-not-supported 擋下 model 相同者，到期自動恢復）的唯讀判定載入同目錄
+lib\agy-health.ps1，健康狀態檔取 machine.json 同目錄的 agy-health.json，與 Codex 的判定互不載入。
+腳本與這三個檔都不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程，輸出由輸入、登錄表、讀到的檔案與現在時間決定。
 
 結束碼：0 為 selected；10 為 needs-user-decision；20 為 needs-authorization；21 為 omitted（類型宣告 skippable 且沒有可選候選，含候選因未完成次數達上限而用盡）；22 為 stopped；
 2 為標註無效；3 為登錄表不存在或無效；
 1 為內部錯誤，或 lib\executor-registry.ps1 不存在或無法載入（SelectorRegistryLibraryUnavailable），
-或 lib\codex-account-health.ps1 不存在或無法載入（SelectorHealthLibraryUnavailable）。
+或 lib\codex-account-health.ps1 不存在或無法載入（SelectorHealthLibraryUnavailable），
+或 lib\agy-health.ps1 不存在或無法載入（SelectorAgyHealthLibraryUnavailable）。
 標註無效與登錄表無效時，stderr 首段格式為「Code：訊息」。-NowUtc 無法解析為 SelectorNowInvalid，結束碼 2。
 結束碼 2 的錯誤碼含 SelectorParameterBinding：多值參數以空白分隔時，多餘的值會成為位置參數，
 腳本以此錯誤碼回報；-Tags、-Prefer、-Offline 與 -Incomplete 的多個值請以逗號連接且不含空白。
@@ -119,10 +123,14 @@ $script:SkipReasonPhrases = @{ offline = '離線'; 'incomplete-limit' = '未完�
 $script:HealthReasonCode = 'account-health'
 # 帳號健康記錄的略過原因（判定行附註）。kinds 含 usage-limit 時為額度用完，只有 model-not-supported 時為不支援檔位 model。
 $script:HealthKindPhrases = @{ 'usage-limit' = '帳號額度用完'; 'model-not-supported' = '帳號不支援檔位 model'; both = '帳號額度用完或不支援檔位 model' }
+# agy 健康記錄的略過原因（判定行附註）。
+$script:AgyHealthReasonCode = 'agy-health'
+$script:AgyHealthKindPhrases = @{ 'usage-limit' = 'Antigravity 額度用完'; 'model-not-supported' = 'Antigravity 不支援該 model'; both = 'Antigravity 額度用完或不支援該 model' }
 
-# 本腳本只載入兩個共用函式檔，皆以本腳本所在位置為基準，不受呼叫端工作目錄影響：
+# 本腳本只載入三個共用函式檔，皆以本腳本所在位置為基準，不受呼叫端工作目錄影響：
 # 登錄表的讀取與結構驗證在 lib\executor-registry.ps1，檔案不存在或無法解析時以 SelectorRegistryLibraryUnavailable 結束碼 1 結束；
-# 帳號健康記錄的唯讀判定在 lib\codex-account-health.ps1，檔案不存在或無法載入時以 SelectorHealthLibraryUnavailable 結束碼 1 結束。
+# 帳號健康記錄的唯讀判定在 lib\codex-account-health.ps1，檔案不存在或無法載入時以 SelectorHealthLibraryUnavailable 結束碼 1 結束；
+# agy 健康記錄的唯讀判定在 lib\agy-health.ps1，檔案不存在或無法載入時以 SelectorAgyHealthLibraryUnavailable 結束碼 1 結束。
 $script:RegistryLibraryPath = Join-Path -Path $PSScriptRoot -ChildPath 'lib\executor-registry.ps1'
 try {
     if (-not (Test-Path -LiteralPath $script:RegistryLibraryPath -PathType Leaf)) { throw ('檔案不存在：{0}' -f $script:RegistryLibraryPath) }
@@ -141,6 +149,17 @@ try {
 }
 catch {
     $loadMessage = 'SelectorHealthLibraryUnavailable：無法載入帳號健康記錄共用函式檔 {0}：{1}' -f $script:HealthLibraryPath, $_.Exception.Message
+    if ($MyInvocation.InvocationName -eq '.') { throw $loadMessage }
+    [Console]::Error.WriteLine($loadMessage)
+    exit 1
+}
+$script:AgyHealthLibraryPath = Join-Path -Path $PSScriptRoot -ChildPath 'lib\agy-health.ps1'
+try {
+    if (-not (Test-Path -LiteralPath $script:AgyHealthLibraryPath -PathType Leaf)) { throw ('檔案不存在：{0}' -f $script:AgyHealthLibraryPath) }
+    . $script:AgyHealthLibraryPath
+}
+catch {
+    $loadMessage = 'SelectorAgyHealthLibraryUnavailable：無法載入 agy 健康記錄共用函式檔 {0}：{1}' -f $script:AgyHealthLibraryPath, $_.Exception.Message
     if ($MyInvocation.InvocationName -eq '.') { throw $loadMessage }
     [Console]::Error.WriteLine($loadMessage)
     exit 1
@@ -194,8 +213,11 @@ function ConvertTo-FlagValue {
 function Get-ExclusionReason {
     param($Executor, [string]$TypeName, $Flags, [string[]]$EffectiveTags)
 
-    # 必要條件：受理類型、硬能力涵蓋有效標籤、when 全部符合。回傳 $null 表示是候選。
+    # 必要條件：受理類型、onlyForTags 全部出現在有效標籤、硬能力涵蓋有效標籤、when 全部符合。回傳 $null 表示是候選。
     if ($Executor.Accepts -notcontains $TypeName) { return 'type-not-accepted' }
+    # onlyForTags：只在任務明確要求該標籤時才是候選（硬能力標籤的專用執行者，例如畫面設計的 antigravity）。
+    $notRequested = @(@($Executor.OnlyForTags) | Where-Object { $EffectiveTags -notcontains $_ })
+    if ($notRequested.Count -gt 0) { return ('tag-required:{0}' -f ($notRequested -join ',')) }
     $missing = @($EffectiveTags | Where-Object { $Executor.Tags -notcontains $_ })
     if ($missing.Count -gt 0) { return ('tag-missing:{0}' -f ($missing -join ',')) }
     foreach ($key in $Executor.When.Keys) {
@@ -219,7 +241,7 @@ function ConvertTo-HealthUntilText {
 }
 
 function Get-ExecutorSelection {
-    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string]$ImplementerFamily, [bool]$IsAuthorized, [string[]]$OfflineIds, $IncompleteCounts, $HealthContext)
+    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string]$ImplementerFamily, [bool]$IsAuthorized, [string[]]$OfflineIds, $IncompleteCounts, $HealthContext, $AgyHealthContext = $null)
 
     $reasons = @{}
     $ranked = New-Object 'System.Collections.Generic.List[object]'
@@ -238,6 +260,7 @@ function Get-ExecutorSelection {
     $skipped = @()
     $hitIncompleteLimit = $false
     $hitHealth = $false
+    $hitAgyHealth = $false
     foreach ($candidate in $candidates) {
         $id = $candidate.Executor.Id
         if ($null -ne $chosen) { $reasons[$id] = 'eligible-lower-priority'; continue }
@@ -258,6 +281,16 @@ function Get-ExecutorSelection {
                 continue
             }
         }
+        # agy 健康記錄：額度用完擋下全部 antigravity 執行者，model 不支援只擋 model 相同者。其他平台的執行者不受影響。
+        if ($candidate.Executor.Platform -eq 'antigravity' -and $null -ne $AgyHealthContext) {
+            $agyBlock = Get-AgyExecutorHealthBlock -Entry @($AgyHealthContext.entries) -Model $candidate.Executor.Model
+            if ([bool]$agyBlock.blocked) {
+                $reasons[$id] = $script:AgyHealthReasonCode
+                $skipped += , ([ordered]@{ id = $id; reason = $script:AgyHealthReasonCode; kinds = @($agyBlock.kinds); until_utc = (ConvertTo-HealthUntilText -Value $agyBlock.until_utc) })
+                $hitAgyHealth = $true
+                continue
+            }
+        }
         if ($IncompleteCounts.ContainsKey($id) -and $IncompleteCounts[$id] -ge $Registry.MaxIncomplete) {
             $reasons[$id] = 'incomplete-limit'
             $skipped += , ([ordered]@{ id = $id; reason = 'incomplete-limit' })
@@ -274,7 +307,7 @@ function Get-ExecutorSelection {
     }
     elseif ($candidates.Count -eq 0) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = 'no-eligible-executor' }
     elseif ($hitIncompleteLimit) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'needs-user-decision' }); $reason = 'all-candidates-exhausted' }
-    else { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = $(if ($hitHealth) { $script:HealthReasonCode } else { 'offline' }) }
+    else { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = $(if ($hitHealth) { $script:HealthReasonCode } elseif ($hitAgyHealth) { $script:AgyHealthReasonCode } else { 'offline' }) }
 
     $considered = @()
     foreach ($executor in @($Registry.Executors)) {
@@ -342,6 +375,14 @@ function Get-DispatchLine {
                         $reason += '，記錄至 ' + $until.ToLocalTime().ToString('MM/dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) + ' 到期'
                     }
                 }
+                elseif ($reason -eq $script:AgyHealthReasonCode) {
+                    $phraseKey = if (@($_.kinds) -contains 'usage-limit' -and @($_.kinds) -contains 'model-not-supported') { 'both' } elseif (@($_.kinds) -contains 'usage-limit') { 'usage-limit' } else { 'model-not-supported' }
+                    $reason = $script:AgyHealthKindPhrases[$phraseKey]
+                    if (-not [string]::IsNullOrWhiteSpace([string]$_.until_utc)) {
+                        $until = [DateTimeOffset]::Parse([string]$_.until_utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal)
+                        $reason += '，記錄至 ' + $until.ToLocalTime().ToString('MM/dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) + ' 到期'
+                    }
+                }
                 elseif ($script:SkipReasonPhrases.ContainsKey($reason)) { $reason = $script:SkipReasonPhrases[$reason] }
                 '{0}（{1}）' -f $_.id, $reason
             })
@@ -390,10 +431,15 @@ function Get-DescribeDocument {
             order    = $executor.Order
             gated    = $executor.Gated
         }
-        if ($executor.Platform -eq 'claude') { $row['model'] = $executor.Model; $row['selfRepair'] = $executor.SelfRepair } else { $row['profile'] = $executor.Profile; $row['entry'] = $executor.Entry; $row['profileSettings'] = $executor.ProfileSettings }
+        switch ($executor.Platform) {
+            'claude' { $row['model'] = $executor.Model; $row['selfRepair'] = $executor.SelfRepair }
+            'antigravity' { $row['model'] = $executor.Model; $row['effort'] = $executor.Effort; $row['entry'] = $executor.Entry }
+            default { $row['profile'] = $executor.Profile; $row['entry'] = $executor.Entry; $row['profileSettings'] = $executor.ProfileSettings }
+        }
+        if (@($executor.OnlyForTags).Count -gt 0) { $row['onlyForTags'] = @($executor.OnlyForTags) }
         $executorRows += , $row
     }
-    return [ordered]@{
+    $document = [ordered]@{
         schema        = $script:DescribeSchema
         tags          = [ordered]@{ hard = @($Registry.HardTags); constraint = @($Registry.Constraint) }
         flags         = @($Registry.Flags)
@@ -401,6 +447,8 @@ function Get-DescribeDocument {
         types         = $typeRows
         executors     = $executorRows
     }
+    if (@($Registry.AgyEfforts).Count -gt 0) { $document['agyEfforts'] = @($Registry.AgyEfforts) }
+    return $document
 }
 
 function Invoke-Selector {
@@ -519,8 +567,15 @@ function Invoke-Selector {
     }
     $healthContext = $null
     if ($null -ne $healthPath) { $healthContext = Get-CodexHealthContext -MachineConfigPath $healthPath -NowUtc $now }
+    # agy 健康狀態檔與 machine.json 同目錄。目錄解不出時視為沒有記錄。
+    $agyHealthContext = $null
+    if ($null -ne $healthPath) {
+        $agyHealthDirectory = $null
+        try { $agyHealthDirectory = Split-Path -Parent ([IO.Path]::GetFullPath($healthPath)) } catch { $agyHealthDirectory = $null }
+        if (-not [string]::IsNullOrWhiteSpace($agyHealthDirectory)) { $agyHealthContext = Get-AgyHealthContext -HealthDirectory $agyHealthDirectory -NowUtc $now }
+    }
 
-    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -ImplementerFamily $ImplementerFamily -IsAuthorized ([bool]$Authorized) -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup -HealthContext $healthContext
+    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -ImplementerFamily $ImplementerFamily -IsAuthorized ([bool]$Authorized) -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup -HealthContext $healthContext -AgyHealthContext $agyHealthContext
 
     $labels = [ordered]@{}
     foreach ($flag in @($registry.Flags)) { if ($flags.ContainsKey($flag)) { $labels[$flag] = $flags[$flag] } }
@@ -537,10 +592,19 @@ function Invoke-Selector {
         nowUtc = $now.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
     }
 
+    $labels['agyHealth'] = [ordered]@{
+        state = $(if ($null -ne $agyHealthContext) { [string]$agyHealthContext.state } else { 'unresolved' })
+        path = $(if ($null -ne $agyHealthContext -and -not [string]::IsNullOrEmpty([string]$agyHealthContext.path)) { [string]$agyHealthContext.path } else { $null })
+    }
+
     $executorNode = $null
     if ($null -ne $selection.Executor) {
         $executorNode = [ordered]@{ id = $selection.Executor.Id; display = $selection.Executor.Display; platform = $selection.Executor.Platform }
-        if ($selection.Executor.Platform -eq 'claude') { $executorNode['model'] = $selection.Executor.Model; $executorNode['selfRepair'] = $selection.Executor.SelfRepair } else { $executorNode['profile'] = $selection.Executor.Profile; $executorNode['entry'] = $selection.Executor.Entry }
+        switch ($selection.Executor.Platform) {
+            'claude' { $executorNode['model'] = $selection.Executor.Model; $executorNode['selfRepair'] = $selection.Executor.SelfRepair }
+            'antigravity' { $executorNode['model'] = $selection.Executor.Model; $executorNode['effort'] = $selection.Executor.Effort; $executorNode['entry'] = $selection.Executor.Entry }
+            default { $executorNode['profile'] = $selection.Executor.Profile; $executorNode['entry'] = $selection.Executor.Entry }
+        }
         $executorNode['order'] = $selection.Executor.Order
     }
     $document = [ordered]@{

@@ -85,12 +85,64 @@ function Read-ExecutorRegistry {
     return (ConvertTo-ExecutorRegistry -Raw $raw)
 }
 
+function ConvertTo-ExecutorRegistryMcpServer {
+    param(
+        [Parameter(Mandatory)][string]$ExecutorId,
+
+        # 登錄表中的 mcpServers 原始節點（$null 表示沒有宣告）。
+        $Node,
+
+        # 錯誤訊息中最外層欄位的路徑。Codex 執行者為 profileSettings.mcpServers，antigravity 執行者為 mcpServers。
+        [Parameter(Mandatory)][string]$FieldLabel
+    )
+
+    # 驗證並整理 mcpServers：只在該執行者掛上的 MCP 伺服器。鍵為伺服器名稱，值含 enabledTools（必填、非空）與選填的 command、args、envVars。
+    # 省略 command 表示指令路徑因機器而異，由執行端依機器取得（Codex 為帳號目錄的 config.toml，antigravity 為入口讀取使用者的 Claude 設定）。
+    # Codex 產生檔固定把核准模式設為 approve（codex exec 的核准政策為 never，未設定時 MCP 工具被拒），不提供其他值。
+    # 回傳 ordered 字典，值為 { Name; Command; Args; EnvVars; EnabledTools }。無效時以 SelectorRegistryInvalid 失敗。
+    $fail = {
+        param([string]$Message)
+        throw (New-ExecutorRegistryError -Code 'SelectorRegistryInvalid' -Message $Message)
+    }
+    $id = $ExecutorId
+    $mcpServers = [ordered]@{}
+    if ($null -eq $Node) { return $mcpServers }
+    if ($Node -isnot [pscustomobject]) { & $fail ('執行者 {0} 的 {1} 必須為物件' -f $id, $FieldLabel) }
+    # 字元集以 \z 結尾（$ 會放行結尾的換行）；另拒絕磁碟機路徑（含正斜線寫法）、絕對路徑與 .. 路徑節，機器相依的路徑不進登錄表。
+    $mcpTokenPattern = '^(?![A-Za-z]:)(?!/)(?!.*(?:^|/)\.\.(?:/|\z))[A-Za-z0-9@._:/=+-]+\z'
+    foreach ($serverProperty in $Node.PSObject.Properties) {
+        $serverName = $serverProperty.Name
+        $serverNode = $serverProperty.Value
+        if ($serverName -cnotmatch '^[a-z0-9][a-z0-9_-]*$') { & $fail ('執行者 {0} 的 mcpServers 名稱 {1} 必須符合 ^[a-z0-9][a-z0-9_-]*$' -f $id, $serverName) }
+        if ($serverNode -isnot [pscustomobject]) { & $fail ('執行者 {0} 的 mcpServers.{1} 必須為物件' -f $id, $serverName) }
+        foreach ($serverKey in $serverNode.PSObject.Properties) {
+            if (@('command', 'args', 'envVars', 'enabledTools') -cnotcontains $serverKey.Name) { & $fail ('執行者 {0} 的 mcpServers.{1} 含未知欄位 {2}' -f $id, $serverName, $serverKey.Name) }
+        }
+        $serverCommand = Get-ExecutorRegistryProperty $serverNode 'command'
+        if ($null -ne $serverCommand -and ($serverCommand -isnot [string] -or $serverCommand -cnotmatch $mcpTokenPattern)) { & $fail ('執行者 {0} 的 mcpServers.{1}.command 必須為符合 {2} 的字串（機器相依的路徑不寫入登錄表，省略此欄位）' -f $id, $serverName, $mcpTokenPattern) }
+        $serverLists = [ordered]@{}
+        foreach ($listName in @('args', 'envVars', 'enabledTools')) {
+            if (-not (Test-ExecutorRegistryArrayProperty $serverNode $listName)) { & $fail ('執行者 {0} 的 mcpServers.{1}.{2} 必須為陣列' -f $id, $serverName, $listName) }
+            $listValue = Get-ExecutorRegistryList $serverNode $listName
+            foreach ($listItem in $listValue) {
+                if ($listItem -isnot [string] -or $listItem -cnotmatch $mcpTokenPattern) { & $fail ('執行者 {0} 的 mcpServers.{1}.{2} 必須為符合 {3} 的字串陣列' -f $id, $serverName, $listName, $mcpTokenPattern) }
+            }
+            if (@($listValue | Select-Object -Unique).Count -ne $listValue.Count) { & $fail ('執行者 {0} 的 mcpServers.{1}.{2} 有重複' -f $id, $serverName, $listName) }
+            $serverLists[$listName] = [string[]]@($listValue)
+        }
+        if ($serverLists['enabledTools'].Count -eq 0) { & $fail ('執行者 {0} 的 mcpServers.{1}.enabledTools 不可為空（只開放需要的工具）' -f $id, $serverName) }
+        if ($null -eq $serverCommand -and $serverLists['args'].Count -gt 0) { & $fail ('執行者 {0} 的 mcpServers.{1} 省略 command 時不得有 args' -f $id, $serverName) }
+        $mcpServers[$serverName] = [pscustomobject]@{ Name = $serverName; Command = $serverCommand; Args = $serverLists['args']; EnvVars = $serverLists['envVars']; EnabledTools = $serverLists['enabledTools'] }
+    }
+    return $mcpServers
+}
+
 function ConvertTo-ExecutorRegistry {
     param($Raw)
 
-    # 回傳物件：HardTags、Constraint、Flags、CodexEfforts、RetiredProfiles、MaxIncomplete、IncompleteLimit、Types（依登錄表順序的 ordered 字典）、
+    # 回傳物件：HardTags、Constraint、Flags、CodexEfforts、AgyEfforts、RetiredProfiles、MaxIncomplete、IncompleteLimit、Types（依登錄表順序的 ordered 字典）、
     # Executors（依 order 排序）、ById。Codex 執行者的 ProfileSettings 是含 model、effort、subagentModel、subagentEffort（字串）
-    # 與 fallbackModels（字串陣列，可為空）的 ordered 字典。Claude 執行者的 SelfRepair 是布林（驗證失敗時可否自行修正重跑），Codex 執行者為 $null。
+    # 與 fallbackModels（字串陣列，可為空）的 ordered 字典。Claude 執行者的 SelfRepair 是布林（驗證失敗時可否自行修正重跑），Codex 執行者為 $null。antigravity 執行者另有 McpServers（ordered 字典，同 Codex 的 mcpServers 結構，沒有宣告時為空），Claude 與 Codex 執行者的 McpServers 為空。
     $registrySchema = 'ai-agents.executor-registry.v1'
     $profileSettingKeys = @('model', 'effort', 'subagentModel', 'subagentEffort')
     $profileSettingOptionalKeys = @('fallbackModels', 'mcpServers')
@@ -100,7 +152,7 @@ function ConvertTo-ExecutorRegistry {
     $removedExecutorKeys = @('escalationOnly', 'escalatesTo', 'onOffline')
     # 類型的優先條件可用的約束名稱：執行者家族不等於實作者家族。
     $preferenceConstraints = @('family')
-    $maxTagVocabulary = 8
+    $maxTagVocabulary = 9
 
     $fail = {
         param([string]$Message)
@@ -123,6 +175,12 @@ function ConvertTo-ExecutorRegistry {
     if (-not (Test-ExecutorRegistryStringArray $codexEfforts) -or @($codexEfforts | Where-Object { $_ -cnotmatch '^[a-z]+$' }).Count -gt 0) { & $fail 'codexEfforts 必須為小寫英文字串陣列' }
     $retiredProfiles = Get-ExecutorRegistryList $Raw 'retiredProfiles'
     if (-not (Test-ExecutorRegistryStringArray $retiredProfiles) -or @($retiredProfiles | Where-Object { $_ -cnotmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$' }).Count -gt 0) { & $fail 'retiredProfiles 必須為檔位名稱字串陣列' }
+
+    # agyEfforts：antigravity 執行者 effort 的允許清單。有 antigravity 執行者時必須存在。
+    $agyEfforts = Get-ExecutorRegistryList $Raw 'agyEfforts'
+    if (-not (Test-ExecutorRegistryStringArray $agyEfforts) -or @($agyEfforts | Where-Object { $_ -cnotmatch '^[a-z]+$' }).Count -gt 0 -or @($agyEfforts | Select-Object -Unique).Count -ne $agyEfforts.Count) { & $fail 'agyEfforts 必須為不重複的小寫英文字串陣列' }
+    $agyModelPattern = '^gemini-[A-Za-z0-9._-]*$'
+    $agyModelSuffixPattern = '-(?:low|medium|high|xhigh|max)$'
 
     # maxIncomplete：同一任務內某執行者的未完成次數達到此值即不再選派給它。
     $maxIncomplete = Get-ExecutorRegistryProperty $Raw 'maxIncomplete'
@@ -185,15 +243,39 @@ function ConvertTo-ExecutorRegistry {
         if ($orders.ContainsKey([long]$order)) { & $fail ('排序值重複：{0}' -f $order) }
         $orders[[long]$order] = $true
         $platform = Get-ExecutorRegistryProperty $node 'platform'
-        if ($platform -cne 'claude' -and $platform -cne 'codex') { & $fail ('執行者 {0} 的 platform 必須為 claude 或 codex' -f $id) }
+        if (@('claude', 'codex', 'antigravity') -cnotcontains $platform) { & $fail ('執行者 {0} 的 platform 必須為 claude、codex 或 antigravity' -f $id) }
         $model = Get-ExecutorRegistryProperty $node 'model'
         $profile = Get-ExecutorRegistryProperty $node 'profile'
         $entry = Get-ExecutorRegistryProperty $node 'entry'
         $profileSettings = $null
-        if ($platform -ceq 'claude' -and ($model -isnot [string] -or [string]::IsNullOrWhiteSpace($model))) { & $fail ('執行者 {0} 缺少 model' -f $id) }
+        if (($platform -ceq 'claude' -or $platform -ceq 'antigravity') -and ($model -isnot [string] -or [string]::IsNullOrWhiteSpace($model))) { & $fail ('執行者 {0} 缺少 model' -f $id) }
+        $effort = $null
+        $agyMcpServers = [ordered]@{}
         $selfRepair = Get-ExecutorRegistryProperty $node 'selfRepair'
         if ($platform -ceq 'claude' -and $selfRepair -isnot [bool]) { & $fail ('執行者 {0} 缺少 selfRepair，或 selfRepair 不是布林' -f $id) }
         if ($platform -ceq 'codex' -and $null -ne $node.PSObject.Properties['selfRepair']) { & $fail ('Codex 執行者 {0} 不得有 selfRepair 欄位' -f $id) }
+        if ($platform -ceq 'antigravity') {
+            # antigravity：model 為 Gemini 基底名稱（不帶層級後綴，agy 拒絕帶後綴的 model 與 --effort 並用），effort 必填且在頂層 agyEfforts 內，
+            # family 固定為 gemini，entry 必填，不得有 selfRepair、profile、profileSettings。
+            foreach ($forbiddenKey in @('selfRepair', 'profile', 'profileSettings')) {
+                if ($null -ne $node.PSObject.Properties[$forbiddenKey]) { & $fail ('Antigravity 執行者 {0} 不得有 {1} 欄位' -f $id, $forbiddenKey) }
+            }
+            if ($model -cnotmatch $agyModelPattern) { & $fail ('執行者 {0} 的 model {1} 必須符合 {2}' -f $id, $model, $agyModelPattern) }
+            if ($model -cmatch $agyModelSuffixPattern) { & $fail ('執行者 {0} 的 model {1} 不得以層級後綴結尾，層級請寫在 effort' -f $id, $model) }
+            $effort = Get-ExecutorRegistryProperty $node 'effort'
+            if ($effort -isnot [string] -or [string]::IsNullOrWhiteSpace($effort)) { & $fail ('執行者 {0} 缺少 effort' -f $id) }
+            if ($agyEfforts -cnotcontains $effort) { & $fail ('執行者 {0} 的 effort {1} 不在 agyEfforts（{2}）內' -f $id, $effort, ($agyEfforts -join ', ')) }
+            if ((Get-ExecutorRegistryProperty $node 'family') -cne 'gemini') { & $fail ('Antigravity 執行者 {0} 的 family 必須為 gemini' -f $id) }
+            if ($entry -isnot [string] -or $entry -cnotmatch '^scripts/[A-Za-z0-9._-]+\.ps1$') { & $fail ('執行者 {0} 缺少 entry，或 entry 不符合 ^scripts/[A-Za-z0-9._-]+\.ps1$' -f $id) }
+            # mcpServers：與 Codex 的 profileSettings.mcpServers 同結構（驗證共用 ConvertTo-ExecutorRegistryMcpServer），antigravity 執行者沒有 profileSettings，放在節點頂層。入口依它產生工作區的 MCP 設定。
+            $agyMcpServers = ConvertTo-ExecutorRegistryMcpServer -ExecutorId $id -Node (Get-ExecutorRegistryProperty $node 'mcpServers') -FieldLabel 'mcpServers'
+        }
+        elseif ($null -ne $node.PSObject.Properties['effort']) {
+            & $fail ('執行者 {0} 不得有 effort 欄位（只有 antigravity 執行者使用）' -f $id)
+        }
+        if ($platform -cne 'antigravity' -and $null -ne $node.PSObject.Properties['mcpServers']) {
+            & $fail ('執行者 {0} 不得有頂層 mcpServers 欄位（只有 antigravity 執行者使用；Codex 執行者的 mcpServers 在 profileSettings 內）' -f $id)
+        }
         if ($platform -ceq 'codex') {
             if ($profile -isnot [string] -or [string]::IsNullOrWhiteSpace($profile)) { & $fail ('執行者 {0} 缺少 profile' -f $id) }
             if ($profile -cnotmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$') { & $fail ('執行者 {0} 的 profile {1} 必須符合 ^[a-z0-9]+(?:-[a-z0-9]+)*$' -f $id, $profile) }
@@ -221,47 +303,15 @@ function ConvertTo-ExecutorRegistry {
             }
             if (@($fallbackModels | Select-Object -Unique).Count -ne $fallbackModels.Count) { & $fail ('執行者 {0} 的 profileSettings.fallbackModels 有重複' -f $id) }
             $profileSettings['fallbackModels'] = [string[]]@($fallbackModels)
-            # mcpServers：只在該檔位掛上的 MCP 伺服器。選填，鍵為伺服器名稱，值含 enabledTools（必填、非空）與選填的 command、args、envVars。
-            # 省略 command 表示指令路徑因機器而異，由各帳號目錄的 config.toml 以 enabled = false 提供，產生檔只負責啟用、核准與工具清單。
-            # 產生檔固定把核准模式設為 approve（codex exec 的核准政策為 never，未設定時 MCP 工具被拒），不提供其他值。
-            $mcpServers = [ordered]@{}
-            $mcpNode = Get-ExecutorRegistryProperty $settingsNode 'mcpServers'
-            if ($null -ne $mcpNode) {
-                if ($mcpNode -isnot [pscustomobject]) { & $fail ('執行者 {0} 的 profileSettings.mcpServers 必須為物件' -f $id) }
-                # 字元集以 \z 結尾（$ 會放行結尾的換行）；另拒絕磁碟機路徑（含正斜線寫法）、絕對路徑與 .. 路徑節，機器相依的路徑不進登錄表。
-                $mcpTokenPattern = '^(?![A-Za-z]:)(?!/)(?!.*(?:^|/)\.\.(?:/|\z))[A-Za-z0-9@._:/=+-]+\z'
-                foreach ($serverProperty in $mcpNode.PSObject.Properties) {
-                    $serverName = $serverProperty.Name
-                    $serverNode = $serverProperty.Value
-                    if ($serverName -cnotmatch '^[a-z0-9][a-z0-9_-]*$') { & $fail ('執行者 {0} 的 mcpServers 名稱 {1} 必須符合 ^[a-z0-9][a-z0-9_-]*$' -f $id, $serverName) }
-                    if ($serverNode -isnot [pscustomobject]) { & $fail ('執行者 {0} 的 mcpServers.{1} 必須為物件' -f $id, $serverName) }
-                    foreach ($serverKey in $serverNode.PSObject.Properties) {
-                        if (@('command', 'args', 'envVars', 'enabledTools') -cnotcontains $serverKey.Name) { & $fail ('執行者 {0} 的 mcpServers.{1} 含未知欄位 {2}' -f $id, $serverName, $serverKey.Name) }
-                    }
-                    $serverCommand = Get-ExecutorRegistryProperty $serverNode 'command'
-                    if ($null -ne $serverCommand -and ($serverCommand -isnot [string] -or $serverCommand -cnotmatch $mcpTokenPattern)) { & $fail ('執行者 {0} 的 mcpServers.{1}.command 必須為符合 {2} 的字串（機器相依的路徑不寫入登錄表，省略此欄位）' -f $id, $serverName, $mcpTokenPattern) }
-                    $serverLists = [ordered]@{}
-                    foreach ($listName in @('args', 'envVars', 'enabledTools')) {
-                        if (-not (Test-ExecutorRegistryArrayProperty $serverNode $listName)) { & $fail ('執行者 {0} 的 mcpServers.{1}.{2} 必須為陣列' -f $id, $serverName, $listName) }
-                        $listValue = Get-ExecutorRegistryList $serverNode $listName
-                        foreach ($listItem in $listValue) {
-                            if ($listItem -isnot [string] -or $listItem -cnotmatch $mcpTokenPattern) { & $fail ('執行者 {0} 的 mcpServers.{1}.{2} 必須為符合 {3} 的字串陣列' -f $id, $serverName, $listName, $mcpTokenPattern) }
-                        }
-                        if (@($listValue | Select-Object -Unique).Count -ne $listValue.Count) { & $fail ('執行者 {0} 的 mcpServers.{1}.{2} 有重複' -f $id, $serverName, $listName) }
-                        $serverLists[$listName] = [string[]]@($listValue)
-                    }
-                    if ($serverLists['enabledTools'].Count -eq 0) { & $fail ('執行者 {0} 的 mcpServers.{1}.enabledTools 不可為空（只開放需要的工具）' -f $id, $serverName) }
-                    if ($null -eq $serverCommand -and $serverLists['args'].Count -gt 0) { & $fail ('執行者 {0} 的 mcpServers.{1} 省略 command 時不得有 args' -f $id, $serverName) }
-                    $mcpServers[$serverName] = [pscustomobject]@{ Name = $serverName; Command = $serverCommand; Args = $serverLists['args']; EnvVars = $serverLists['envVars']; EnabledTools = $serverLists['enabledTools'] }
-                }
-            }
+            # mcpServers：只在該檔位掛上的 MCP 伺服器，驗證規則見 ConvertTo-ExecutorRegistryMcpServer。
+            $mcpServers = ConvertTo-ExecutorRegistryMcpServer -ExecutorId $id -Node (Get-ExecutorRegistryProperty $settingsNode 'mcpServers') -FieldLabel 'profileSettings.mcpServers'
             $profileSettings['mcpServers'] = $mcpServers
             if ($entry -isnot [string] -or $entry -cnotmatch '^scripts/[A-Za-z0-9._-]+\.ps1$') { & $fail ('執行者 {0} 缺少 entry，或 entry 不符合 ^scripts/[A-Za-z0-9._-]+\.ps1$' -f $id) }
         }
-        elseif ($null -ne $node.PSObject.Properties['entry']) {
+        elseif ($platform -ceq 'claude' -and $null -ne $node.PSObject.Properties['entry']) {
             & $fail ('Claude 執行者 {0} 不得有 entry 欄位' -f $id)
         }
-        elseif ($null -ne $node.PSObject.Properties['profileSettings']) {
+        elseif ($platform -ceq 'claude' -and $null -ne $node.PSObject.Properties['profileSettings']) {
             & $fail ('Claude 執行者 {0} 不得有 profileSettings 欄位' -f $id)
         }
         $display = Get-ExecutorRegistryProperty $node 'display'
@@ -274,6 +324,12 @@ function ConvertTo-ExecutorRegistry {
         $tags = Get-ExecutorRegistryList $node 'tags'
         if (-not (Test-ExecutorRegistryStringArray $tags)) { & $fail ('執行者 {0} 的 tags 必須為字串陣列' -f $id) }
         foreach ($tag in $tags) { if ($hard -notcontains $tag) { & $fail ('執行者 {0} 的 tags 含未知硬能力 {1}' -f $id, $tag) } }
+        # onlyForTags：選填，硬能力標籤陣列且為該執行者 tags 的子集。任務有效標籤未涵蓋全部時該執行者排除（選派入口判定）。
+        if (-not (Test-ExecutorRegistryArrayProperty $node 'onlyForTags')) { & $fail ('執行者 {0} 的 onlyForTags 必須為陣列' -f $id) }
+        $onlyForTags = Get-ExecutorRegistryList $node 'onlyForTags'
+        if (-not (Test-ExecutorRegistryStringArray $onlyForTags)) { & $fail ('執行者 {0} 的 onlyForTags 必須為字串陣列' -f $id) }
+        foreach ($tag in $onlyForTags) { if ($tags -cnotcontains $tag) { & $fail ('執行者 {0} 的 onlyForTags 含不在 tags 內的標籤 {1}' -f $id, $tag) } }
+        if (@($onlyForTags | Select-Object -Unique).Count -ne $onlyForTags.Count) { & $fail ('執行者 {0} 的 onlyForTags 有重複' -f $id) }
         $whenNode = Get-ExecutorRegistryProperty $node 'when'
         $when = [ordered]@{}
         $allowedFlags = @()
@@ -293,6 +349,9 @@ function ConvertTo-ExecutorRegistry {
                 Display         = $display
                 Platform        = $platform
                 Model           = $model
+                Effort          = $effort
+                McpServers      = $agyMcpServers
+                OnlyForTags     = $onlyForTags
                 SelfRepair      = $selfRepair
                 Profile         = $profile
                 ProfileSettings = $profileSettings
@@ -308,6 +367,7 @@ function ConvertTo-ExecutorRegistry {
 
     $byId = @{}
     foreach ($executor in $executors) { $byId[$executor.Id] = $executor }
+    if ($agyEfforts.Count -eq 0 -and @($executors | Where-Object { $_.Platform -ceq 'antigravity' }).Count -gt 0) { & $fail '有 antigravity 執行者時 agyEfforts 必須存在且不得為空' }
     foreach ($typeName in $types.Keys) {
         if (@($executors | Where-Object { $_.Accepts -contains $typeName }).Count -eq 0) { & $fail ('類型 {0} 沒有任何執行者受理' -f $typeName) }
     }
@@ -317,6 +377,7 @@ function ConvertTo-ExecutorRegistry {
         Constraint      = $constraint
         Flags           = $flags
         CodexEfforts    = $codexEfforts
+        AgyEfforts      = $agyEfforts
         RetiredProfiles = $retiredProfiles
         MaxIncomplete   = [int]$maxIncomplete
         IncompleteLimit = [int]$incompleteLimit

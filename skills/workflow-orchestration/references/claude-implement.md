@@ -46,7 +46,7 @@ Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` �
 
 ## 審查與修正
 
-- 審查配對依 `rules/claude/40-workflow.md` 審查配對，Claude 實作的變更由 Codex `Reviewer` 審查。必發清單第 1 項因 diff 觸及程式碼檔而命中，不另設豁免。
+- 審查配對依 `rules/claude/40-workflow.md` 審查配對，Claude 實作的變更由選派入口選出的外部審查者（Antigravity 優先，其次 Codex `Reviewer`）審查。必發清單第 1 項因 diff 觸及程式碼檔而命中，不另設豁免。
 - 審查者退回的修正：各 finding 依小型修改例外重判。門檻內者由主 Agent 自理，或以「前輪未閉合 finding 處置」表與 Phase 範圍重新派生同一執行者；同一執行者無法完成時依 `implement-routing.md`「未完成與轉移」處理。
 
 ## Phase commit 回收
