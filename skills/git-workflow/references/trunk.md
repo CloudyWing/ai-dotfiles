@@ -31,7 +31,7 @@
 ## push 前整理與檢查
 
 - 確認 `origin/main..main` 中依 Reviewer 必發清單需要審查的變更已審查通過，即沒有未閉合的 `Critical` 或 `Major`，剩餘 `Minor` 已批次修正或記為候選。未通過時不請求 push。
-- 每次 push 前，對 `origin/main..main` 執行本體「整理流程」的「只收合 `fixup!`」路徑，並把整理結果列入 push 授權請求。整理不需授權。範圍內沒有 `fixup!` 時不整理。使用者要求依主題重整 `main` 的範圍時，改依 `history-rewrite.md`「依主題重整」。
+- 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並把重整結果列入 push 授權請求。整理不需授權。範圍已符合該節的完成條件時不整理。
 - 確認 `git log origin/main..main --format=%s` 沒有以 `fixup! `、`squash! `、`amend! ` 開頭的行，並在整理後的最終內容上確認測試通過，再依本體「push 授權請求」請求 push 授權。
 - `origin/main` 不存在（沒有遠端）時本節不適用。
 
