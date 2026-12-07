@@ -1,10 +1,10 @@
 # 歷史重整與整理流程
 
-本檔收錄整理流程（歸併、刪除或重排 commit）與歷史重整與修正循環三層防護的完整規格。整理、rebase、squash、`fixup!` 收合、解衝突與修正循環前讀取。分支策略、授權、改寫與 force push 邊界留在 `../SKILL.md`。
+本檔收錄整理流程（歸併、拆分、刪除或重排 commit）與歷史重整與修正循環三層防護的完整規格。整理、rebase、squash、`fixup!` 收合、解衝突與修正循環前讀取。分支策略、授權、改寫與 force push 邊界留在 `../SKILL.md`。
 
 ## 整理流程
 
-整理把來源分支 S 的 commit 歸併、刪除或重排，不改變檔案內容。觸發時機與整理範圍由模式檔規定。整理範圍的下界 `rangeBase` 依 S 決定。
+整理把來源分支 S 的 commit 歸併、拆分、刪除或重排，不改變檔案內容。觸發時機與整理範圍由模式檔規定。整理範圍的下界 `rangeBase` 依 S 決定。
 
 | S | `rangeBase` |
 | --- | --- |
@@ -15,7 +15,7 @@
 
 上表的值是參照。流程實際使用的 `rangeBase` 是該參照與 S 的 merge-base，以 `git merge-base --all <參照> <S>` 取得。輸出恰為一行時，該行的完整 SHA 即 `rangeBase`，在第 1 步記錄後全程使用同一個值。`<rangeBase>..<S>` 的 commit 與 `<參照>..<S>` 相同。沒有輸出，或輸出多於一行時本流程不適用，不擇一使用。輸出多於一行表示參照與 S 之間有交叉合併，`<參照>..<S>` 含 merge commit。此時停止回報，附 `git merge-base --all <參照> <S>` 與 `git rev-list --merges <參照>..<S>` 的輸出，範圍內的 commit 維持原樣，Agent 不改寫含 merge commit 的範圍，後續由使用者決定。第 1 步的結束條件先以 `<參照>..<S>` 判定，不需整理時不取 merge-base。參照已前進時，第 4 步的命令仍以分岔點為基準，不納入參照上的新 commit。需要整合上游變更時，另以整理分支執行 rebase，依第一層「整合上游變更」路徑驗證。
 
-1. 確認前置條件：`git status --porcelain --untracked-files=all` 為空，本流程確認工作樹的命令都帶 `--untracked-files=all`，使結果不受 `status.showUntrackedFiles` 設定影響；內容修改（程式、文件、CHANGELOG、版號檔）已全部成為獨立 commit；記錄 `beforeSha` 與 `rangeBase`。範圍內沒有 `fixup!` commit 也沒有整理計畫時結束，不建立備份分支。`git rev-list --count <rangeBase>..<S>` 與 `git rev-list --count <rangeBase>..<S> --not --remotes` 相等時，範圍內全部是尚未推送的 commit，整理不需授權；不相等時範圍含已推送的 commit，屬已推送分支的歷史改寫，先依 `../SKILL.md`「改寫與 force push 邊界」取得當輪授權。下列三項任一成立時本流程不適用，停止。環境變數 `GIT_SEQUENCE_EDITOR` 已設定，它優先於第 4 步以 `-c sequence.editor=...` 指定的編輯器，會使擷取底稿的命令直接開始 rebase。`git rev-parse --git-path rebase-merge` 或 `git rev-parse --git-path rebase-apply` 所指的目錄存在，表示已有進行中的 rebase。`git rev-list --merges --count <rangeBase>..<S>` 大於 `0`，表示範圍含 merge commit，rebase 會略過它並把歷史改成線性，Agent 不改寫含 merge commit 的範圍。
+1. 確認前置條件：`git status --porcelain --untracked-files=all` 為空，本流程確認工作樹的命令都帶 `--untracked-files=all`，使結果不受 `status.showUntrackedFiles` 設定影響；內容修改（程式、文件、CHANGELOG、版號檔）已全部成為獨立 commit；記錄 `beforeSha` 與 `rangeBase`。範圍內沒有 `fixup!` commit、沒有整理計畫，也沒有「依主題重整」的要求時結束，不建立備份分支。有「依主題重整」的要求，而範圍內的歷史已符合該節的完成條件、沒有 `fixup!` commit 也沒有整理計畫時，同樣結束，並在回報註明已符合。整理計畫指模式檔明定的重排，例如 `release-flow.md`「合併前流程」第 5 步。`git rev-list --count <rangeBase>..<S>` 與 `git rev-list --count <rangeBase>..<S> --not --remotes` 相等時，範圍內全部是尚未推送的 commit，整理不需授權；不相等時範圍含已推送的 commit，屬已推送分支的歷史改寫，先依 `../SKILL.md`「改寫與 force push 邊界」取得當輪授權。下列三項任一成立時本流程不適用，停止。環境變數 `GIT_SEQUENCE_EDITOR` 已設定，它優先於第 4 步以 `-c sequence.editor=...` 指定的編輯器，會使擷取底稿的命令直接開始 rebase。`git rev-parse --git-path rebase-merge` 或 `git rev-parse --git-path rebase-apply` 所指的目錄存在，表示已有進行中的 rebase。`git rev-list --merges --count <rangeBase>..<S>` 大於 `0`，表示範圍含 merge commit，rebase 會略過它並把歷史改成線性，Agent 不改寫含 merge commit 的範圍。
 2. 建立備份：`git branch backup/<名稱> <beforeSha>`。同名分支已存在時停止，不覆蓋。
 3. 從 S 建立整理分支並切換過去：`git switch --no-track -c refactor/tidy-<名稱> <S>`。同名分支已存在時 git 拒絕建立，此時停止，不覆蓋，同一個 S 因此同一時間只有一個整理在進行。整理分支與備份分支只供建立它的這次整理使用，其他 Session 不簽出，也不在其上 commit。`--no-track` 使整理分支不繼承 upstream，第 8 步刪除時 git 才以 S 判定它有沒有獨有的 commit。切換後確認 `git status --porcelain --untracked-files=all` 為空，有輸出時（例如 checkout hook 改動了檔案）停止。
 4. 在整理分支產生 todo 檔並套用，一律加上 `-c rebase.updateRefs=false`，不使用互動編輯器。
@@ -45,7 +45,26 @@
 - 整理不得改動檔案內容，需要修改內容時先成為獨立 commit，再整理。
 - 不使用 `--no-verify`。
 - 本流程沒有續行。任何一步停止後，下一次整理從第 1 步重新開始，重新取得 `beforeSha`、`rangeBase` 與已推送狀態的判定，不沿用前一次的整理分支、備份分支、底稿與 todo 檔。目的是避免停止期間分支、工作樹或遠端狀態改變後，仍依舊的判定改寫歷史。
-- 歸併計畫（例如把修正收進原 commit）與第 4 步「核對訊息」的訊息修改都不影響 tree，零差異 gate 偵測不到歸併錯誤與訊息錯誤。主 Agent 在回報列出計畫與訊息修改，並在 push 或發佈的授權請求中呈現給使用者。
+- 第 4 步「核對訊息」的訊息修改不影響 tree，零差異 gate 偵測不到訊息錯誤。主 Agent 在回報列出訊息修改，並在 push 或發佈的授權請求中呈現給使用者。
+
+### 依主題重整
+
+使用者要求整理一個範圍時，把範圍內的歷史重整為一筆 commit 對應一個主題。使用者以起點 commit 指定範圍時，以起點的 parent 取代整理流程開頭 `rangeBase` 表的參照，再以同一方式取得 `rangeBase`；未指定起點時依該表。起點沒有 parent，或 `git merge-base --is-ancestor <起點> <S>` 以非零結束時，停止回報，不改用其他參照。S 為 `release/*`、`hotfix/*` 或 `feature/<lineSlug>` 時，`git merge-base --is-ancestor <起點> <表中的參照>` 以 `0` 結束表示起點已在整合分支上，範圍會含整合分支的 commit，同樣停止回報。執行時點：S 為 `feature/<lineSlug>` 時在 `../SKILL.md`「落地程序」第 1 步執行，其他 S 在使用者提出要求時執行，不延到模式檔規定的整理時點。模式檔規定的整理時點（`trunk` 在 push 前，`release-flow` 在合併前流程）沒有使用者要求時不做，依第 4 步收合 `fixup!` 與執行整理計畫。
+
+完成條件如下，全部成立才進入第 5 步。範圍內的歷史已符合時依第 1 步結束。
+
+1. 每筆 commit 對應一個主題，不同主題不在同一筆。主題指一項新增或改變的功能、一個既有行為的修正、一次重構，或一次與功能無關的文件整理。同一主題的程式、測試、文件與之後對它的修正在同一筆；同一檔案含不同主題的段落時，依段落分到各自的 commit。
+2. 分屬不同 Phase 的 Phase commit 不合併，同一功能跨 Phase 時依 Phase 順序分筆；Phase 歸屬取自 commit 訊息或同線 `design.md` 與結案報告的「Phase 對照」，取不到時不視為 Phase commit。`release-flow` 的版號 commit 與 CHANGELOG commit 維持獨立，CHANGELOG commit 維持在範圍末筆。本項優先於第 1 項與第 3 項。
+3. commit 依各主題在原歷史中首次出現的先後排列。
+4. 每筆訊息依 `generate-commit` skill，由該筆的 diff 產生，不適用 Body Rules「條列數量」的重新評估。原 commit 訊息中讀 diff 無法得知的原因、症狀與限制，保留到內容所在的新 commit。內容與訊息都不變的 commit 保留原訊息。
+
+作法由 Agent 選擇，例如以 todo 檔換序並收合，或在整理分支執行 `git reset --mixed <rangeBase>`，使全部改動回到工作樹，再逐組暫存與 commit。整理分支上的 commit 屬本流程的改寫，不適用 `generate-commit` skill 步驟 0 的 commit 落點檢查與步驟 4 的 `fixup!` 判定，訊息一律為一般 commit。不論作法，第 1 至 3 步與第 5 至 8 步照常執行，本節的作法取代第 4 步；內容只來自 `beforeSha`，不加入、不刪除任何改動。本節執行的 rebase 同樣加上 `-c rebase.updateRefs=false`，並以 `-c sequence.editor=...` 指定 todo 編輯器，使來源分支與備份分支不隨 rebase 移動。
+
+- 衝突：整理分支上的 rebase 發生衝突時，可執行 `git rebase --abort` 後改用其他作法，這次 abort 不屬停止，不適用「停止時的處置」。第 4 步的 todo 檔由底稿與模式檔決定，衝突表示前提不成立，因此停下交使用者判斷；本節的分組與作法由 Agent 決定，衝突屬作法的選擇，由 Agent 改用其他作法處理。
+- 驗證失敗：作法完成時以整理分支的 `HEAD` 記錄 `afterSha`。第 5 步不通過時，回到整理分支以其他作法從 `beforeSha` 重做。第 6 步的逐筆建置失敗時，回到整理分支調整失敗那筆的分組後重做。重做前先在整理分支執行 `git reset --hard <beforeSha>`，再確認 `git rev-parse HEAD` 等於 `beforeSha` 且 `git status --porcelain --untracked-files=all` 為空，不符時停止；整理分支上的改動都取自 `beforeSha`，還原不會遺失內容。兩者重做後都從第 5 步重新執行並重新記錄 `afterSha`，合計重做三次仍不通過時停止，依「停止時的處置」。逐筆建置仍無法使每筆通過時，把相依的主題合為一筆，這一筆不受第 1 項「不同主題不在同一筆」的限制，並在回報註明合併的主題與原因。
+- 修正 commit：範圍內的 `fixup!` commit 與殘留修正依內容歸到所屬主題，不適用「殘留修正」的處置流程。
+
+重整前後的完整 tree 相同，第 5 步偵測不到分組錯誤。回報逐筆列出新 commit 的標題、內容來自哪些原 commit，以及原 commit 的去向，並在 push 或發佈的授權請求中呈現給使用者。
 
 ### 停止時的處置
 
@@ -76,7 +95,7 @@
 - 處置以 S 上 commit 的完整 SHA 表示。這些 SHA 在 S 更新前不變，下一次整理的底稿使用同一組 SHA。處置有下列兩種。
   - 指定目標。目標須是底稿中的 `pick` 行，且本身不是殘留修正。todo 檔把該筆修正改為 `fixup` 行，排在目標與其既有的 `fixup` 行之後。
   - 轉為一般 commit。協調者依 `generate-commit` skill 的訊息規範產生訊息，todo 檔中該筆維持 `pick` 並留在原位，其後加上改訊息的 `exec` 行，內容不變。殘留修正不以 `drop` 處置，刪除帶有內容的 commit 會使第 5 步的完整 tree 比對不通過。
-- 下一次整理取得底稿後，逐筆確認處置仍適用。處置所指的修正須是底稿中的殘留修正，指定的目標須符合上一項的條件，且整理計畫沒有把該目標改為 `drop`。任一筆不符，或底稿有處置未涵蓋的殘留修正時，處置全部不採用，停止並重新回報。
+- 下一次整理取得底稿後，逐筆確認處置仍適用。處置所指的修正須是底稿中的殘留修正，指定的目標須符合上一項的條件，且 todo 檔沒有把該目標改為 `drop`。任一筆不符，或底稿有處置未涵蓋的殘留修正時，處置全部不採用，停止並重新回報。
 
 ## 歷史重整與修正循環三層防護
 

@@ -29,7 +29,7 @@
 
 ## 線分支落地
 
-依本體「線分支與獨立 worktree」的落地程序，以線分支的 upstream（`release/*`、`hotfix/*`，尚無版本標籤時為 `main`）為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過與整理不是落地的前提，於「合併前流程」完成；線分支範圍內有 `fixup!` commit 時，依落地程序第 1 步在落地前收合。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
+依本體「線分支與獨立 worktree」的落地程序，以線分支的 upstream（`release/*`、`hotfix/*`，尚無版本標籤時為 `main`）為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過與整理不是落地的前提，於「合併前流程」完成；線分支範圍內有 `fixup!` commit，或使用者要求依主題重整線分支時，依落地程序第 1 步在落地前整理。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
 
 ## 初次發佈前
 
@@ -48,7 +48,7 @@
 | 其他分支或 detached HEAD | 停止回報 | 停止回報 |
 
 - 開發期間 commit 的變更集含 `CHANGELOG.md` 時，處置與已有版本標籤時相同，CHANGELOG 在初次發佈流程才寫入。
-- 每次 push 前，對 `origin/main..main` 執行本體「整理流程」的「只收合 `fixup!`」路徑，並確認 `git log origin/main..main --format=%s` 沒有以 `fixup! `、`squash! `、`amend! ` 開頭的行。`origin/main` 不存在時本項不適用。
+- 每次 push 前，對 `origin/main..main` 執行本體「整理流程」的「只收合 `fixup!`」路徑，並確認 `git log origin/main..main --format=%s` 沒有以 `fixup! `、`squash! `、`amend! ` 開頭的行。使用者要求依主題重整 `main` 的範圍時，改依 `history-rewrite.md`「依主題重整」。`origin/main` 不存在時本項不適用。
 
 ### 遠端分支判定
 
@@ -71,7 +71,7 @@
 6. 取得使用者當輪直接授權。這是發佈授權，不可轉述，請求內容同「合併前流程」第 6 步，涵蓋第 7 步的整理與第 8 步的打標籤。
 7. 整理歷史。
     - 未推送：依「壓縮成初始 commit」把 `main` 整理為單一 commit。
-    - 已推送：不壓縮。對 `origin/main..main` 執行本體「整理流程」的「只收合 `fixup!`」路徑。
+    - 已推送：不壓縮。對 `origin/main..main` 執行本體「整理流程」的「只收合 `fixup!`」路徑。使用者要求依主題重整 `main` 的範圍時，改依 `history-rewrite.md`「依主題重整」。
 8. 打標籤：`git tag -a vX.Y.Z -m "vX.Y.Z" <SHA>`。未推送時 `<SHA>` 是初始 commit，已推送時 `<SHA>` 是 `main` 的 HEAD。
 9. 推送 `main` 與標籤前，另取得使用者當輪授權。未推送路徑是首次推送，不使用 force push。
 10. 清理：依「壓縮成初始 commit」第 7 步處理備份分支。

@@ -131,7 +131,7 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 
 線的這一段工作符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時執行，不需授權。線還有後續工作（例如審查尚未完成）時可留在線分支繼續，待該段完成再落地；落地後的修正直接在整合分支進行，同樣適用落地條件。
 
-1. 線分支範圍內有 `fixup!` commit 時，先依「整理流程」整理 `<整合分支>..feature/<lineSlug>`，是否需要授權依該流程第 1 步的判定。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。第 2 步的 rebase 會改寫目標的 SHA，`fixup!` 須在其前收合。範圍內只有整理計畫、沒有 `fixup!` commit 時，整理可在本步執行，也可留到模式檔規定的時點（`trunk` 在 push 前，`release-flow` 在合併前流程），此時略過本步。
+1. 線分支範圍內有 `fixup!` commit 時，先依「整理流程」整理 `<整合分支>..feature/<lineSlug>`，是否需要授權依該流程第 1 步的判定。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。第 2 步的 rebase 會改寫目標的 SHA，`fixup!` 須在其前收合。使用者對線分支提出依主題重整的要求時，在本步依 `references/history-rewrite.md`「依主題重整」整理。範圍內沒有 `fixup!` commit、沒有這項要求，只有整理計畫時，整理可在本步執行，也可留到模式檔規定的時點（`trunk` 在 push 前，`release-flow` 在合併前流程），此時略過本步。
 2. `git merge-base --is-ancestor <整合分支> feature/<lineSlug>` 的 exit code 為 `0` 時，線分支已包含整合分支，略過本步，直接執行第 3 步。exit code 不是 `0` 時，從整理後的線分支建立整理分支，在整理分支執行 `git -c rebase.updateRefs=false rebase <整合分支>`，以 `references/history-rewrite.md` 第一層「整合上游變更」路徑驗證，通過後依該檔第一層「更新來源分支指標」更新線分支，再依「刪除重整建立的分支」刪除本步建立的分支。發生衝突時依該檔第一層「解衝突路徑」處理。
 3. 在主 checkout 先確認 `git branch --show-current` 是整合分支，不是時停止回報，不切換分支，此時主 checkout 可能有進行中的整理。確認後執行 `git merge --ff-only feature/<lineSlug>`。整合分支已前進而被拒時，重做第 2 步一次；仍被拒時停止回報。主 checkout 含其他線未 commit 的改動時不 stash、不還原，git 因檔案重疊拒絕時停止回報。
 4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\` 與 `.local\ai-sessions\report\<lineSlug>\` 複製回主 checkout 同路徑。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`，複製後逐檔比對 SHA-256。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
@@ -195,7 +195,7 @@ Rebase 或解衝突完成後，先確認重整後的 Phase commit 數量與專�
 
 ## 整理流程
 
-整理（歸併、刪除或重排 commit）的 `rangeBase` 對照表與 8 步程序見 `references/history-rewrite.md`，整理、rebase、squash 與 `fixup!` 收合前讀取。
+整理（歸併、拆分、刪除或重排 commit）的 `rangeBase` 對照表與 8 步程序見 `references/history-rewrite.md`，整理、rebase、squash 與 `fixup!` 收合前讀取。
 
 ## 當輪授權
 
