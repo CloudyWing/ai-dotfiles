@@ -89,7 +89,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 - 加上 `-WhatIf` 預覽，不寫入任何東西。
 - 加上 `-Check` 唯讀檢查，沒有指定項目時檢查 mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 四項。缺少任一項，或派工帳號、`machine.json` 與桌面版的路徑不一致時結束碼為 1。
 
-**mcp-lab。** 來源為 [mcp-lab](https://github.com/CloudyWing/mcp-lab)，以 Docker Compose 執行 11 個 MCP 服務，安裝在 WSL。
+**mcp-lab。** 來源為 [mcp-lab](https://github.com/CloudyWing/mcp-lab)，以 Docker Compose 執行一組 MCP 服務，安裝在 WSL。
 
 1. 在系統管理員 pwsh 執行 `wsl --install` 啟用 WSL，重新開機後建立 Linux 使用者，詳見 [Microsoft 的 WSL 安裝說明](https://learn.microsoft.com/windows/wsl/install)。
 2. 依 mcp-lab 的 README 安裝 Docker 並啟動服務。
@@ -134,7 +134,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 - 腳本建立 `~/.codex-<名稱>` 目錄、最小的 `config.toml` 與檔位設定檔的連結，並登記到 `~/.ai-agents/.local/machine.json`。重跑只補缺少的部分，加上 `-WhatIf` 可預覽。
 - 建立連結的權限不足時，改以具備建立 Symbolic Link 權限的 pwsh（例如系統管理員身分）重新執行。
 - 有使用 FlaUI.Mcp 時，建立帳號後再執行一次 `Register-McpServer.ps1 -FlaUI`，新帳號才會取得它的設定。
-- 帳號額度用完或方案不含檔位的 model 時，派工會暫時略過該帳號；Agent 選派執行者時，所有帳號都在這種暫時略過的期間內，就改派其他執行者，不先送給 Codex。直接執行派工腳本時，所有帳號都被略過、且其中有帳號是因 model 不支援被略過，仍會實際試一次。額度用完的帳號在服務端給的重設時間後自動恢復（沒有重設時間，或重設時間不晚於記錄當下時，為 1 小時後），方案不支援的 model 在 24 小時後恢復。重新訂閱或額度提前恢復時，執行下列命令立即恢復，加上 `-Account <名稱>` 只清指定帳號，加上 `-WhatIf` 可預覽。細節見 `codex-dispatch` skill `references/run.md`「帳號」。
+- 帳號額度用完或方案不含檔位的 model 時，派工會暫時略過該帳號，所有帳號都被略過時改派其他執行者，到期後自動恢復。略過條件與恢復時間見 `codex-dispatch` skill `references/run.md`「帳號」。重新訂閱或額度提前恢復時，執行下列命令立即恢復，加上 `-Account <名稱>` 只清指定帳號，加上 `-WhatIf` 可預覽。
 
 ```powershell
 ~\.ai-agents\scripts\Clear-CodexAccountHealth.ps1
@@ -289,11 +289,11 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 | `post-edit-write` | 寫入檔案後檢查 BOM 規範，並記錄 `.md` 的格式檢查提示 |
 | `doc-path` | 進版控的 `.md` 含本機磁碟機絕對路徑時提醒改用佔位符或相對路徑，不阻擋寫入 |
 | `host-guard` | 拒絕直接呼叫 `powershell.exe` 的命令並提示改用 pwsh。其他專案明確需要 5.1 時，在 Claude Code 設定的 `env` 加入 `AI_AGENTS_ALLOW_POWERSHELL51=1` |
-| `mcp-call-record` | subagent 對 Playwright MCP 與 FlaUI.Mcp 的每次工具呼叫寫一筆紀錄到 `%LOCALAPPDATA%\ai-agents\mcp-calls\`，只記工具名稱、成功或失敗與時間，不記輸入與回傳內容。Claude 測試取證的執行紀錄以此統計呼叫次數。主對話中的呼叫不記錄。舊版本留在 `mcp-calls\_main\` 的檔案不會被腳本刪除，可手動刪除 |
+| `mcp-call-record` | 記錄 subagent 對 Playwright MCP 與 FlaUI.Mcp 的工具呼叫，供 Claude 測試取證核對實際操作，不記輸入與回傳內容 |
 
 ### 狀態看板
 
-plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示「工作總覽」，包含 Session、派工、Codex 額度、工作線與工作目錄，每 60 秒更新一次，不耗用模型 token。Setup 會安裝並啟用它，各區塊的行為與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
+plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示「工作總覽」，包含 Session、派工、額度、工作線與工作目錄，每 60 秒更新一次，不耗用模型 token。Setup 會安裝並啟用它，各區塊的行為與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
 
 ---
 
