@@ -138,10 +138,9 @@ async function scriptResult($: Engine, options: { workRoots?: string; scriptPath
     }
     if (!path) throw new Error('找不到 Get-LineStatus.ps1')
     const argv = ['pwsh', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path, '-AsJson']
-    let profile: string | null = null
-    try { profile = await $.env.get('USERPROFILE') ?? null } catch { /* 使用腳本預設值 */ }
-    const roots = buildWorkRootArgument(options.workRoots, profile, current)
-    if (roots !== null) argv.push('-WorkRoot', roots)
+    const workRoot = buildWorkRootArgument(options.workRoots, current)
+    if (workRoot.roots !== null) argv.push('-WorkRoot', workRoot.roots)
+    if (workRoot.includeDefaults) argv.push('-IncludeDefaultWorkRoot')
     const forced = buildForceWorkRootArgument(current)
     if (forced !== null) argv.push('-ForceWorkRoot', forced)
     const signature = scriptSignature(argv)

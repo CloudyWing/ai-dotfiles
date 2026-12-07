@@ -1,7 +1,7 @@
 import { test, expect } from 'claude-code/testing'
 import { normalizePath, isUnder, filterSessions, mapSessionToLine, parseScriptOutput, parseSessions, buildSnapshot, errorSnapshot, normalizeCollapsed, toggleBlock, dedupeLines, roundPercent, quotaTone, quotaDotTone, quotaBarSvg, quotaBarText } from '../hooks/lib'
 import type { Document } from '../hooks/lib'
-import { toWindowsPath, parseWorktreeList, splitRoots, defaultWorkRoots, coversPath, buildWorkRootArgument, buildForceWorkRootArgument, resolveCurrentRepo, orderWorkRoots, currentLabel, remainingBudgetMs, GIT_TIMEOUT_MS, SCRIPT_BUDGET_MS } from '../hooks/lib'
+import { toWindowsPath, parseWorktreeList, splitRoots, coversPath, buildWorkRootArgument, buildForceWorkRootArgument, resolveCurrentRepo, orderWorkRoots, currentLabel, remainingBudgetMs, GIT_TIMEOUT_MS, SCRIPT_BUDGET_MS } from '../hooks/lib'
 import type { CurrentRepo } from '../hooks/lib'
 import { toEpochMs, relativeTime, isStalled, sortSessionsByActivity, checkpointLabel, sessionTone, lineTone, rootTone, numberTone, rootDetail, quotaDetail, segmentsText, normalizeExpanded, toggleExpanded, iconSvg, ICON_ALT, DIVIDER_SVG, dividerText, QUOTA_OK_FROM, QUOTA_WARN_FROM, STALE_MS } from '../hooks/lib'
 import { BLOCK_IDS, BLOCK_ORDER, BLOCK_TITLES, countText, blockCounts, blockTitleText, stalledToggleText } from '../hooks/lib'
@@ -764,7 +764,6 @@ test('T011 warnings do not count as quota rows', () => {
 })
 
 const profile = 'C:\\Users\\X'
-const defaults = defaultWorkRoots(profile).join(';')
 const other: CurrentRepo = { name: 'Other', isGit: true, roots: ['D:\\Work\\Other', 'D:\\Work\\Other.wt\\feat'], forced: ['D:\\Work\\Other', 'D:\\Work\\Other.wt\\feat'] }
 const withRoots = (roots: string[]): CurrentRepo => ({ ...other, roots })
 test('P4-a1 paths', () => {
@@ -785,10 +784,6 @@ test('P4-b1 split', () => {
   expect(splitRoots('a; b ;;c')).toEqual(['a', 'b', 'c'])
   for (const value of ['', '  ', undefined]) expect(splitRoots(value)).toEqual([])
 })
-test('P4-b2 defaults', () => {
-  expect(defaultWorkRoots(profile)).toEqual([profile + '\\.ai-agents', profile + '\\.ai-agents.wt\\*', profile + '\\.ai-agents\\.claude\\worktrees\\*', 'D:\\Programming\\Projects\\.claude-worktrees\\.ai-agents\\*'])
-  expect(defaultWorkRoots(profile + '\\')).toEqual(defaultWorkRoots(profile))
-})
 test('P4-c1 exact and direct children', () => {
   expect(coversPath('D:/FOO/', 'd:\\foo')).toBe(true)
   expect(coversPath(profile + '\\.ai-agents.wt\\*', 'c:/users/x/.AI-AGENTS.wt/foo')).toBe(true)
@@ -801,23 +796,28 @@ test('P4-c2 wildcard boundaries', () => {
   expect(coversPath('X:\\a*', 'X:\\abc')).toBe(false)
   expect(coversPath('X:\\a*', 'x:\\A*')).toBe(true)
 })
-test('P4-d1 default base', () => expect(buildWorkRootArgument('', profile, other)).toBe(defaults + ';' + other.roots.join(';')))
-test('P4-d2 configured base', () => expect(buildWorkRootArgument('D:\\a;D:\\b', profile, other)).toBe('D:\\a;D:\\b;' + other.roots.join(';')))
-test('P4-d3 deduplication', () => expect(buildWorkRootArgument('D:/work/other/', profile, withRoots([...other.roots, 'd:/WORK/other.wt/feat/']))).toBe('D:/work/other/;D:\\Work\\Other.wt\\feat'))
-test('P4-d4 covered defaults', () => expect(buildWorkRootArgument('', profile, withRoots([profile + '\\.ai-agents', profile + '\\.ai-agents.wt\\foo', profile + '\\.ai-agents\\.claude\\worktrees\\bar']))).toBe(null))
-test('P4-d5 uncovered children', () => expect(buildWorkRootArgument('', profile, withRoots([profile + '\\.ai-agents.wt\\foo\\bar', profile + '\\.ai-agents.wt2\\foo']))).toBe(defaults + ';' + profile + '\\.ai-agents.wt\\foo\\bar;' + profile + '\\.ai-agents.wt2\\foo'))
+test('P4-d1 default base asks the script for its default list', () => expect(buildWorkRootArgument('', other)).toEqual({ roots: other.roots.join(';'), includeDefaults: true }))
+test('P4-d2 configured base', () => expect(buildWorkRootArgument('D:\\a;D:\\b', other)).toEqual({ roots: 'D:\\a;D:\\b;' + other.roots.join(';'), includeDefaults: false }))
+test('P4-d3 deduplication', () => expect(buildWorkRootArgument('D:/work/other/', withRoots([...other.roots, 'd:/WORK/other.wt/feat/']))).toEqual({ roots: 'D:/work/other/;D:\\Work\\Other.wt\\feat', includeDefaults: false }))
+test('P4-d4 covered by configured entries', () => expect(buildWorkRootArgument('D:\\Work\\Other.wt\\*;D:\\Work\\Other', other)).toEqual({ roots: 'D:\\Work\\Other.wt\\*;D:\\Work\\Other', includeDefaults: false }))
+test('P4-d5 uncovered children', () => expect(buildWorkRootArgument('D:\\Work\\Other.wt\\*', withRoots(['D:\\Work\\Other.wt\\foo\\bar', 'D:\\Work\\Other.wt2\\foo']))).toEqual({ roots: 'D:\\Work\\Other.wt\\*;D:\\Work\\Other.wt\\foo\\bar;D:\\Work\\Other.wt2\\foo', includeDefaults: false }))
 test('P4-d6 absent current', () => {
-  expect(buildWorkRootArgument('', profile, null)).toBe(null)
-  expect(buildWorkRootArgument(' D:\\a ; D:\\b ', profile, null)).toBe('D:\\a ; D:\\b')
-  expect(buildWorkRootArgument(' D:\\a ; D:\\b ', profile, withRoots([]))).toBe('D:\\a ; D:\\b')
+  expect(buildWorkRootArgument('', null)).toEqual({ roots: null, includeDefaults: false })
+  expect(buildWorkRootArgument(' D:\\a ; D:\\b ', null)).toEqual({ roots: 'D:\\a ; D:\\b', includeDefaults: false })
+  expect(buildWorkRootArgument(' D:\\a ; D:\\b ', withRoots([]))).toEqual({ roots: 'D:\\a ; D:\\b', includeDefaults: false })
+  expect(buildWorkRootArgument('', withRoots([]))).toEqual({ roots: null, includeDefaults: false })
 })
-test('P4-d7 unavailable defaults', () => {
-  expect(buildWorkRootArgument('', null, other)).toBe(null)
-  expect(buildWorkRootArgument('D:\\a', null, other)).toBe('D:\\a;' + other.roots.join(';'))
+test('P4-d7 no usable current roots leave the script defaults alone', () => expect(buildWorkRootArgument('', withRoots(['D:\\x;y']))).toEqual({ roots: null, includeDefaults: false }))
+test('P4-d8 non Git', () => expect(buildWorkRootArgument('', { name: 'Notes', isGit: false, roots: ['E:\\Temp\\Notes'], forced: ['E:\\Temp\\Notes'] })).toEqual({ roots: 'E:\\Temp\\Notes', includeDefaults: true }))
+test('P4-d9 special characters', () => {
+  expect(buildWorkRootArgument('D:\\a', withRoots(['D:\\x;y', 'D:\\Work\\a[1]', 'd:\\work\\A[1]']))).toEqual({ roots: 'D:\\a;D:\\Work\\a`[1`]', includeDefaults: false })
+  expect(buildWorkRootArgument('', withRoots(['D:\\Work\\a[1]']))).toEqual({ roots: 'D:\\Work\\a`[1`]', includeDefaults: true })
 })
-test('P4-d8 non Git', () => expect(buildWorkRootArgument('', profile, { name: 'Notes', isGit: false, roots: ['E:\\Temp\\Notes'], forced: ['E:\\Temp\\Notes'] })).toBe(defaults + ';E:\\Temp\\Notes'))
-test('P4-d9 special characters', () => expect(buildWorkRootArgument('D:\\a', profile, withRoots(['D:\\x;y', 'D:\\Work\\a[1]', 'd:\\work\\A[1]']))).toBe('D:\\a;D:\\Work\\a`[1`]'))
-test('P4-d10 extra limit', () => expect(buildWorkRootArgument('D:\\a', profile, withRoots(Array.from({ length: 70 }, (_, i) => `D:\\r${i}`)))?.split(';').length).toBe(65))
+test('P4-d10 extra limit', () => {
+  const roots = Array.from({ length: 70 }, (_, i) => `D:\\r${i}`)
+  expect(buildWorkRootArgument('D:\\a', withRoots(roots)).roots?.split(';').length).toBe(65)
+  expect(buildWorkRootArgument('', withRoots(roots)).roots?.split(';').length).toBe(64)
+})
 test('P4-j1 forced paths', () => {
   expect(buildForceWorkRootArgument(other)).toBe(other.forced.join(';'))
   expect(buildForceWorkRootArgument({ ...other, forced: [other.forced[0]] })).toBe(other.forced[0])

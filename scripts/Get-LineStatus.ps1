@@ -19,7 +19,13 @@ codex-account-health.json 中未過期的記錄。記錄分兩種顯示：帳號
 執行紀錄只讀 *.record.json 與同名 events.jsonl 的最後寫入時間，不讀事件內容與報告。
 
 .PARAMETER WorkRoot
-要掃描的 work-root 清單，可含萬用字元或以分號分隔。預設包含 .ai-agents、.ai-agents.wt 與 Desktop worktree 目錄。
+要掃描的 work-root 清單，可含萬用字元或以分號分隔。省略或正規化後為空時，使用預設清單：
+$env:USERPROFILE\.ai-agents 主 checkout，加上 git worktree list 在該 repo 登記的全部 worktree。
+預設清單的路徑以字面路徑處理，不展開萬用字元。
+
+.PARAMETER IncludeDefaultWorkRoot
+把預設清單加在 -WorkRoot 清單之前合併掃描，重複路徑（不分大小寫）只保留一筆。
+git 無法列出 worktree、主 checkout 不存在或不是 repo 時，預設清單只含存在的主 checkout，並在 warnings 加入一則警告。
 
 .PARAMETER MachineConfigPath
 machine.json 路徑，讀取其中的 codex_accounts。
@@ -38,12 +44,7 @@ machine.json 路徑，讀取其中的 codex_accounts。
 #>
 [CmdletBinding()]
 param(
-    [string[]]$WorkRoot = @(
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents'),
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents.wt\*'),
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents\.claude\worktrees\*'),
-        'D:\Programming\Projects\.claude-worktrees\.ai-agents\*'
-    ),
+    [string[]]$WorkRoot = @(),
 
     [string]$MachineConfigPath = (Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents\.local\machine.json'),
 
@@ -53,21 +54,15 @@ param(
 
     [switch]$SkipQuota,
 
-    [switch]$AsJson
+    [switch]$AsJson,
+
+    [switch]$IncludeDefaultWorkRoot
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $WorkRoot = @($WorkRoot | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 })
 $ForceWorkRoot = @($ForceWorkRoot | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 })
-if ($WorkRoot.Count -eq 0) {
-    $WorkRoot = @(
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents'),
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents.wt\*'),
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents\.claude\worktrees\*'),
-        'D:\Programming\Projects\.claude-worktrees\.ai-agents\*'
-    )
-}
 $script:Warnings = New-Object 'System.Collections.Generic.List[string]'
 # 仍無結果且最後活動已超過 24 小時的派工不再列出，與新入口記錄帳號不支援 model 的保留時間相同。
 $script:AbandonAfterSeconds = 24 * 60 * 60
@@ -152,21 +147,69 @@ function Invoke-Git {
     return Invoke-ExternalCommand -FilePath 'git' -ArgumentList $allArguments
 }
 
+function Get-DefaultWorkRootList {
+    $mainRoot = Join-Path -Path $env:USERPROFILE -ChildPath '.ai-agents'
+    if (-not (Test-Path -LiteralPath $mainRoot -PathType Container)) {
+        $script:Warnings.Add(('預設 work-root 主 checkout 不存在：{0}' -f $mainRoot))
+        return @()
+    }
+
+    $list = New-Object -TypeName System.Collections.Generic.List[string]
+    $list.Add($mainRoot)
+    try {
+        $result = Invoke-Git -Root $mainRoot -Arguments @('worktree', 'list', '--porcelain')
+        if ($result.ExitCode -ne 0) {
+            throw ('git worktree list 失敗：{0}' -f $result.StdErr.Trim())
+        }
+        $currentPath = $null
+        $isBare = $false
+        $paths = New-Object -TypeName System.Collections.Generic.List[string]
+        foreach ($line in ($result.StdOut -split '\r?\n')) {
+            if ($line.StartsWith('worktree ')) {
+                if ($null -ne $currentPath -and -not $isBare) { $paths.Add($currentPath) }
+                $currentPath = $line.Substring(9).Replace('/', '\')
+                $isBare = $false
+            }
+            elseif ($line -eq 'bare') {
+                $isBare = $true
+            }
+        }
+        if ($null -ne $currentPath -and -not $isBare) { $paths.Add($currentPath) }
+        foreach ($path in $paths) {
+            if ($list -notcontains $path) { $list.Add($path) }
+        }
+    }
+    catch {
+        $script:Warnings.Add(('無法取得預設 work-root 的 worktree 清單：{0}' -f $_.Exception.Message))
+    }
+
+    return $list.ToArray()
+}
+
 function Resolve-WorkRootList {
     param(
-        [Parameter(Mandatory)]
-        [string[]]$Patterns
+        [AllowEmptyCollection()]
+        [string[]]$Patterns = @(),
+
+        [AllowEmptyCollection()]
+        [string[]]$LiteralPaths = @()
     )
 
     $resolved = New-Object -TypeName System.Collections.Generic.List[string]
+    $add = {
+        param($item)
+        $fullName = $item.FullName.TrimEnd('\')
+        if ($resolved -notcontains $fullName) {
+            $resolved.Add($fullName)
+        }
+    }
+    foreach ($literal in $LiteralPaths) {
+        $items = @(Get-Item -LiteralPath $literal -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })
+        foreach ($item in $items) { & $add $item }
+    }
     foreach ($pattern in $Patterns) {
         $items = @(Get-Item -Path $pattern -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })
-        foreach ($item in $items) {
-            $fullName = $item.FullName.TrimEnd('\')
-            if (-not $resolved.Contains($fullName)) {
-                $resolved.Add($fullName)
-            }
-        }
+        foreach ($item in $items) { & $add $item }
     }
 
     return , $resolved.ToArray()
@@ -1114,7 +1157,11 @@ function ConvertTo-AsciiJson {
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
-        $roots = Resolve-WorkRootList -Patterns $WorkRoot
+        $defaultRoots = @()
+        if ($IncludeDefaultWorkRoot -or $WorkRoot.Count -eq 0) {
+            $defaultRoots = @(Get-DefaultWorkRootList)
+        }
+        $roots = Resolve-WorkRootList -Patterns $WorkRoot -LiteralPaths $defaultRoots
         $forcedRoots = Resolve-ForceRootList -Paths $ForceWorkRoot
         foreach ($forcedRoot in $forcedRoots) {
             if (@($roots) -notcontains $forcedRoot) { $roots = @($roots) + $forcedRoot }

@@ -280,12 +280,6 @@ export function parseWorktreeList(stdout: string): WorktreeEntry[] {
 export function splitRoots(value?: string): string[] {
   return (value || '').split(';').map(item => item.trim()).filter(Boolean)
 }
-// 與 scripts/Get-LineStatus.ps1 的預設 work-root 清單保持同步。
-export function defaultWorkRoots(profile: string | null): string[] {
-  if (!profile) return []
-  const base = toWindowsPath(profile)
-  return [`${base}\\.ai-agents`, `${base}\\.ai-agents.wt\\*`, `${base}\\.ai-agents\\.claude\\worktrees\\*`, 'D:\\Programming\\Projects\\.claude-worktrees\\.ai-agents\\*']
-}
 export function coversPath(entry: string, path: string): boolean {
   const e = normalizePath(entry)
   const p = normalizePath(path)
@@ -298,23 +292,24 @@ export function coversPath(entry: string, path: string): boolean {
   if (/^[a-z]:$/.test(parent)) parent += '\\'
   return parent === prefix
 }
-export function buildWorkRootArgument(configured: string | undefined, profile: string | null, current: CurrentRepo | null): string | null {
+export type WorkRootArgument = { roots: string | null; includeDefaults: boolean }
+// 預設清單由腳本以 git worktree list 動態取得；沒有設定 workRoots 時，這裡只附上目前 repo 的路徑並要求腳本併入預設清單。
+export function buildWorkRootArgument(configured: string | undefined, current: CurrentRepo | null): WorkRootArgument {
   const config = splitRoots(configured)
   const original = config.length ? configured!.trim() : null
-  if (!current || !current.roots.length) return original
-  if (!config.length && !profile) return null
-  const base = config.length ? config : defaultWorkRoots(profile)
+  if (!current || !current.roots.length) return { roots: original, includeDefaults: false }
   const added: string[] = []
   const seen = new Set<string>()
   for (const path of current.roots) {
     const key = normalizePath(path)
-    if (path.includes(';') || seen.has(key) || base.some(entry => coversPath(entry, path))) continue
+    if (path.includes(';') || seen.has(key) || config.some(entry => coversPath(entry, path))) continue
     seen.add(key)
     added.push(path)
     if (added.length === MAX_EXTRA_ROOTS) break
   }
-  if (!added.length) return original
-  return [...base, ...added.map(path => path.replace(/[\[\]]/g, match => '`' + match))].join(';')
+  if (!added.length) return { roots: original, includeDefaults: false }
+  const escaped = added.map(path => path.replace(/[\[\]]/g, match => '`' + match))
+  return config.length ? { roots: [...config, ...escaped].join(';'), includeDefaults: false } : { roots: escaped.join(';'), includeDefaults: true }
 }
 export function buildForceWorkRootArgument(current: CurrentRepo | null): string | null {
   const seen = new Set<string>()

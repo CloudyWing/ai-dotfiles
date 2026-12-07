@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { BoardSnapshot, CleanupItem, CleanupPlan } from '../types'
 import type { Engine, On } from 'claude-code'
-import { SELF_SESSION_TIMEOUT_MS, buildSnapshot, defaultWorkRoots } from '../hooks/lib'
+import { SELF_SESSION_TIMEOUT_MS, buildSnapshot } from '../hooks/lib'
 import { notify } from '../hooks/register'
 
 const PANE = {
@@ -556,7 +556,8 @@ test('H1 repo arguments', options, async ($, on) => {
   expect(state.calls[1].argv).toEqual(['git', '--no-optional-locks', 'worktree', 'list', '--porcelain'])
   expect(state.calls[0].cwd).toBe(state.cwd)
   expect(state.calls[1].cwd).toBe(state.cwd)
-  expect(argument(scripts(state)[0], '-WorkRoot')).toBe(defaultWorkRoots('C:\\Users\\X').join(';') + ';D:\\Work\\Other;D:\\Work\\Other.wt\\feat;D:\\Work\\Other.wt\\two')
+  expect(argument(scripts(state)[0], '-WorkRoot')).toBe('D:\\Work\\Other;D:\\Work\\Other.wt\\feat;D:\\Work\\Other.wt\\two')
+  expect(scripts(state)[0].argv.includes('-IncludeDefaultWorkRoot')).toBe(true)
   expect(argument(scripts(state)[0], '-ForceWorkRoot')).toBe('D:\\Work\\Other;D:\\Work\\Other.wt\\feat')
 })
 test('H2 cwd event', options, async ($, on) => {
@@ -608,6 +609,7 @@ test('H5 git reject', options, async ($, on) => {
   await finish(state)
   expect(scripts(state)[0].argv.includes('-ForceWorkRoot')).toBe(false)
   expect(scripts(state)[0].argv.includes('-WorkRoot')).toBe(false)
+  expect(scripts(state)[0].argv.includes('-IncludeDefaultWorkRoot')).toBe(false)
 })
 test('H5 git reject with configured roots', { options: { workRoots: 'D:\\a', scriptPath: 'C:\\x\\Get-LineStatus.ps1' } }, async ($, on) => {
   const state = setup(on)
@@ -615,6 +617,7 @@ test('H5 git reject with configured roots', { options: { workRoots: 'D:\\a', scr
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
   expect(argument(scripts(state)[0], '-WorkRoot')).toBe('D:\\a')
+  expect(scripts(state)[0].argv.includes('-IncludeDefaultWorkRoot')).toBe(false)
   expect(scripts(state)[0].argv.includes('-ForceWorkRoot')).toBe(false)
 })
 test('H6 non Git and partial failure', options, async ($, on) => {
@@ -623,12 +626,14 @@ test('H6 non Git and partial failure', options, async ($, on) => {
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
   expect(argument(scripts(state)[0], '-ForceWorkRoot')).toBe(state.cwd)
-  expect(argument(scripts(state)[0], '-WorkRoot')).toBe(defaultWorkRoots('C:\\Users\\X').join(';') + ';' + state.cwd)
+  expect(argument(scripts(state)[0], '-WorkRoot')).toBe(state.cwd)
+  expect(scripts(state)[0].argv.includes('-IncludeDefaultWorkRoot')).toBe(true)
   state.failure = 'worktree'
   await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: 'E:\\Second' })
   await finish(state, 2)
   expect(argument(scripts(state)[1], '-ForceWorkRoot')).toBe('E:\\Second')
-  expect(argument(scripts(state)[1], '-WorkRoot')).toBe(defaultWorkRoots('C:\\Users\\X').join(';') + ';E:\\Second')
+  expect(argument(scripts(state)[1], '-WorkRoot')).toBe('E:\\Second')
+  expect(scripts(state)[1].argv.includes('-IncludeDefaultWorkRoot')).toBe(true)
 })
 test('H7 time budget and missing profile', options, async ($, on) => {
   const state = setup(on, false)
@@ -636,7 +641,8 @@ test('H7 time budget and missing profile', options, async ($, on) => {
   await finish(state)
   expect(state.calls.filter(call => call.argv[0] === 'git').every(call => call.timeoutMs === 3000)).toBe(true)
   expect(scripts(state)[0].timeoutMs! >= 34000 && scripts(state)[0].timeoutMs! <= 40000).toBe(true)
-  expect(scripts(state)[0].argv.includes('-WorkRoot')).toBe(false)
+  expect(argument(scripts(state)[0], '-WorkRoot')).toBe('D:\\Work\\Other;D:\\Work\\Other.wt\\feat;D:\\Work\\Other.wt\\two')
+  expect(scripts(state)[0].argv.includes('-IncludeDefaultWorkRoot')).toBe(true)
   expect(scripts(state)[0].argv.includes('-ForceWorkRoot')).toBe(true)
 })
 test('H8 readonly git', options, async ($, on) => {

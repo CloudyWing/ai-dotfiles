@@ -19,7 +19,7 @@ claude plugin install line-status-board@ai-agents-local --scope user
 
 | 設定 | 用途 | 預設 |
 | --- | --- | --- |
-| `workRoots` | 以分號分隔的掃描位置，另會加入目前 Session 所在的 repo | 空白，使用腳本的預設位置 |
+| `workRoots` | 以分號分隔的掃描位置，另會加入目前 Session 所在的 repo | 空白，掃描 `.ai-agents` 主 checkout 與它登記的全部 worktree |
 | `scriptPath` | 狀態腳本的路徑 | 空白，自動尋找 |
 | `notifySessionDone` | Session 跑完與等你處理時的提醒 | 開啟 |
 

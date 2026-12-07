@@ -194,7 +194,81 @@ try {
     Test-Case C21 {
         $tokens = $null; $errors = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath).Path, [ref]$tokens, [ref]$errors)
-        (($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ',') -eq 'WorkRoot,MachineConfigPath,ForceWorkRoot,WithCheckpointOnly,SkipQuota,AsJson' -and $ast.ParamBlock.Parameters[2].StaticType -eq [string[]]
+        (($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ',') -eq 'WorkRoot,MachineConfigPath,ForceWorkRoot,WithCheckpointOnly,SkipQuota,AsJson,IncludeDefaultWorkRoot' -and $ast.ParamBlock.Parameters[2].StaticType -eq [string[]]
+    }
+
+    # 預設 work-root 清單改由 git worktree list 動態取得，測試以暫存 USERPROFILE 內的 .ai-agents 夾具驗證。
+    function Invoke-LineStatusWithProfile {
+        param([string]$ProfilePath, [string[]]$ScriptArguments)
+        $previousProfile = $env:USERPROFILE
+        try {
+            $env:USERPROFILE = $ProfilePath
+            $output = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath @ScriptArguments -SkipQuota -AsJson
+            return [pscustomobject]@{ Code = $LASTEXITCODE; Json = (($output -join "`n") | ConvertFrom-Json) }
+        }
+        finally { $env:USERPROFILE = $previousProfile }
+    }
+    $dynHome = Join-Path $tempRoot 'dyn-home'
+    $dynMain = Join-Path $dynHome '.ai-agents'
+    $dynTreeA = Join-Path $dynHome 'trees\line-a'
+    $dynTreeB = Join-Path $dynHome 'trees[1]\line-b'
+    New-Item -ItemType Directory -Force -Path $dynMain, (Split-Path -Parent $dynTreeA), (Split-Path -Parent $dynTreeB) | Out-Null
+    $gitSetup = @(
+        @('-C', $dynMain, 'init', '-q', '-b', 'main'),
+        @('-C', $dynMain, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init'),
+        @('-C', $dynMain, 'worktree', 'add', '-q', '-b', 'dyn-a', $dynTreeA),
+        @('-C', $dynMain, 'worktree', 'add', '-q', '-b', 'dyn-b', $dynTreeB)
+    )
+    $dynReady = $true
+    foreach ($gitArguments in $gitSetup) {
+        & git @gitArguments *> $null
+        if ($LASTEXITCODE -ne 0) { $dynReady = $false; break }
+    }
+    if (-not $dynReady) { Write-Output 'SKIP W01 W02 W03 W04 W05 無法建立 git 夾具' }
+    else {
+        foreach ($dynRoot in @($dynMain, $dynTreeA, $dynTreeB)) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $dynRoot '.local\ai-sessions\handoff') | Out-Null
+        }
+        $dynExtra = Join-Path $tempRoot 'dyn-extra'
+        New-Item -ItemType Directory -Force -Path (Join-Path $dynExtra '.local\ai-sessions\handoff') | Out-Null
+        $dynBase = Invoke-LineStatusWithProfile -ProfilePath $dynHome -ScriptArguments @()
+        Test-Case W01 {
+            $roots = @($dynBase.Json.scannedRoots)
+            $dynBase.Code -eq 0 -and $roots.Count -eq 3 -and $roots -contains $dynMain -and $roots -contains $dynTreeA -and $roots -contains $dynTreeB -and @($dynBase.Json.warnings).Count -eq 0
+        }
+        Test-Case W02 {
+            $include = Invoke-LineStatusWithProfile -ProfilePath $dynHome -ScriptArguments @('-IncludeDefaultWorkRoot', '-WorkRoot', $dynExtra)
+            $roots = @($include.Json.scannedRoots)
+            $include.Code -eq 0 -and $roots.Count -eq 4 -and $roots[0] -eq $dynMain -and $roots[3] -eq $dynExtra -and $roots -contains $dynTreeA -and $roots -contains $dynTreeB
+        }
+        Test-Case W03 {
+            $upper = Invoke-LineStatusWithProfile -ProfilePath $dynHome -ScriptArguments @('-IncludeDefaultWorkRoot', '-WorkRoot', $dynMain.ToUpperInvariant())
+            $roots = @($upper.Json.scannedRoots)
+            $upper.Code -eq 0 -and @($roots | Where-Object { [string]::Equals($_, $dynMain, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 1 -and $roots.Count -eq 3
+        }
+        Test-Case W04 {
+            $roots = @($dynBase.Json.scannedRoots)
+            $roots -contains $dynTreeB -and $dynTreeB -match '\[1\]' -and @($dynBase.Json.workRoots | Where-Object { $_.Path -eq $dynTreeB -and $_.IsLinkedWorktree -eq $true -and $null -eq $_.Error }).Count -eq 1
+        }
+        Test-Case W05 {
+            $explicit = Invoke-LineStatusWithProfile -ProfilePath $dynHome -ScriptArguments @('-WorkRoot', $dynExtra)
+            $explicitRoots = @($explicit.Json.scannedRoots)
+            $explicit.Code -eq 0 -and $explicitRoots.Count -eq 1 -and $explicitRoots[0] -eq $dynExtra
+        }
+    }
+    $plainHome = Join-Path $tempRoot 'dyn-plain-home'
+    New-Item -ItemType Directory -Force -Path (Join-Path $plainHome '.ai-agents\.local\ai-sessions\handoff') | Out-Null
+    $plainDefault = Invoke-LineStatusWithProfile -ProfilePath $plainHome -ScriptArguments @()
+    Test-Case W06 {
+        $plainRoots = @($plainDefault.Json.scannedRoots)
+        $plainDefault.Code -eq 0 -and $plainRoots.Count -eq 1 -and $plainRoots[0] -eq (Join-Path $plainHome '.ai-agents') -and @($plainDefault.Json.warnings).Count -eq 1 -and @($plainDefault.Json.warnings)[0] -match 'worktree'
+    }
+    $emptyHome = Join-Path $tempRoot 'dyn-empty-home'
+    New-Item -ItemType Directory -Force -Path $emptyHome | Out-Null
+    $missingMain = Invoke-LineStatusWithProfile -ProfilePath $emptyHome -ScriptArguments @()
+    Test-Case W07 { $missingMain.Code -eq 0 -and @($missingMain.Json.scannedRoots).Count -eq 0 -and @($missingMain.Json.warnings).Count -eq 1 }
+    Test-Case W08 {
+        ([regex]::Matches($text, 'function Get-DefaultWorkRootList')).Count -eq 1 -and $text -notmatch 'claude-worktrees|\.ai-agents\.wt|\.claude\\worktrees'
     }
 
     $fakeQuotaPath = Join-Path $tempRoot 'Fake-Quota.ps1'
