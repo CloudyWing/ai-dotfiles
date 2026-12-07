@@ -18,6 +18,28 @@ policy.allow_implicit_invocation: true
 ## Async / Await
 
 - 依 `ai-profile` skill 的 `project-kind` 與「專案層解析」決定是否加上 `.ConfigureAwait(false)`。`library` 的非同步呼叫加上；`application` 與 `sample` 不加；未設定時不強制，沿用同專案既有寫法。
+- 依本節第 1 條不加 `ConfigureAwait(false)` 的專案中（未設定時，同專案未一律加上即屬之），下列三項同時成立時，讓持有共用資源的整段不在 UI 執行緒執行，並在切換處以註解說明原因。
+  1. 程式碼持有跨呼叫端共用的同步資源且持有期間包含 await，例如 `SemaphoreSlim`、自訂鎖或單一進行中工作的旗標，釋放寫在 await 之後。
+  2. 呼叫端可能在 UI 執行緒啟動這段程式碼，例如 WPF、WinForms 或 Blazor Hybrid 的 renderer。
+  3. 另有流程會等待該資源釋放，且可能在 UI 執行緒停止後才執行，例如 `DisposeAsync`、`IHostedService.StopAsync`，或由 `Host.Dispose()` 同步等待的釋放流程。
+
+  切換方式依取得資源的寫法選擇。
+
+  - 以 await 回傳 `Task` 或 `Task<TResult>` 的方法取得資源（例如 `SemaphoreSlim.WaitAsync`），且目標框架為 net8.0 以上時（多目標專案依各目標框架分別判定），在這個 await 使用 `.ConfigureAwait(ConfigureAwaitOptions.ForceYielding)`。持有期間的其他 await 維持該專案的寫法。
+  - 其餘取得方式（同步取得資源，例如設定旗標；取得方法回傳 `ValueTask`、`ValueTask<TResult>` 或自訂 awaitable），或目標框架早於 net8.0 時，以 `Task.Run` 包住從取得到釋放資源的整段。`await Task.Yield()` 在 UI 執行緒會把續行排回 UI，不能代替。
+
+  取得資源的 await 在資源空閒時同步完成，`ConfigureAwait(false)` 只對尚未完成的 await 生效，資源空閒時後續程式碼仍在 UI 執行緒執行；UI 執行緒停止後，排回 UI 的續行不再執行，資源不會釋放。`ForceYielding` 讓已完成的 await 也交出執行權，不併用 `ContinueOnCapturedContext` 時續行不排回 UI 執行緒，持有期間呼叫的元件不需要配合修改。採 `ForceYielding` 時，同一方法在釋放資源之後仍在 UI 以外的執行緒執行，因此這個方法從取得資源起不存取 UI 物件，需要更新 UI 時由呼叫端在 await 這個方法之後處理。採 `Task.Run` 時，包住的整段不存取 UI 物件，UI 更新放在 await `Task.Run` 之後。
+
+- 依本節第 1 條不加 `ConfigureAwait(false)` 的專案中（未設定時，同專案未一律加上即屬之），長時間背景迴圈的啟動點可能在 UI 執行緒執行時，讓迴圈在執行緒集區執行；否則每次續行都排回 UI 執行緒，UI 執行緒停止後迴圈不再前進。依迴圈的承載方式處理。
+
+  - 由 `BackgroundService` 承載的迴圈（例如輪詢排程、佇列消費）依 `csharp-background-service`。引用的 `Microsoft.Extensions.Hosting.Abstractions`（含經 `Microsoft.Extensions.Hosting` 間接引用）為 10.0 以上時，`ExecuteAsync` 已整段在背景執行緒執行，不需另外處理。早於 10.0 時，`ExecuteAsync` 以 `Task.Run` 執行迴圈並回傳該 Task，由 `BackgroundService` 保存並在停止時等待。
+  - 跟隨某個物件生命週期的讀取迴圈（例如子行程輸出的讀取），由該物件在建構式或開啟方法以 `Task.Run` 啟動並保存回傳的 Task，在釋放時取消並等待它結束。
+  - 迴圈內不直接存取 UI 物件。需要更新 UI 時以非同步排程方法（例如 `Dispatcher.InvokeAsync`、`Control.BeginInvoke`、元件的 `InvokeAsync`）交給 UI 執行緒，不使用會同步等待 UI 的方法（例如 `Dispatcher.Invoke`、`Control.Invoke`），避免 UI 執行緒同步等待迴圈結束時互相等待。
+
+  上述兩種保存並在停止時等待的 Task，不屬 `csharp-background-service` 禁止的 fire-and-forget。
+
+- 移除既有的 `ConfigureAwait(false)` 後，桌面應用程式除單元測試外，另驗證在背景工作已開始、尚未完成時（例如啟動後首次資料載入期間）關閉主視窗，行程在時間上限內結束。時間上限沿用專案 UI 測試既有的關閉逾時，沒有時由驗證者訂定，並在驗證報告寫明所用的上限與量測方式。實際視窗與 Dispatcher 的關閉時序不在一般單元測試的範圍內，`Host.Dispose()` 內部對釋放流程的同步等待也無法從專案原始碼看出。
+- 移除既有的 `ConfigureAwait(false)` 後出現測試失敗時，先判斷是產品行為改變，還是測試或測試替身依賴續行的執行時機，例如以取消回呼觸發作為觀察點，或假設續行在特定執行緒執行。測試框架可能在測試執行緒安裝同步內容，移除後續行可能改在完成端的執行緒上直接執行，或延後執行。屬時序依賴時修正測試或替身，不以加回 `ConfigureAwait(false)` 讓測試通過。
 - 避免 Sync-over-Async。同步介面必須呼叫非同步邏輯時，視情況使用 `.GetAwaiter().GetResult()`，不使用 `.Result` 或 `.Wait()`。
 - 方法只轉發另一個 Task 結果時，直接回傳該 Task，例如 `return DoSomethingAsync();`，不增加多餘的 `async` / `await` 狀態機。該呼叫位於 `using` 範圍內時保留 `async` / `await`，否則資源會在 Task 完成前釋放（分析器 CA2025）。
 - 回傳 Task 且未宣告 `async` 的方法，以 `Task.FromException()` 傳遞例外，不使用 `throw`。

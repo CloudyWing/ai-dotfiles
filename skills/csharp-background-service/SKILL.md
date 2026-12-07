@@ -43,4 +43,4 @@ policy.allow_implicit_invocation: true
 
 ## 禁止模式
 
-- 禁止在 Controller 或 Service 以 `Task.Run` 啟動長期工作，一律改用 Hosted Service。Fire-and-forget 的工作無法追蹤。
+- 禁止在 Controller 或 Service 以 `Task.Run` 啟動長期工作，一律改用 Hosted Service。Fire-and-forget 的工作無法追蹤。`BackgroundService.ExecuteAsync` 內執行迴圈的 `Task.Run`，以及跟隨物件生命週期、由該物件在釋放時取消並等待的讀取迴圈，不屬本項；迴圈啟動點可能在 UI 執行緒時的寫法見 `csharp-language-features` skill「Async / Await」。
