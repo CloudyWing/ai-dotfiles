@@ -74,7 +74,7 @@ export async function docPathReminder(io: HookIo, input: unknown): Promise<strin
 
     return `doc-placement: ${filePath} 本次寫入的內容含本機磁碟機絕對路徑（行號相對於本次寫入的文字）：` +
       found.join('；') +
-      '。進版控的文件不應含本機路徑。請改用佔位符（如 <sourceRoot>、C:\\<使用者>\\...）或相對路徑；必須記錄實際路徑時寫入 AGENTS.local.md、CONTEXT.local.md 或 .local 目錄。依 doc-placement skill 判定讀者與落點。'
+      '。進版控的文件不應含本機路徑。請改用佔位符（如 <sourceRoot>、C:\\<使用者>\\...）或相對路徑；必須記錄實際路徑時寫入 AGENTS.local.md 或 .local 目錄。依 doc-placement skill 判定讀者與落點。'
   } catch {
     return undefined
   }

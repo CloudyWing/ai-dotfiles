@@ -58,6 +58,10 @@ if (mode === 'host-guard') {
   const { docPathReminder } = await import('../hooks/core/doc-path')
   const reminder = await docPathReminder(io, input)
   if (reminder !== undefined) emit({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reminder } })
+} else if (mode === 'memory-write') {
+  const { memoryWriteReminder } = await import('../hooks/core/memory-write')
+  const reminder = memoryWriteReminder(input)
+  if (reminder !== undefined) emit({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reminder } })
 } else if (mode === 'post-edit-write') {
   const { postEditWriteMessages } = await import('../hooks/core/post-edit-write')
   await postEditWriteMessages(io, input)

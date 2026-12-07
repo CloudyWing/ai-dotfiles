@@ -27,7 +27,6 @@ Slug 使用小寫 kebab-case，能表達需求主題且不含機密資料。寫�
 | `survey` | 掃描新專案或陌生專案，產出長期技術文件索引 |
 | `spec-doc` | 依需求摘要、design.md 或口述範圍產出給同事閱讀的需求規格 |
 | `design.md` | 作為 Implement 階段的工程設計基準 |
-| `CONTEXT.local.md` | 保存跨 Session 仍有價值的本機耐久資訊 |
 
 ## 執行流程
 

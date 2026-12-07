@@ -1,6 +1,6 @@
 # 專案 Agent 規範
 
-本檔定義專案層的 Agent 共通規則，供所有 AI 工具讀取。個人機器偏好寫入 `AGENTS.local.md`，Session 狀態寫入 `CONTEXT.local.md`。
+本檔定義專案層的 Agent 共通規則，供所有 AI 工具讀取。個人機器偏好與本機環境事實寫入 `AGENTS.local.md`，單一工作線的進度寫入 `.local/ai-sessions/`。
 
 ## 共通規範
 

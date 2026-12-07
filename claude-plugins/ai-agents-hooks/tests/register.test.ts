@@ -156,3 +156,13 @@ test('R11 紀錄檔寫入失敗時重試一次：第一次失敗、第二次成�
   expect(abandoned).toBeUndefined()
   expect(failedAttempts).toBe(2)
 })
+
+test('R12 寫入自動記憶條目時以 additionalContext 提醒分界，MEMORY.md 不提醒', async ($, on) => {
+  mock.env(on, {})
+  world(on)
+  const entry = 'C:\\Users\\u\\.claude\\projects\\C--repo\\memory\\fact.md'
+  const hit = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Write', tool_input: { file_path: entry, content: 'x' }, tool_response: {}, tool_use_id: 't' })
+  expect(hit.additionalContext?.some(text => text.startsWith('memory-boundary: ' + entry))).toBe(true)
+  const index = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Write', tool_input: { file_path: 'C:\\Users\\u\\.claude\\projects\\C--repo\\memory\\MEMORY.md', content: 'x' }, tool_response: {}, tool_use_id: 't' })
+  expect((index.additionalContext ?? []).some(text => text.startsWith('memory-boundary:'))).toBe(false)
+})

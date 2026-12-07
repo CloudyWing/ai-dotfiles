@@ -4,6 +4,7 @@ import { docPathReminder } from './core/doc-path'
 import { hostGuardDenyReason } from './core/host-guard'
 import { WATCHED_MCP_TOOL_PATTERN, writeMcpCallRecord } from './core/mcp-call-record'
 import type { McpCallKind } from './core/mcp-call-record'
+import { memoryWriteReminder } from './core/memory-write'
 import { postEditWriteMessages } from './core/post-edit-write'
 
 const EDIT_TOOLS = /^(Edit|Write)$/
@@ -70,6 +71,10 @@ export const register: Register = on => {
   on('classic.PostToolUse', { tool_name: EDIT_TOOLS }, async ($, e, next) => {
     const reminder = await docPath($, e)
     return withContext(await next(e), reminder)
+  })
+
+  on('classic.PostToolUse', { tool_name: EDIT_TOOLS }, async (_$, e, next) => {
+    return withContext(await next(e), memoryWriteReminder(e))
   })
 
   on('classic.PostToolUse', { tool_name: WATCHED_MCP_TOOL_PATTERN }, async ($, e, next) => {

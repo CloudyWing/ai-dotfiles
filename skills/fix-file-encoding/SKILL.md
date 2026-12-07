@@ -79,5 +79,5 @@ $content = [System.IO.File]::ReadAllText("$FilePath", [System.Text.Encoding]::Ge
 
 ## 注意事項
 
-- **轉換前必須備份**：編碼轉換屬於原地改寫非本 Session 產生的檔案，依全域 §1.4「腳本改寫安全」，先將受影響檔案複製到 `<work-root>/.local/ai-sessions/backups/<時間戳>/`（保留原始相對路徑），並寫入一行 `manifest.txt` 記錄該次操作。不因專案有 git 而省略。備份保留於 `backups/`，不放入 `report/`。
+- **轉換前必須建立還原點**：編碼轉換屬於原地改寫非本 Session 產生的檔案，依全域 §1.4「腳本改寫安全」建立還原點。Git 工作樹內的檔案以 `Invoke-AICheckpoint.ps1` 建立檢查點，它以 `--no-filters` 逐位元組保存，原本的 BOM 與行尾都可原樣還原；工作樹外的檔案複製到 `<work-root>/.local/ai-sessions/backups/<時間戳>/`。
 - 若檔案為二進位檔（如圖片、PDF），跳過並警告。

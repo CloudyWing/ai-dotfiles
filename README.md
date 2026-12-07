@@ -185,8 +185,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 | 檔案 | 用途 | 說明 |
 | --- | --- | --- |
 | `AGENTS.md` | 專案共享規範 | 專案層規則與 `AI-DECLARATIONS` 宣告，依專案版控策略管理 |
-| `AGENTS.local.md` | 個人對此專案的偏好覆寫 | 僅影響目前專案，不取代專案共享規範 |
-| `CONTEXT.local.md` | Session 上下文交接 | 可選的本機交接檔；僅記錄跨 session 仍有效的環境前置作業、本機限制與已知陷阱 |
+| `AGENTS.local.md` | 個人對此專案的偏好覆寫與本機環境事實 | 僅影響目前專案，不取代專案共享規範；也記錄跨工作線都成立的環境前置作業與已知陷阱 |
 | `GLOSSARY.md` | 專案專屬業務術語 | 由 `glossary` skill 依使用者確認維護 |
 | `docs/adr/` | Architecture Decision Record | 依 `adr` skill 的決策門檻，經使用者同意後追加 |
 
@@ -321,6 +320,8 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 | `Get-LineCost.ps1` | 彙整一條線的派工成本 |
 | `Get-ClaudeSessionUsage.ps1` | 彙總 Claude session 與子代理的用量 |
 | `Invoke-WorkOverviewCleanup.ps1` | 列出可清理的工作樹、分支與備份，確認後才刪除 |
+| `Invoke-AICheckpoint.ps1` | 以隱藏 Git ref 建立、比對、還原與清理改檔前的檢查點 |
+| `Get-MemoryInventory.ps1` | 列出各專案的 Claude Code 自動記憶條目，供整理時分類 |
 
 **專案脈絡**
 

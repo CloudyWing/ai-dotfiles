@@ -175,7 +175,7 @@ if ($violationCount -gt 0) {
     Write-Host ''
     Write-Host "共 $violationCount 處本機磁碟機絕對路徑，無法進版控。依 doc-placement skill 改寫："
     Write-Host '  - 路徑用佔位符，例如 C:\<使用者>\...、<sourceRoot>\.local\...，或改為相對路徑。'
-    Write-Host '  - 必須記錄實際路徑時，寫入 AGENTS.local.md、CONTEXT.local.md 或 .local 目錄。'
+    Write-Host '  - 必須記錄實際路徑時，寫入 AGENTS.local.md 或 .local 目錄。'
     exit 1
 }
 

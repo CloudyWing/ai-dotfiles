@@ -148,11 +148,11 @@ policy.allow_implicit_invocation: true
 更新程序：
 
 1. 確認 `manual-root` 可寫入。值為空、多行、不可寫入或不可達（包含網路磁碟離線）時停止，手冊與圖不動並回報路徑。這一步早於任何備份與刪除。
-2. 備份既有 md 與 `images/<功能>/` 到 `<work-root>/.local/ai-sessions/backups/<時間戳>/`。
+2. 依全域 §1.4「腳本改寫安全」為既有 md 與 `images/<功能>/` 建立還原點。`manual-root` 位於 Git 工作樹內時建立檢查點，否則（例如網路磁碟）複製到 `<work-root>/.local/ai-sessions/backups/<時間戳>/`。
 3. 刪除 `images/<功能>/`，再以 staging 的 `images/` 取代，避免留下孤兒圖。
 4. 組裝並寫入 `<功能>.md`。
 5. 確認 md 內每個圖片連結都指向存在的檔案。
-6. 套用 `check-markdown`。第 4 至 6 步任一失敗時由備份還原並回報。
+6. 套用 `check-markdown`。第 4 至 6 步任一失敗時由第 2 步的還原點還原並回報；還原後 `images/<功能>/` 內不在還原點的檔案一併刪除。
 
 寫入前比對讀取時的 md 修改時間，不一致時停止並重新讀取，不覆寫他人的修改。
 
