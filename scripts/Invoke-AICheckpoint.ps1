@@ -12,10 +12,10 @@ ref 位於 repo 共用的 refs 命名空間，在線工作樹建立的檢查點�
 
 -Action New：保存 -Path 列出的檔案或目錄（目錄展開為其下全部檔案，略過 .git）。路徑須位於 -RepoRoot 的工作樹內。
 -Action Restore：把 -Ref 的檔案寫回工作樹；給 -Path 時只還原其中列出的路徑。寫回前先對將被改動的路徑建立一個新檢查點，使還原本身可以復原；加 -NoSafetyCheckpoint 可略過。
--Action Compare：逐檔比對 -Ref 與目前工作樹，狀態為 same、modified、missing（檢查點有、目前沒有）或 created（檢查點記為 absent、目前存在）。加 -ShowDiff 時對 modified 的檔案輸出 blob 對 blob 的 git diff。
+-Action Compare：逐檔比對 -Ref 與目前工作樹，狀態為 same、modified、missing（檢查點有、目前沒有）或 created（檢查點記為 absent、目前存在）。加 -ShowDiff 時每列另有 diff 欄，modified 的檔案為 blob 對 blob 的 git diff 文字，其餘為 null。
 -Action List：列出檢查點；給 -LineSlug 時只列該線；給 -OlderThanDays 時只列建立超過該天數者。只讀，不刪除。
 -Action Remove：刪除 -Ref 指定的檢查點，或刪除 -LineSlug 的全部檢查點。刪除時以讀到的 SHA 作為預期值，ref 已被改動時拒絕。
-加 -RecoverableOnly -IntegrationRef <分支> 時只刪除內容可由該分支歷史取回者：每個檔案在建立時都是追蹤中且與 HEAD 沒有差異（或建立時不存在），且建立時的 HEAD 是該分支的祖先。其餘列在 kept 並附原因。
+加 -RecoverableOnly -IntegrationRef <分支> 時只刪除內容可由該分支歷史取回者：每個檔案在建立時都是追蹤中，且從 HEAD checkout 得到的位元組與當時的檔案相同（或建立時不存在），且建立時的 HEAD 是該分支的祖先。其餘列在 kept 並附原因。
 
 stdout 輸出 JSON。結束碼：0 成功；2 輸入無效（含路徑不在 repo 內、非 Git 專案、ref 不存在）；1 其他錯誤。
 非 Git 專案與 repo 以外的路徑不適用本腳本，改依 instructions.md §1.4「腳本改寫安全」以檔案複製備份。
@@ -44,7 +44,7 @@ New 選填，一行說明，寫入 commit 主旨。
 List 選填，只列建立時間早於此天數的檢查點。
 
 .PARAMETER ShowDiff
-Compare 選填，輸出 modified 檔案的差異。
+Compare 選填，在輸出 JSON 各列的 diff 欄附上 modified 檔案的差異。
 
 .PARAMETER RecoverableOnly
 Remove 選填，只刪除內容可由 -IntegrationRef 歷史取回的檢查點。
@@ -118,13 +118,16 @@ function Save-GitBlobToFile {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Object,
-        [Parameter(Mandatory)][string]$Destination
+        [Parameter(Mandatory)][string]$Destination,
+        # 以 cat-file --filters 輸出 checkout 時會寫入工作樹的內容（$Object 須為 <rev>:<path>）。
+        [switch]$Filters
     )
 
     # 以 Process 直接讀取 stdout 的位元組串流，避免 PowerShell 管線把輸出當成文字解碼。
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = 'git'
-    foreach ($item in @('-C', $script:Root, 'cat-file', 'blob', $Object)) { $info.ArgumentList.Add($item) }
+    $mode = if ($Filters) { '--filters' } else { 'blob' }
+    foreach ($item in @('-C', $script:Root, 'cat-file', $mode, $Object)) { $info.ArgumentList.Add($item) }
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.UseShellExecute = $false
@@ -136,7 +139,7 @@ function Save-GitBlobToFile {
     try { $process.StandardOutput.BaseStream.CopyTo($stream) }
     finally { $stream.Dispose() }
     $process.WaitForExit()
-    if ($process.ExitCode -ne 0) { throw ('git cat-file blob ' + $Object + ' 失敗：' + $stderrTask.Result) }
+    if ($process.ExitCode -ne 0) { throw ('git cat-file ' + $mode + ' ' + $Object + ' 失敗：' + $stderrTask.Result) }
 }
 
 function Get-RelativeRepoPath {
@@ -209,6 +212,11 @@ function New-Checkpoint {
     $head = Invoke-Git -Argument @('rev-parse', '-q', '--verify', 'HEAD') -AllowFailure
     $indexPath = Join-Path $gitDir ('ai-checkpoint-index-' + [guid]::NewGuid().ToString('N'))
     $entries = New-Object System.Collections.Generic.List[object]
+    # 追蹤狀態以實際 index 判定，必須在切換到暫存 index 之前取得。
+    $tracked = @{}
+    foreach ($relative in $RelativePath) {
+        $tracked[$relative] = (Invoke-Git -Argument @('ls-files', '--error-unmatch', '--', $relative) -AllowFailure).Code -eq 0
+    }
     $previousIndex = $env:GIT_INDEX_FILE
     try {
         $env:GIT_INDEX_FILE = $indexPath
@@ -218,11 +226,20 @@ function New-Checkpoint {
             if ([IO.File]::Exists($full)) {
                 $blob = (Invoke-Git -Argument @('hash-object', '-w', '--no-filters', '--', $full)).Lines[0].Trim()
                 $null = Invoke-Git -Argument @('update-index', '--add', '--cacheinfo', '100644', $blob, $relative)
-                # recoverable：追蹤中且與 HEAD 沒有差異，內容可由 HEAD 取回（經 checkout 轉換，不保證位元組相同）。
+                # recoverable：追蹤中，且從 HEAD checkout 這個檔案（經行尾轉換與 filter）得到的位元組與目前檔案相同，
+                # 刪除檢查點後仍可由 HEAD 逐位元組取回。只看 git diff 會把行尾不同的檔案判為相同，因此比對 checkout 結果的 blob。
                 $recoverable = $false
                 if ($head.Code -eq 0) {
-                    $tracked = Invoke-Git -Argument @('ls-files', '--error-unmatch', '--', $relative) -AllowFailure
-                    if ($tracked.Code -eq 0) { $recoverable = (Invoke-Git -Argument @('diff', '--quiet', 'HEAD', '--', $relative) -AllowFailure).Code -eq 0 }
+                    if ($tracked[$relative]) {
+                        $checkoutFile = Join-Path $gitDir ('ai-checkpoint-checkout-' + [guid]::NewGuid().ToString('N'))
+                        try {
+                            Save-GitBlobToFile -Object ('HEAD:' + $relative) -Destination $checkoutFile -Filters
+                            $checkoutBlob = (Invoke-Git -Argument @('hash-object', '--no-filters', '--', $checkoutFile)).Lines[0].Trim()
+                            $recoverable = $checkoutBlob -eq $blob
+                        }
+                        catch { $recoverable = $false }
+                        finally { if ([IO.File]::Exists($checkoutFile)) { [IO.File]::Delete($checkoutFile) } }
+                    }
                 }
                 $entries.Add([ordered]@{ path = $relative; state = 'present'; blob = $blob; recoverable = $recoverable })
             }
@@ -253,13 +270,14 @@ function New-Checkpoint {
     }
     finally { if ([IO.File]::Exists($messageFile)) { [IO.File]::Delete($messageFile) } }
 
-    # 取下一個序號；update-ref 的空白預期值要求 ref 不存在，並行建立時後到者失敗後重試。
+    # 取下一個序號；update-ref 的預期值為全零 OID 時要求 ref 不存在，並行建立時後到者失敗後重試。
+    # 不用空字串作預期值：pwsh 7.3 以前傳給原生命令時會丟棄空字串引數。
     for ($attempt = 0; $attempt -lt 5; $attempt++) {
         $existing = (Invoke-Git -Argument @('for-each-ref', '--format=%(refname)', ($RefPrefix + $Slug + '/'))).Lines
         $numbers = @($existing | Where-Object { $_ } | ForEach-Object { [int]($_.Substring($_.LastIndexOf('/') + 1)) })
         $next = if ($numbers.Count -eq 0) { 1 } else { ($numbers | Measure-Object -Maximum).Maximum + 1 }
         $refName = $RefPrefix + $Slug + '/' + $next
-        $update = Invoke-Git -Argument @('update-ref', $refName, $commit, '') -AllowFailure
+        $update = Invoke-Git -Argument @('update-ref', $refName, $commit, ('0' * $commit.Length)) -AllowFailure
         if ($update.Code -eq 0) {
             return [pscustomobject]@{
                 ref = $refName
@@ -319,16 +337,18 @@ try {
             $target = Resolve-CheckpointRef -Name $Ref
             $manifest = Get-CheckpointManifest -Commit $target.Commit
             $rows = @(Get-CompareResult -Manifest $manifest)
-            [pscustomobject]@{ ref = $target.Ref; created_at_utc = $manifest.created_at_utc; files = $rows } | ConvertTo-Json -Depth 5
             if ($ShowDiff) {
-                foreach ($row in @($rows | Where-Object { $_.status -eq 'modified' })) {
-                    # 目前內容以 --no-filters 寫成 blob，再做 blob 對 blob 的比對，避免行尾轉換造成整檔差異。
-                    $currentBlob = (Invoke-Git -Argument @('hash-object', '-w', '--no-filters', '--', (Join-Path $script:Root $row.path))).Lines[0].Trim()
-                    Write-Host ('--- ' + $row.path)
-                    $diff = Invoke-Git -Argument @('diff', '--no-color', $row.checkpoint_blob, $currentBlob) -AllowFailure
-                    $diff.Lines | ForEach-Object { Write-Host $_ }
+                foreach ($row in $rows) {
+                    $diffText = $null
+                    if ($row.status -eq 'modified') {
+                        # 目前內容以 --no-filters 寫成 blob，再做 blob 對 blob 的比對，避免行尾轉換造成整檔差異。
+                        $currentBlob = (Invoke-Git -Argument @('hash-object', '-w', '--no-filters', '--', (Join-Path $script:Root $row.path))).Lines[0].Trim()
+                        $diffText = (Invoke-Git -Argument @('diff', '--no-color', $row.checkpoint_blob, $currentBlob) -AllowFailure).Lines -join "`n"
+                    }
+                    $row | Add-Member -NotePropertyName diff -NotePropertyValue $diffText
                 }
             }
+            [pscustomobject]@{ ref = $target.Ref; created_at_utc = $manifest.created_at_utc; files = $rows } | ConvertTo-Json -Depth 5
         }
         'Restore' {
             if (-not $Ref) { throw [CheckpointInputException]::new('Restore 需要 -Ref') }

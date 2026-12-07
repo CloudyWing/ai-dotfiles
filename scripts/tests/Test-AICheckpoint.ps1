@@ -132,9 +132,68 @@ try {
         Assert-Equal 0 $result.Code $result.Stderr
         Assert-Equal 0 @($result.Json.deleted).Count
         Assert-True (@($result.Json.kept)[0].reason -like '*untracked.txt*')
+        # line-b 的 readme.txt 由線工作樹在設定 autocrlf=true 之前 checkout，工作樹是 LF；目前設定下從 HEAD checkout 得到 CRLF，
+        # 取不回原位元組，因此保留。這項預期依賴 fixture 的建立順序；可刪除的情形由 CP-PRUNE-GUARD 的 line-e 驗證。
         $pruned = Invoke-Checkpoint @('-Action', 'Remove', '-RepoRoot', $root, '-LineSlug', 'line-b', '-RecoverableOnly', '-IntegrationRef', 'main')
         Assert-Equal 0 $pruned.Code $pruned.Stderr
-        Assert-Equal 'refs/ai-checkpoints/line-b/1' @($pruned.Json.deleted)[0]
+        Assert-Equal 0 @($pruned.Json.deleted).Count
+        Assert-True (@($pruned.Json.kept)[0].reason -like '*readme.txt*') @($pruned.Json.kept)[0].reason
+    }
+
+    Test-Case 'CP-PRUNE-GUARD 行尾與 checkout 結果不同、已修改、HEAD 不在整合分支的檢查點都保留' {
+        $clean = Join-Path $root 'guard-clean.txt'
+        $eol = Join-Path $root 'guard-eol.txt'
+        $dirty = Join-Path $root 'guard-dirty.txt'
+        # autocrlf=true：checkout 產生 CRLF。guard-eol.txt 在工作樹是 LF，git diff 視為無差異，但 HEAD 取不回原位元組。
+        [IO.File]::WriteAllBytes($clean, [Text.Encoding]::UTF8.GetBytes("x`r`n"))
+        [IO.File]::WriteAllBytes($eol, [Text.Encoding]::UTF8.GetBytes("y`n"))
+        [IO.File]::WriteAllBytes($dirty, [Text.Encoding]::UTF8.GetBytes("z`r`n"))
+        $null = Invoke-TestGit -WorkingDirectory $root -Argument @('add', '--', 'guard-clean.txt', 'guard-eol.txt', 'guard-dirty.txt')
+        $null = Invoke-TestGit -WorkingDirectory $root -Argument @('commit', '-q', '-m', 'guard fixture')
+        Assert-Equal '' ((Invoke-TestGit -WorkingDirectory $root -Argument @('diff', '--name-only', 'HEAD', '--', 'guard-eol.txt')) -join '')
+        [IO.File]::WriteAllBytes($dirty, [Text.Encoding]::UTF8.GetBytes("changed`r`n"))
+        foreach ($pair in @(@('line-e', 'guard-clean.txt'), @('line-f', 'guard-eol.txt'), @('line-h', 'guard-dirty.txt'))) {
+            $created = Invoke-Checkpoint @('-Action', 'New', '-RepoRoot', $root, '-LineSlug', $pair[0], '-Path', $pair[1])
+            Assert-Equal 0 $created.Code $created.Stderr
+        }
+        $null = Invoke-TestGit -WorkingDirectory $root -Argument @('switch', '-q', '-c', 'guard-side')
+        $null = Invoke-TestGit -WorkingDirectory $root -Argument @('commit', '-q', '--allow-empty', '-m', 'side')
+        $side = Invoke-Checkpoint @('-Action', 'New', '-RepoRoot', $root, '-LineSlug', 'line-g', '-Path', 'guard-clean.txt')
+        Assert-Equal 0 $side.Code $side.Stderr
+        $null = Invoke-TestGit -WorkingDirectory $root -Argument @('switch', '-q', 'main')
+
+        # 已加入 index 但 HEAD 沒有的檔案：cat-file --filters HEAD:<path> 失敗，判為取不回。
+        $staged = Join-Path $root 'guard-staged.txt'
+        [IO.File]::WriteAllBytes($staged, [Text.Encoding]::UTF8.GetBytes("s`r`n"))
+        $null = Invoke-TestGit -WorkingDirectory $root -Argument @('add', '--', 'guard-staged.txt')
+        $stagedCp = Invoke-Checkpoint @('-Action', 'New', '-RepoRoot', $root, '-LineSlug', 'line-j', '-Path', 'guard-staged.txt')
+        Assert-Equal 0 $stagedCp.Code $stagedCp.Stderr
+
+        $expected = @{ 'line-j' = 'guard-staged.txt'; 'line-e' = 'deleted'; 'line-f' = 'guard-eol.txt'; 'line-h' = 'guard-dirty.txt'; 'line-g' = 'main' }
+        foreach ($slug in $expected.Keys) {
+            $pruned = Invoke-Checkpoint @('-Action', 'Remove', '-RepoRoot', $root, '-LineSlug', $slug, '-RecoverableOnly', '-IntegrationRef', 'main')
+            Assert-Equal 0 $pruned.Code $pruned.Stderr
+            if ($expected[$slug] -eq 'deleted') { Assert-Equal 1 @($pruned.Json.deleted).Count $slug }
+            else {
+                Assert-Equal 0 @($pruned.Json.deleted).Count $slug
+                Assert-True (@($pruned.Json.kept)[0].reason -like ('*' + $expected[$slug] + '*')) ($slug + '：' + @($pruned.Json.kept)[0].reason)
+            }
+        }
+    }
+
+    Test-Case 'CP-SHOWDIFF Compare -ShowDiff 的 stdout 仍是單一 JSON，差異放在各檔的 diff 欄' {
+        $created = Invoke-Checkpoint @('-Action', 'New', '-RepoRoot', $root, '-LineSlug', 'line-i', '-Path', 'guard-dirty.txt', 'guard-clean.txt')
+        Assert-Equal 0 $created.Code $created.Stderr
+        [IO.File]::WriteAllBytes((Join-Path $root 'guard-dirty.txt'), [Text.Encoding]::UTF8.GetBytes("again`r`n"))
+        $compare = Invoke-Checkpoint @('-Action', 'Compare', '-RepoRoot', $root, '-Ref', $created.Json.ref, '-ShowDiff')
+        Assert-Equal 0 $compare.Code $compare.Stderr
+        Assert-True ($null -ne $compare.Json) $compare.Text
+        $row = @($compare.Json.files | Where-Object { $_.path -eq 'guard-dirty.txt' })[0]
+        $same = @($compare.Json.files | Where-Object { $_.path -eq 'guard-clean.txt' })[0]
+        Assert-Equal 'same' $same.status
+        Assert-True ($null -eq $same.diff) 'same 列的 diff 應為 null'
+        Assert-Equal 'modified' $row.status
+        Assert-True ([string]$row.diff).Contains('+again') ([string]$row.diff)
     }
 
     Test-Case 'CP-INVALID 非 Git 目錄、repo 外路徑、錯誤 slug 與不存在的 ref 以結束碼 2 拒絕' {
