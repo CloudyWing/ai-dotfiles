@@ -11,9 +11,12 @@ report\<lineSlug>\handoff-checkpoint.md 的檢查點類型與下一站，加上�
 codex_accounts 各帳號的額度摘要。
 
 另彙整 Invoke-CodexRun.ps1 在各 work-root 的 report\<lineSlug>\runs\ 寫出的執行紀錄：
-執行中、已超過時限（最後活動在 24 小時內）與最近結束的派工，以及各登記帳號最近一次的結果與
+執行中、已超過時限（最後活動在 24 小時內）、待判定（派工程式已中斷而結果不明，State 為 pending）與最近結束的派工，以及各登記帳號最近一次的結果與
 codex-account-health.json 中未過期的記錄。記錄分兩種顯示：帳號不支援檔位 model 的項目放在帳號的 Unsupported，
 帳號額度用完的項目以 UsageLimitUntilUtc 與 UsageLimitBasis 呈現（取同帳號到期最晚者；Basis 為 server-reset 或 default）。
+
+派工紀錄帶有 processes（派工程式與子行程的身分）時，讀取端以 OwnerLiveness 與 ChildLiveness（alive、gone、unknown）推導 State，
+推導規則在 codex-run\15-liveness.ps1。沒有 processes 的舊紀錄，以及機器或行程身分無法比對（unknown）的紀錄，沿用時限判定。
 
 另有 Platform 為 antigravity 的項目（Name 為 agy），Platform 為 codex 的項目是 Codex 帳號。Antigravity 項目只在
 agy-health.json 存在或有 executor_platform 為 antigravity 的執行紀錄時加入（Codex 帳號的結果不取這類紀錄，缺少 executor_platform 的舊紀錄視為 Codex），其額度用完與不支援 model 的記錄經 lib\agy-health.ps1 讀取（只讀，
@@ -889,6 +892,11 @@ function Get-DispatchRunRecord {
         ItemEventCount    = $null
         ReportExists      = $null
         ReviewReportValid = $null
+        OwnerRole         = $null
+        OwnerPid          = $null
+        OwnerLiveness     = $null
+        ChildPid          = $null
+        ChildLiveness     = $null
         Error             = $null
     }
 
@@ -931,10 +939,19 @@ function Get-DispatchRunRecord {
         $run.StartedUtc = ConvertTo-IsoUtcText -Value $started
         $run.EndedUtc = ConvertTo-IsoUtcText -Value (ConvertTo-UtcDateTime -Value (Get-ObjectValue -Object $record -Name 'ended_utc'))
 
+        $processes = Get-ObjectValue -Object $record -Name 'processes'
+
         if ($null -ne $run.Result) {
-            $run.State = 'ended'
+            $run.State = (Get-RunRecordState -Result $run.Result -Processes $null).State
         }
         else {
+            # 行程識別只對尚無結果的紀錄輸出；已結束的紀錄這幾欄維持 null。
+            $ownerNode = Get-ObjectValue -Object $processes -Name 'owner'
+            $childNode = Get-ObjectValue -Object $processes -Name 'child'
+            $run.OwnerRole = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $ownerNode -Name 'role')
+            $run.OwnerPid = ConvertTo-CountOrNull -Value (Get-ObjectValue -Object $ownerNode -Name 'pid') -Minimum 1
+            $run.ChildPid = ConvertTo-CountOrNull -Value (Get-ObjectValue -Object $childNode -Name 'pid') -Minimum 1
+
             # 紀錄帶有該次實際套用的時限時優先採用，只帶其中一欄時另一欄取入口預設值；兩者都沒有時以入口預設值為輔，並以距最後事件的時間為主。
             $recordTimeout = ConvertTo-CountOrNull -Value (Get-ObjectValue -Object $record -Name 'timeout_seconds') -Minimum 1
             $recordGrace = ConvertTo-CountOrNull -Value (Get-ObjectValue -Object $record -Name 'turn_end_grace_seconds') -Minimum 0
@@ -956,15 +973,23 @@ function Get-DispatchRunRecord {
                 $silenceSeconds = $limitSeconds
             }
 
-            $run.State = 'running'
             $lastActivity = if ($null -ne $LastEventUtc -and $LastEventUtc -gt $started) { [DateTime]$LastEventUtc } else { $started }
-            $sinceActivity = ($NowUtc - $lastActivity).TotalSeconds
-            if ($sinceActivity -gt $script:AbandonAfterSeconds) {
-                # 不論時限是否已知，最後活動超過 24 小時且仍無結果的紀錄不再列出。
-                $run.State = 'abandoned'
-            }
-            elseif ($null -ne $limitSeconds -and ($NowUtc - $started).TotalSeconds -gt $limitSeconds -and $sinceActivity -gt $silenceSeconds) {
-                $run.State = 'overdue'
+            # running、overdue、abandoned 與 pending 由共用模組依存活判定與時限推導，本檔不另做第二套。
+            $verdict = Get-RunRecordState -Result $run.Result -Processes $processes -StartedUtc $started -NowUtc $NowUtc -LastActivityUtc $lastActivity -LimitSeconds $limitSeconds -SilenceSeconds $silenceSeconds -AbandonAfterSeconds $script:AbandonAfterSeconds
+            $run.State = $verdict.State
+            $run.OwnerLiveness = $verdict.OwnerLiveness
+            $run.ChildLiveness = $verdict.ChildLiveness
+            if ($run.State -ceq 'pending') {
+                # 判定待判定之前再讀一次紀錄；入口在這段期間寫入結果時，改以最新內容重新判定。
+                $latestResult = $null
+                try {
+                    $latest = Get-Content -LiteralPath $RecordFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                    $latestResult = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $latest -Name 'result')
+                }
+                catch {
+                    $latestResult = $null
+                }
+                if ($null -ne $latestResult) { return (Get-DispatchRunRecord @PSBoundParameters) }
             }
         }
     }
@@ -1016,11 +1041,12 @@ function Get-DispatchRunRank {
         [object]$Run
     )
 
-    # 同名紀錄出現在多個 root 時的取捨：已結束優先，其次執行中與超過時限，再其次停留過久，最後無法讀取。
+    # 同名紀錄出現在多個 root 時的取捨：已結束優先，其次執行中、超過時限與待判定，再其次停留過久，最後無法讀取。
     switch ([string]$Run.State) {
         'ended' { return 4 }
         'running' { return 3 }
         'overdue' { return 3 }
+        'pending' { return 3 }
         'abandoned' { return 2 }
         default { return 1 }
     }
@@ -1029,13 +1055,18 @@ function Get-DispatchRunRank {
 function Test-RunRecordOpen {
     param(
         [Parameter(Mandatory)]
-        [object[]]$Items
+        [object[]]$Items,
+
+        # 另要求紀錄已記下子行程；子行程可能仍在執行，這類紀錄不受 24 小時的讀取門檻排除。
+        [switch]$RequireChild
     )
 
     # 不解析 JSON，只以文字判斷紀錄是否尚無結果，供筆數上限之外的紀錄決定是否仍要讀取。
     foreach ($item in $Items) {
         try {
-            if ([regex]::IsMatch([System.IO.File]::ReadAllText($item.File.FullName), '"result"\s*:\s*null')) { return $true }
+            $text = [System.IO.File]::ReadAllText($item.File.FullName)
+            if (-not [regex]::IsMatch($text, '"result"\s*:\s*null')) { continue }
+            if (-not $RequireChild -or [regex]::IsMatch($text, '"child"\s*:\s*\{')) { return $true }
         }
         catch {
             continue
@@ -1096,7 +1127,7 @@ function Get-DispatchSummary {
         }
     }
 
-    # 讀取順序以紀錄或事件檔的最後寫入時間為準。最近一個總時限內有活動的紀錄，以及 24 小時內尚無結果的紀錄一律讀取，不受筆數上限排擠。
+    # 讀取順序以紀錄或事件檔的最後寫入時間為準。最近一個總時限內有活動的紀錄、24 小時內尚無結果的紀錄，以及尚無結果且記下子行程的紀錄一律讀取，不受筆數上限排擠；最後一種由狀態推導判定子行程是否仍在執行。
     $recentSeconds = if ($null -ne $limit.TimeoutSeconds -and $null -ne $limit.TurnEndGraceSeconds) { $limit.TimeoutSeconds + $limit.TurnEndGraceSeconds } else { 0 }
     $orderedGroups = @($groups.Values | ForEach-Object {
             $items = $_
@@ -1106,9 +1137,12 @@ function Get-DispatchSummary {
             $group = $orderedGroups[$index]
             $age = ($NowUtc - $group.Activity).TotalSeconds
             if ($index -lt $ReadLimit -or $age -le $recentSeconds) { $group }
-            elseif ($age -le $script:AbandonAfterSeconds -and (Test-RunRecordOpen -Items $group.Items.ToArray())) { $group }
+            elseif ($age -le $script:AbandonAfterSeconds) { if (Test-RunRecordOpen -Items $group.Items.ToArray()) { $group } }
+            elseif (Test-RunRecordOpen -Items $group.Items.ToArray() -RequireChild) { $group }
         })
 
+    # 紀錄狀態（含存活判定）的推導只在共用模組，與派工入口共用，本檔不另做第二套；有紀錄要判定時才載入。
+    if ($selected.Count -gt 0 -and $null -eq (Get-Command -Name 'Get-RunRecordState' -CommandType Function -ErrorAction SilentlyContinue)) { . (Join-Path -Path $PSScriptRoot -ChildPath 'codex-run\15-liveness.ps1') }
     $runs = @(foreach ($group in $selected) {
             $parsed = @($group.Items | ForEach-Object {
                     $run = Get-DispatchRunRecord -RecordFile $_.File -Root $_.Root -NowUtc $NowUtc -Limit $limit -LastEventUtc $_.EventsUtc
@@ -1116,7 +1150,7 @@ function Get-DispatchSummary {
                 })
             (@($parsed | Sort-Object -Property @{ Expression = { $_.Rank }; Descending = $true }, @{ Expression = { $_.Activity }; Descending = $true }) | Select-Object -First 1).Run
         })
-    $open = @($runs | Where-Object { $_.State -eq 'running' -or $_.State -eq 'overdue' } | Sort-Object -Property StartedUtc -Descending)
+    $open = @($runs | Where-Object { $_.State -eq 'running' -or $_.State -eq 'overdue' -or $_.State -eq 'pending' } | Sort-Object -Property StartedUtc -Descending)
     $closed = @($runs | Where-Object { $_.State -eq 'ended' -or $_.State -eq 'invalid' } | Sort-Object -Property RecordUpdatedUtc -Descending | Select-Object -First $EndedLimit)
 
     $health = @()
@@ -1370,7 +1404,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Started  = Format-Cell -Value $_.StartedUtc
                 Seconds  = Format-Cell -Value $_.DurationSeconds
                 Result   = Format-Cell -Value $_.Result
-                Reason   = Format-Cell -Value $(if ($null -ne $_.RejectionKind) { $_.RejectionKind } elseif ($null -ne $_.FailureReason) { $_.FailureReason } else { $_.Error }) -MaxLength 40
+                Reason   = Format-Cell -Value $(if ($_.State -ceq 'pending') { if ($_.ChildLiveness -ceq 'alive') { 'child-alive' } else { 'owner-gone' } } elseif ($null -ne $_.RejectionKind) { $_.RejectionKind } elseif ($null -ne $_.FailureReason) { $_.FailureReason } else { $_.Error }) -MaxLength 40
                 WorkRoot = Split-Path -Leaf $_.WorkRoot
             }
         } | Format-Table -AutoSize | Out-String -Width 400 | Write-Output

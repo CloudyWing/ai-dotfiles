@@ -300,6 +300,19 @@ test('P7 phase 2 quota optional strings are validated independently', () => {
   expect(parsed.ok).toBe(true)
   if (parsed.ok) expect(parsed.value.quota.map(item => item.Name)).toEqual(['old', 'new'])
 })
+test('P6 dispatch runs with process fields parse, and a wrong numeric type drops only that run', () => {
+  const run = (key: string, extra: Record<string, unknown>) => ({ RunKey: key, LineSlug: 'line-a', State: 'pending', ...extra })
+  const value = { ...doc, dispatch: { totalCount: 5, accounts: [], warnings: [], error: null, runs: [
+    run('old', { State: 'running' }),
+    run('new', { OwnerRole: 'claude-host', OwnerPid: 1234, OwnerLiveness: 'gone', ChildPid: null, ChildLiveness: null }),
+    run('bad-owner-pid', { OwnerPid: '1234' }),
+    run('bad-child-pid', { ChildPid: false }),
+    run('bad-role', { OwnerRole: 1 })
+  ] } }
+  const parsed = parseScriptOutput(JSON.stringify(value))
+  expect(parsed.ok).toBe(true)
+  if (parsed.ok) expect(parsed.value.dispatch?.runs.map(item => item.RunKey)).toEqual(['old', 'new'])
+})
 
 test('P5 phase 1 remaining time boundaries and stable sorting', () => {
   const now = new Date('2026-11-05T01:23:10Z'), ms = now.getTime()

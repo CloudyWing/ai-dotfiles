@@ -140,6 +140,10 @@ function Invoke-AgyAttempt {
     $startedAt = [DateTime]::UtcNow
     $sourceStart = if ($evidenceOnly) { [ordered]@{ evidence_file = $Order.evidence_file; sha256 = $evidenceStart.sha256; bytes = $evidenceStart.bytes } }
     else { Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots }
+    # 存活依據：初稿記入口行程（執行本腳本的 pwsh），子行程在 Start() 之後由回呼補記。入口自身的啟動時間讀不到時 owner 為 null，派工照常進行。
+    $entryIdentity = Get-RunProcessIdentity -ProcessId $PID
+    $processesRecord = New-RunProcessesRecord -OwnerRole 'entry' -Owner $entryIdentity -CaptureError '無法讀取入口行程的啟動時間'
+    if ($null -eq $entryIdentity) { Write-AgyDiagnostic '[agy-run] 無法讀取入口行程的啟動時間，執行紀錄不含存活依據，讀取端沿用時限判定。' }
     $record = [ordered]@{
         schema = 'ai-agents.codex-run-record.v1'
         executor_platform = 'antigravity'
@@ -165,6 +169,7 @@ function Invoke-AgyAttempt {
         timeout_seconds = [int]$TimeoutSeconds
         ended_utc = $null
         duration_seconds = $null
+        processes = $processesRecord
         source_state_start = $sourceStart
         source_state_end = $null
         source_changed = $null
@@ -217,8 +222,22 @@ function Invoke-AgyAttempt {
     $duration = 0.0
     $launchFailed = $false
     $terminatedBy = $null
+    # 子行程啟動後補記識別並重寫紀錄。寫入失敗只輸出診斷，不終止子行程、不重試；子行程已結束而取不到識別時 child 維持 null。
+    $onChildStarted = {
+        param($Started)
+        try {
+            $childIdentity = Get-RunProcessIdentity -Process $Started
+            if ($null -ne $childIdentity) {
+                $record['processes']['child'] = $childIdentity
+                Write-RunJsonAtomic -Path $recordPath -InputObject $record -Depth 8
+            }
+        }
+        catch {
+            Write-AgyDiagnostic ('[agy-run] 子行程識別寫入執行紀錄失敗，不影響派工：' + $_.Exception.Message)
+        }
+    }
     try {
-        $process = Invoke-AgyProcess -AgyPath $AgyPath -Argument $launch.Argument -StdinText $launch.StdinText -StdoutPath $outputPath -StderrPath $stderrPath -WorkingDirectory $workingDirectory -TimeoutSeconds $TimeoutSeconds -ExtraEnvironment $ExtraEnvironment
+        $process = Invoke-AgyProcess -AgyPath $AgyPath -Argument $launch.Argument -StdinText $launch.StdinText -StdoutPath $outputPath -StderrPath $stderrPath -WorkingDirectory $workingDirectory -TimeoutSeconds $TimeoutSeconds -ExtraEnvironment $ExtraEnvironment -OnStarted $onChildStarted
         $exitCode = [int]$process.ExitCode
         $duration = [double]$process.DurationSeconds
         $terminatedBy = $process.TerminatedBy

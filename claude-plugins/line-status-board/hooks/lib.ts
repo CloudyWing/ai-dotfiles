@@ -700,7 +700,7 @@ export const WAITING_MAX_AGE_MS = DIM_AFTER_MS
 // 寫入時間晚於讀取時間超過一個更新週期，視為時鐘不一致而不採信。
 export const WAITING_FUTURE_TOLERANCE_MS = REFRESH_MS
 export const WAITING_TOOL_NAMES = ['Bash', 'PowerShell', 'Write', 'Edit', 'NotebookEdit', 'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Skill']
-export type DispatchRun = { RunKey: string; LineSlug: string; State: string; LimitSource?: string | null; DispatchSlug?: string | null; TaskType?: string | null; ExecutorPlatform?: string | null; Profile?: string | null; Account?: string | null; Model?: string | null; WorkRoot?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; TerminatedByEntry?: string | null; Error?: string | null }
+export type DispatchRun = { RunKey: string; LineSlug: string; State: string; LimitSource?: string | null; DispatchSlug?: string | null; TaskType?: string | null; ExecutorPlatform?: string | null; Profile?: string | null; Account?: string | null; Model?: string | null; WorkRoot?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; TerminatedByEntry?: string | null; OwnerRole?: string | null; OwnerPid?: number | null; OwnerLiveness?: string | null; ChildPid?: number | null; ChildLiveness?: string | null; Error?: string | null }
 export type DispatchUnsupported = { Profile?: string | null; Model?: string | null }
 export type DispatchAccount = { Name: string; Platform?: string | null; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null }
 export type Dispatch = { runs: DispatchRun[]; accounts: DispatchAccount[]; totalCount: number; warnings: string[]; error: string | null; errorDetail?: string | null }
@@ -710,8 +710,8 @@ export type ScriptCache = { signature: string; owner: string; at: number; stdout
 
 function isDispatchRun(value: unknown): value is DispatchRun {
   return isRecord(value) && typeof value.RunKey === 'string' && typeof value.LineSlug === 'string' && typeof value.State === 'string'
-    && optional(value.DurationSeconds, 'number')
-    && ['LimitSource', 'DispatchSlug', 'TaskType', 'ExecutorPlatform', 'Profile', 'Account', 'Model', 'WorkRoot', 'StartedUtc', 'EndedUtc', 'LastEventUtc', 'RecordUpdatedUtc', 'Result', 'FailureReason', 'RejectionKind', 'TerminatedByEntry', 'Error'].every(key => optional(value[key], 'string'))
+    && optional(value.DurationSeconds, 'number') && optional(value.OwnerPid, 'number') && optional(value.ChildPid, 'number')
+    && ['LimitSource', 'DispatchSlug', 'TaskType', 'ExecutorPlatform', 'Profile', 'Account', 'Model', 'WorkRoot', 'StartedUtc', 'EndedUtc', 'LastEventUtc', 'RecordUpdatedUtc', 'Result', 'FailureReason', 'RejectionKind', 'TerminatedByEntry', 'OwnerRole', 'OwnerLiveness', 'ChildLiveness', 'Error'].every(key => optional(value[key], 'string'))
 }
 function toDispatchAccount(value: unknown): DispatchAccount | null {
   if (!isRecord(value) || typeof value.Name !== 'string') return null
@@ -801,6 +801,14 @@ export function dispatchRow(run: DispatchRun, now: Date): BoardRow {
     const lastEvent = relativeTime(run.LastEventUtc, now)
     return row(name, { tag: account, right: started ? `${started}開始` : '', dot: 'error', detail: [{ text: `超過時限仍沒有結果，可能已中斷${lastEvent ? ` · 最後事件 ${lastEvent}` : ''}`, tone: 'attention' }] })
   }
+  if (run.State === 'pending') {
+    // 派工程式（或 Claude Code）已中斷而紀錄仍無結果：子行程還活著時不可重派，否則一律需整筆重跑。
+    const started = relativeTime(run.StartedUtc, now)
+    const text = run.ChildLiveness === 'alive' ? '待判定：派工程式已中斷，子行程仍在執行，暫勿重派'
+      : run.OwnerRole === 'claude-host' ? '待判定：Claude Code 已結束，結果不明，需收尾後重跑'
+      : '待判定：派工程式已中斷，結果不明，需整筆重跑'
+    return row(name, { tag: account, right: started ? `${started}開始` : '', dot: 'warning', detail: [{ text, tone: 'attention' }] })
+  }
   const updated = toEpochMs(run.EndedUtc) ?? toEpochMs(run.RecordUpdatedUtc)
   const when = relativeTime(updated, now)
   if (run.State !== 'ended') return row(`${run.LineSlug} · 紀錄無法讀取`, { right: when, dot: 'error', tone: 'error' })
@@ -812,8 +820,8 @@ export function dispatchRow(run: DispatchRun, now: Date): BoardRow {
 export function dispatchBlock(dispatch: Dispatch | null, now: Date): BoardBlock {
   if (dispatch === null) return errorBlock('狀態腳本沒有提供派工資料，請更新腳本後重新整理')
   if (dispatch.error !== null) return errorBlock('派工紀錄無法彙整，請按「重新整理」再試一次')
-  const active = dispatch.runs.filter(run => run.State === 'running' || run.State === 'overdue')
-  const rest = dispatch.runs.filter(run => run.State !== 'running' && run.State !== 'overdue').slice(0, DISPATCH_ENDED_LIMIT)
+  const active = dispatch.runs.filter(run => run.State === 'running' || run.State === 'overdue' || run.State === 'pending')
+  const rest = dispatch.runs.filter(run => run.State !== 'running' && run.State !== 'overdue' && run.State !== 'pending').slice(0, DISPATCH_ENDED_LIMIT)
   const rows = [...active, ...rest].map(run => dispatchRow(run, now))
   const result: BoardBlock = { rows, stalledRows: [], hiddenCount: Math.max(0, dispatch.totalCount - rows.length), errorMessage: null }
   if (dispatch.warnings.length) result.warning = dispatch.warnings.join(' / ')

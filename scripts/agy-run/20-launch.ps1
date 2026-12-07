@@ -212,7 +212,10 @@ function Invoke-AgyProcess {
         [int]$TimeoutSeconds = 1800,
 
         # 額外設定給 agy 行程的環境變數（測試的假 agy 以此選擇情境）。
-        [hashtable]$ExtraEnvironment = @{}
+        [hashtable]$ExtraEnvironment = @{},
+
+        # 子行程啟動後、複製輸出之前呼叫一次，參數為已啟動的 Process（呼叫端借此記下子行程識別）。回呼的例外在這裡吞掉，不得中止派工。
+        [scriptblock]$OnStarted
     )
 
     # 同步執行：啟動、寫 stdin、位元組原樣複製 stdout 與 stderr、等待結束。總時限 TimeoutSeconds 到達時終止整棵行程樹，TerminatedBy 為 timeout。
@@ -234,6 +237,10 @@ function Invoke-AgyProcess {
         $stdoutStream = New-Object System.IO.FileStream -ArgumentList @($StdoutPath, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read, 0)
         $stderrStream = New-Object System.IO.FileStream -ArgumentList @($StderrPath, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read, 0)
         $null = Invoke-RunWithoutStdHandleInheritance -ScriptBlock { $process.Start() }
+        if ($null -ne $OnStarted) {
+            try { $null = & $OnStarted $process }
+            catch { $null = $_ }
+        }
         $stdoutTask = $process.StandardOutput.BaseStream.CopyToAsync($stdoutStream)
         $stderrTask = $process.StandardError.BaseStream.CopyToAsync($stderrStream)
         try {

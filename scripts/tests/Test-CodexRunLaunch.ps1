@@ -830,6 +830,23 @@ exit 0
             Assert-True ($null -eq $run.Result.TerminatedBy) '不應有終止原因'
             Assert-Equal 0 ([int]$run.Result.ExitCode)
         }
+        Test-Case '[LIVE-ONSTARTED] -OnStarted 在子行程啟動後被呼叫一次，收到已啟動的 Process，派工照常完成' {
+            $script:onStartedCalls = New-Object 'System.Collections.Generic.List[object]'
+            $callback = { param($Started) $script:onStartedCalls.Add([pscustomobject]@{ IsProcess = ($Started -is [System.Diagnostics.Process]); Id = $Started.Id }) }
+            $run = Invoke-FakeRun -Mode 'args-stdin-env' -Name 'onstarted' -Extra @{ TimeoutSeconds = 60; TurnEndGraceSeconds = 1; OnStarted = $callback }
+            Assert-Equal 1 $script:onStartedCalls.Count '回呼只呼叫一次'
+            Assert-True $script:onStartedCalls[0].IsProcess '回呼參數是 Process'
+            Assert-True ($script:onStartedCalls[0].Id -gt 0) 'Process.Id'
+            Assert-Equal 0 ([int]$run.Result.ExitCode)
+            Assert-Equal 'E4B8AD0AFFFE0A' ([Convert]::ToHexString([IO.File]::ReadAllBytes($run.Events))) '回呼不影響標準輸出的複製'
+        }
+        Test-Case '[LIVE-ONSTARTED] NEGATIVE 回呼拋出例外時派工仍完成，結果不受影響' {
+            $callback = { param($Started) throw '回呼例外測試' }
+            $run = Invoke-FakeRun -Mode 'args-stdin-env' -Name 'onstarted-throw' -Extra @{ TimeoutSeconds = 60; TurnEndGraceSeconds = 1; OnStarted = $callback }
+            Assert-Equal 0 ([int]$run.Result.ExitCode)
+            Assert-True ($null -eq $run.Result.TerminatedBy) '不應有終止原因'
+            Assert-Equal 'E4B8AD0AFFFE0A' ([Convert]::ToHexString([IO.File]::ReadAllBytes($run.Events)))
+        }
     }
 
     # ---------- [FIX-ENV] 機密環境變數清除 ----------

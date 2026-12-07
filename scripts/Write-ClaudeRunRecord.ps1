@@ -19,6 +19,11 @@ End 時 targets 已被刪除或來源狀態無法計算，視為來源已變：s
 紀錄一律寫出，結束碼 0 為 success，1 為 failed，2 為輸入無效或狀態不允許。End 時派遣檔已無法讀取或驗證時以結束碼 2 拒絕，還原派遣檔後可再次 End。
 同一個 dispatchSlug 與執行者的 Start 與 End 以 runs 目錄內的排他鎖序列化；已有未結束的紀錄時，Start 以結束碼 2 拒絕，先對該次執行 End，再重新 Start。
 紀錄與輸出目錄已存在時不沿用，改用新的 run id 重試，仍碰撞則以結束碼 1 拒絕。
+
+存活依據：Start 在初稿記下 processes 欄位（machine，以及 owner：呼叫端往上走查祖先行程，取最近一個名稱為 claude 的 Claude Code 主行程，記 pid、name 與 start_utc）。
+找不到主行程（例如以 node 執行的 Claude Code，或祖先鏈被截斷）時 owner 為 null、capture_error 記原因，stderr 輸出一行警告，Start 仍成功，讀取端沿用時限判定。
+未結束的紀錄由 Get-RunRecordState（codex-run\15-liveness.ps1）判定狀態：主行程已不存在時為 pending（待判定，結果不明），此時 Start 的拒絕訊息附狀態與收尾指引。
+pending 的紀錄由新的協調者 Session 對該次執行 -Action End 收尾，End 不核對 processes，依目前的報告與來源狀態判定 result，之後可重新 Start（整筆重跑，不續行）。
 來源快照只涵蓋派遣檔 targets，不涵蓋 targets 以外的寫入，Claude 審查者沒有沙盒限制寫入範圍。
 
 審查類型的 Start 另在輸出目錄寫出 worktree-inventory.md（由 Write-RunWorktreeInventory 產生），紀錄加 worktree_inventory（path、sha256、bytes、head、sha256_end、error），End 時 path 非 null 才填 sha256_end，不影響 result。
@@ -54,6 +59,9 @@ End 時使用，測試取證類型的取證者 agent id（Agent 工具結果的 
 
 .PARAMETER McpCallRoot
 MCP 工具呼叫紀錄檔的根目錄，測試用。預設為 <LOCALAPPDATA>\ai-agents\mcp-calls。
+
+.PARAMETER HostProcessName
+Start 時作為存活依據的祖先行程名稱（去除 .exe、不分大小寫），測試用。預設為 claude，即 Claude Code 主行程；測試以 pwsh 指定外層 pwsh 為宿主。
 #>
 [CmdletBinding()]
 param(
@@ -73,7 +81,10 @@ param(
 
     [string]$AgentId,
 
-    [string]$McpCallRoot
+    [string]$McpCallRoot,
+
+    [ValidatePattern('^[A-Za-z0-9._-]+$')]
+    [string]$HostProcessName = 'claude'
 )
 
 Set-StrictMode -Version Latest
@@ -81,7 +92,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 
 $moduleRoot = Join-Path $PSScriptRoot 'codex-run'
-foreach ($module in @('00-common.ps1', '10-order.ps1', '35-review-check.ps1', '45-profile-sync.ps1', '50-source-state.ps1', '55-mcp-evidence.ps1')) {
+foreach ($module in @('00-common.ps1', '10-order.ps1', '15-liveness.ps1', '35-review-check.ps1', '45-profile-sync.ps1', '50-source-state.ps1', '55-mcp-evidence.ps1')) {
     . (Join-Path $moduleRoot $module)
 }
 
@@ -113,7 +124,7 @@ function Find-OpenClaudeRecord {
         [Parameter(Mandatory)][string]$Executor
     )
 
-    # 同一 dispatchSlug 與執行者、ended_utc 為 null 的紀錄。讀不懂的檔案視為未結束，避免在狀態不明時再開始。
+    # 同一 dispatchSlug 與執行者、尚未結束（result 為 null）的紀錄，State 由 Get-RunRecordState 判定。讀不懂的檔案視為未結束，避免在狀態不明時再開始。
     $prefix = $DispatchSlug + '-' + $Executor + '-'
     $open = New-Object 'System.Collections.Generic.List[object]'
     if (-not [IO.Directory]::Exists($RunsDirectory)) { return @() }
@@ -122,11 +133,16 @@ function Find-OpenClaudeRecord {
             $record = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file.FullName, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))) -AsHashtable -Depth 20
         }
         catch {
-            $open.Add([pscustomobject]@{ Path = $file.FullName; Record = $null })
+            $open.Add([pscustomobject]@{ Path = $file.FullName; Record = $null; State = $null; OwnerLiveness = $null })
             continue
         }
-        if ($record -is [System.Collections.IDictionary] -and $record['executor_platform'] -ceq 'claude' -and $record['executor_id'] -ceq $Executor -and $record['dispatch_slug'] -ceq $DispatchSlug -and $null -eq $record['ended_utc']) {
-            $open.Add([pscustomobject]@{ Path = $file.FullName; Record = $record })
+        if ($record -is [System.Collections.IDictionary] -and $record['executor_platform'] -ceq 'claude' -and $record['executor_id'] -ceq $Executor -and $record['dispatch_slug'] -ceq $DispatchSlug) {
+            $recordResult = if ($record.Contains('result') -and $null -ne $record['result']) { [string]$record['result'] } else { $null }
+            $recordProcesses = if ($record.Contains('processes')) { $record['processes'] } else { $null }
+            $state = Get-RunRecordState -Result $recordResult -Processes $recordProcesses
+            if ([string]$state.State -cne 'ended') {
+                $open.Add([pscustomobject]@{ Path = $file.FullName; Record = $record; State = [string]$state.State; OwnerLiveness = $state.OwnerLiveness })
+            }
         }
     }
     return @($open.ToArray())
@@ -170,10 +186,16 @@ try {
         if (-not [string]::IsNullOrWhiteSpace($AiAgentsRoot)) { $preStartArgument['AiAgentsRoot'] = $AiAgentsRoot }
         Test-RunPreStart @preStartArgument
 
+        # 存活依據：行程表走查在取得排他鎖之前執行，避免 CIM 延遲佔用鎖。找不到主行程時 owner 為 null，Start 照常成功。
+        $hostSearch = Find-RunHostProcess -Name $HostProcessName -StartProcessId $PID
+        $processesRecord = New-RunProcessesRecord -OwnerRole 'claude-host' -Owner $hostSearch.Identity -CaptureError $hostSearch.Error
+
         $lock = Enter-RunFileLock -Path $lockPath
         $open = @(Find-OpenClaudeRecord -RunsDirectory $runsDirectory -DispatchSlug $order.dispatch_slug -Executor $ExecutorId)
         if ($open.Count -gt 0) {
-            throw (New-RunError -Code 'ClaudeRunAlreadyStarted' -Message ('同一派遣與執行者已有未結束的紀錄：' + $open[0].Path + '。先對該次執行 -Action End，再重新 Start。') -ExitCode 2)
+            $openState = if ($null -eq $open[0].State) { '無法讀取' } else { [string]$open[0].State }
+            $guidance = if ($openState -ceq 'pending') { 'Claude Code 主行程已不存在，該次執行結果不明；先對該次執行 -Action End 收尾，再重新 Start。' } else { '先對該次執行 -Action End，再重新 Start。' }
+            throw (New-RunError -Code 'ClaudeRunAlreadyStarted' -Message ('同一派遣與執行者已有未結束的紀錄：' + $open[0].Path + '（狀態：' + $openState + '）。' + $guidance) -ExitCode 2)
         }
         $runId = $null
         for ($attempt = 0; $attempt -lt 5 -and $null -eq $runId; $attempt++) {
@@ -244,6 +266,7 @@ try {
             turn_end_grace_seconds = $null
             ended_utc = $null
             duration_seconds = $null
+            processes = $processesRecord
             source_state_start = $sourceStart
             source_state_end = $null
             source_changed = $null
@@ -274,6 +297,9 @@ try {
             $record['worktree_inventory'] = [ordered]@{ path = $null; sha256 = $null; bytes = $null; head = $null; sha256_end = $null; error = $inventoryError }
             $startOutput['worktree_inventory_error'] = $inventoryError
         }
+        if ($null -eq $hostSearch.Identity) {
+            [Console]::Error.WriteLine('[claude-run-record] 找不到 Claude Code 主行程（' + $hostSearch.Error + '），紀錄不含存活依據，讀取端沿用時限判定。')
+        }
         Write-RunJsonAtomic -Path $recordPath -InputObject $record -Depth 8
         $lock.Dispose()
         $lock = $null
@@ -290,6 +316,10 @@ try {
     if ($open.Count -gt 1 -or $null -eq $open[0].Record) { throw (New-RunError -Code 'ClaudeRunAmbiguous' -Message ('未結束的紀錄不只一份或無法讀取，請人工處理：' + (($open | ForEach-Object { $_.Path }) -join '；')) -ExitCode 2) }
     $recordPath = $open[0].Path
     $record = $open[0].Record
+    # 待判定的紀錄（Claude Code 主行程已不存在）允許由不同的 Claude Code 行程收尾；End 不核對 processes，結果依目前的報告與來源狀態判定。
+    if ([string]$open[0].State -ceq 'pending') {
+        [Console]::Error.WriteLine('[claude-run-record] 這份紀錄的 Claude Code 主行程已不存在，依目前的報告與來源狀態判定結果。')
+    }
     if (-not (Test-StartBaseline -Record $record)) { throw (New-RunError -Code 'ClaudeRunRecordIncomplete' -Message ('未結束的紀錄缺少 Start 基準欄位，無法核對，請人工處理：' + $recordPath) -ExitCode 2) }
     $endedAt = [DateTime]::UtcNow
 

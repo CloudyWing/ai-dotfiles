@@ -9,6 +9,7 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $recordScript = Join-Path $scriptsRoot 'Write-ClaudeRunRecord.ps1'
 $costScript = Join-Path $scriptsRoot 'Get-LineCost.ps1'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
+. (Join-Path $scriptsRoot 'codex-run\15-liveness.ps1')
 
 function Invoke-Concurrent {
     [CmdletBinding()]
@@ -880,6 +881,135 @@ try {
         }
         Assert-True ($null -eq $end.Json.PSObject.Properties['mcp_tool_calls']) '審查的 End 輸出不應含 mcp_tool_calls'
         Assert-True ([IO.File]::Exists((Join-Path $callRoot 'agent-a\r1.json'))) '審查不應刪除呼叫紀錄檔'
+    }
+
+    # ---------- 存活依據：Start 記錄宿主行程，宿主消失時紀錄判為待判定 ----------
+    $missingHostMessage = '找不到 Claude Code 主行程'
+    Test-Case 'CR-HOST-RECORD Start 以 -HostProcessName pwsh 記下外層 pwsh 為 owner，child 為 null，找得到宿主時不誤報' {
+        Remove-Runs
+        $start = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'pwsh')
+        Assert-Equal 0 $start.Code $start.Stderr
+        Assert-True (-not $start.Stderr.Contains($missingHostMessage)) ('找到宿主時不得出現警告：' + $start.Stderr)
+        $record = Get-Content -LiteralPath $start.Json.record_path -Raw | ConvertFrom-Json
+        Assert-Equal ([Environment]::MachineName) $record.processes.machine
+        Assert-Equal 'claude-host' $record.processes.owner.role
+        Assert-Equal $PID $record.processes.owner.pid
+        Assert-Equal 'pwsh' $record.processes.owner.name
+        Assert-Equal ((Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture)) ([DateTime]$record.processes.owner.start_utc).ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+        Assert-True ($null -eq $record.processes.child)
+        Assert-True ($null -eq $record.processes.capture_error)
+        $state = Get-RunRecordState -Result $record.result -Processes $record.processes -StartedUtc ([DateTime]$record.started_utc) -NowUtc ([DateTime]::UtcNow)
+        Assert-Equal 'running' $state.State
+        Assert-Equal 'alive' $state.OwnerLiveness
+        # End 後紀錄沿用 processes，結果寫入後狀態為 ended。
+        Write-TestUtf8 -Path $start.Json.report_path -Text $validReport
+        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $order, '-ExecutorId', 'sonnet')
+        Assert-Equal 0 $end.Code $end.Stderr
+        Assert-True (-not $end.Stderr.Contains('主行程已不存在')) '宿主存活時 End 不得輸出待判定提示'
+        $final = Get-Content -LiteralPath $start.Json.record_path -Raw | ConvertFrom-Json
+        Assert-Equal $PID $final.processes.owner.pid
+        Assert-Equal 'ended' (Get-RunRecordState -Result $final.result -Processes $final.processes).State
+    }
+    Test-Case 'CR-HOST-MISSING 找不到宿主時 Start 結束碼 0，owner 為 null，capture_error 非空，stderr 警告' {
+        Remove-Runs
+        $start = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'no-such-host')
+        Assert-Equal 0 $start.Code $start.Stderr
+        Assert-True ($start.Stderr.Contains($missingHostMessage)) ('stderr 應含警告：' + $start.Stderr)
+        $record = Get-Content -LiteralPath $start.Json.record_path -Raw | ConvertFrom-Json
+        Assert-True ($null -eq $record.processes.owner)
+        Assert-True (-not [string]::IsNullOrWhiteSpace([string]$record.processes.capture_error))
+        Assert-Equal ([Environment]::MachineName) $record.processes.machine
+        # 沒有存活依據時沿用時限判定：未結束，Start 仍被拒絕。
+        $state = Get-RunRecordState -Result $record.result -Processes $record.processes -StartedUtc ([DateTime]$record.started_utc) -NowUtc ([DateTime]::UtcNow)
+        Assert-Equal 'running' $state.State
+        Assert-Equal 'unknown' $state.OwnerLiveness
+        $second = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'no-such-host')
+        Assert-Equal 2 $second.Code
+        Assert-True ($second.Stderr -like '*ClaudeRunAlreadyStarted*')
+        Assert-True ($second.Stderr.Contains('狀態：running')) $second.Stderr
+        Assert-True (-not $second.Stderr.Contains('主行程已不存在'))
+    }
+    Test-Case 'CR-HOST-INVALID-NAME -HostProcessName 含不允許的字元時被參數驗證拒絕' {
+        Remove-Runs
+        $bad = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'a b;c')
+        Assert-True ($bad.Code -ne 0)
+        Assert-Equal 0 @(Get-Records).Count
+    }
+    Test-Case 'CR-HOST-KILL 宿主被強制終止後紀錄為待判定：Start 附狀態拒絕，End 收尾（report-missing），之後可重新 Start' {
+        Remove-Runs
+        $outerOut = Join-Path (Get-TestTempRoot) ('cr-host-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $inner = "& pwsh -NoProfile -File '$recordScript' -Action Start -DispatchFile '$order' -ExecutorId sonnet -HostProcessName pwsh; Start-Sleep 300"
+        $outer = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-Command', $inner) -PassThru -WindowStyle Hidden -RedirectStandardOutput $outerOut -RedirectStandardError ($outerOut + '.err')
+        try {
+            $record = $null
+            $deadline = [DateTime]::UtcNow.AddSeconds(60)
+            while ([DateTime]::UtcNow -lt $deadline -and $null -eq $record) {
+                foreach ($file in @(Get-Records)) {
+                    try {
+                        $candidate = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json
+                        if ($null -ne $candidate.processes -and $null -ne $candidate.processes.owner) { $record = $candidate }
+                    }
+                    catch { $null = $_ }
+                }
+                if ($null -eq $record) { Start-Sleep -Milliseconds 200 }
+            }
+            Assert-True ($null -ne $record) 'Start 沒有在 60 秒內寫出含 owner 的紀錄'
+            Assert-Equal $outer.Id $record.processes.owner.pid 'owner 是外層 pwsh'
+            Assert-Equal 'running' (Get-RunRecordState -Result $record.result -Processes $record.processes).State
+            Write-Host ('  宿主終止前 processes=' + (ConvertTo-Json -InputObject $record.processes -Compress -Depth 5))
+        }
+        finally {
+            try { $outer.Kill($true) } catch { $null = $_ }
+            $null = $outer.WaitForExit(10000)
+            foreach ($path in @($outerOut, ($outerOut + '.err'))) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) } }
+        }
+        $afterKill = Get-Content -LiteralPath (Get-Records)[0].FullName -Raw | ConvertFrom-Json
+        Assert-True ($null -eq $afterKill.result) '強制終止後 result 仍為 null'
+        $state = Get-RunRecordState -Result $afterKill.result -Processes $afterKill.processes -StartedUtc ([DateTime]$afterKill.started_utc) -NowUtc ([DateTime]::UtcNow)
+        Assert-Equal 'pending' $state.State
+        Assert-Equal 'gone' $state.OwnerLiveness
+        Write-Host ('  宿主終止後 State=' + $state.State + ' OwnerLiveness=' + $state.OwnerLiveness)
+
+        $second = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'pwsh')
+        Assert-Equal 2 $second.Code
+        Assert-True ($second.Stderr -like '*ClaudeRunAlreadyStarted*')
+        Assert-True ($second.Stderr.Contains('狀態：pending')) $second.Stderr
+        Assert-True ($second.Stderr.Contains('先對該次執行 -Action End')) $second.Stderr
+        Assert-True (-not $second.Stderr.Contains($missingHostMessage))
+        Assert-Equal 1 @(Get-Records).Count
+
+        $end = Invoke-Script $recordScript @('-Action', 'End', '-DispatchFile', $order, '-ExecutorId', 'sonnet')
+        Assert-Equal 1 $end.Code $end.Stderr
+        Assert-Equal 'failed' $end.Json.result
+        Assert-Equal 'report-missing' $end.Json.failure_reason
+        Assert-True ($end.Stderr.Contains('主行程已不存在')) $end.Stderr
+        $ended = Get-Content -LiteralPath (Get-Records)[0].FullName -Raw | ConvertFrom-Json
+        Assert-Equal 'ended' (Get-RunRecordState -Result $ended.result -Processes $ended.processes).State
+
+        $third = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'pwsh')
+        Assert-Equal 0 $third.Code $third.Stderr
+        Assert-Equal 2 @(Get-Records).Count
+    }
+    Test-Case 'CR-LEGACY-OPEN 沒有 processes 的未結束紀錄（舊版本寫出）仍使 Start 以結束碼 2 拒絕，狀態為 running；讀不懂的紀錄同樣拒絕' {
+        Remove-Runs
+        $runsDirectory = Join-Path $reportRoot 'runs'
+        $null = New-Item -ItemType Directory -Path $runsDirectory -Force
+        $legacy = [ordered]@{
+            schema = 'ai-agents.claude-run-record.v1'; executor_platform = 'claude'; executor_id = 'sonnet'; run_key = 'review-p1-sonnet-legacy'; dispatch_slug = 'review-p1'
+            started_utc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o'); ended_utc = $null; result = $null
+        }
+        $legacyPath = Join-Path $runsDirectory 'review-p1-sonnet-legacy.record.json'
+        Write-TestUtf8 -Path $legacyPath -Text (ConvertTo-Json -InputObject $legacy -Depth 4)
+        $start = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'pwsh')
+        Assert-Equal 2 $start.Code
+        Assert-True ($start.Stderr -like '*ClaudeRunAlreadyStarted*')
+        Assert-True ($start.Stderr.Contains('狀態：running')) $start.Stderr
+        Assert-Equal 1 @(Get-Records).Count
+        Remove-Item -LiteralPath $legacyPath -Force
+        Write-TestUtf8 -Path (Join-Path $runsDirectory 'review-p1-sonnet-broken.record.json') -Text '{ not json'
+        $broken = Invoke-Script $recordScript @('-Action', 'Start', '-DispatchFile', $order, '-ExecutorId', 'sonnet', '-HostProcessName', 'pwsh')
+        Assert-Equal 2 $broken.Code
+        Assert-True ($broken.Stderr -like '*ClaudeRunAlreadyStarted*')
     }
 }
 finally {

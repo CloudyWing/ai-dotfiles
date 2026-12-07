@@ -578,6 +578,149 @@ exit 0
     $clashCodexItem = @($clashBoth.accounts | Where-Object { $_.Platform -eq 'codex' })
     $clashAgyItem = @($clashBoth.accounts | Where-Object { $_.Platform -eq 'antigravity' })
     Test-Case D30 { $clashCodexItem.Count -eq 1 -and $clashAgyItem.Count -eq 1 -and $clashCodexItem[0].LastResult -eq 'failed' -and $clashCodexItem[0].LastFailureReason -eq 'timeout' -and $clashAgyItem[0].LastResult -eq 'success' -and $null -eq $clashAgyItem[0].LastFailureReason -and @($clashBoth.runs | Where-Object { $_.RunKey -eq 'agy-real' })[0].ExecutorPlatform -eq 'antigravity' }
+    # 派工程式中斷後的待判定（pending）：存活判定取自紀錄的 processes，時限推導取自 -NowUtc；使用獨立 fixture 根目錄與獨立的彙整呼叫。
+    . (Join-Path $PSScriptRoot '..\codex-run\15-liveness.ps1')
+    $pendProcs = New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'
+    function Start-PendProcess {
+        $process = Start-Process -FilePath $hostPath -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 300') -PassThru -WindowStyle Hidden
+        $pendProcs.Add($process)
+        $identity = $null
+        for ($attempt = 0; $attempt -lt 50 -and $null -eq $identity; $attempt++) {
+            $identity = Get-RunProcessIdentity -ProcessId $process.Id
+            if ($null -eq $identity) { Start-Sleep -Milliseconds 100 }
+        }
+        if ($null -eq $identity) { throw '測試行程取不到識別' }
+        return [pscustomobject]@{ Process = $process; Identity = $identity }
+    }
+    function Stop-PendProcess {
+        param([Parameter(Mandatory)][System.Diagnostics.Process]$Process)
+        try { $Process.Kill($true) } catch { $null = $_ }
+        $null = $Process.WaitForExit(10000)
+    }
+    function New-PendProcesses {
+        param([object]$Owner, [object]$Child = $null, [string]$Machine = [Environment]::MachineName)
+        return @{ machine = $Machine; owner = $Owner; child = $Child; capture_error = $null }
+    }
+    function New-PendOwner {
+        param([Parameter(Mandatory)][object]$Identity, [string]$StartUtc = $null)
+        $value = if ([string]::IsNullOrEmpty($StartUtc)) { $Identity['start_utc'] } else { $StartUtc }
+        return @{ role = 'entry'; pid = $Identity['pid']; name = $Identity['name']; start_utc = $value }
+    }
+    function New-PendChild {
+        param([Parameter(Mandatory)][object]$Identity)
+        return @{ pid = $Identity['pid']; name = $Identity['name']; start_utc = $Identity['start_utc'] }
+    }
+    try {
+        $deadOwner = Start-PendProcess
+        $deadChild = Start-PendProcess
+        $liveOwner = Start-PendProcess
+        $liveChild = Start-PendProcess
+        $shiftedOwner = Start-PendProcess
+        Stop-PendProcess -Process $deadOwner.Process
+        Stop-PendProcess -Process $deadChild.Process
+        $shiftedStart = ([DateTime]::Parse($shiftedOwner.Identity['start_utc'], [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)).AddHours(-1).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+        $pendRoot = Join-Path $tempRoot 'dispatch-pend'
+        $recent = $dispatchNow.AddMinutes(-5)
+        $old = $dispatchNow.AddDays(-3)
+        $startedRecent = '2026-11-16T11:55:00.0000000Z'
+        $startedOld = '2026-11-13T12:00:00.0000000Z'
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-1' -Fields @{ started_utc = $startedRecent; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity)) } -RecordUtc $recent
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-2' -Fields @{ started_utc = $startedOld; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $liveChild.Identity)) } -RecordUtc $old
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-3' -Fields @{ started_utc = $startedOld; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $deadChild.Identity)) } -RecordUtc $old
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-4' -Fields @{ started_utc = $startedRecent; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $shiftedOwner.Identity -StartUtc $shiftedStart)) } -RecordUtc $recent
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-5a' -Fields @{ started_utc = $startedRecent; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $liveOwner.Identity)) } -RecordUtc $recent
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-5b' -Fields @{ started_utc = '2026-11-16T10:00:00.0000000Z'; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $liveOwner.Identity)) } -RecordUtc $dispatchNow.AddMinutes(-110)
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-6' -Fields @{ started_utc = $startedRecent; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Machine 'OTHER-PC-NOT-THIS-ONE') } -RecordUtc $recent
+        New-RunFixture -Root $pendRoot -Line 'line-pend' -RunKey 'pend-9' -Fields @{ started_utc = $startedRecent; ended_utc = '2026-11-16T11:58:00.0000000Z'; result = 'success'; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $liveChild.Identity)) } -RecordUtc $recent
+        $pend = Get-DispatchSummary -Roots @($pendRoot) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow
+        $pendKey = @{}
+        foreach ($item in @($pend.runs)) { $pendKey[$item.RunKey] = $item }
+        Test-Case D-PEND-1 { $pendKey['pend-1'].State -ceq 'pending' -and $pendKey['pend-1'].OwnerLiveness -ceq 'gone' -and $null -eq $pendKey['pend-1'].ChildLiveness -and $pendKey['pend-1'].OwnerRole -ceq 'entry' -and $pendKey['pend-1'].OwnerPid -eq $deadOwner.Process.Id -and $null -eq $pendKey['pend-1'].ChildPid }
+        Test-Case D-PEND-2 { $pendKey['pend-2'].State -ceq 'pending' -and $pendKey['pend-2'].OwnerLiveness -ceq 'gone' -and $pendKey['pend-2'].ChildLiveness -ceq 'alive' -and $pendKey['pend-2'].ChildPid -eq $liveChild.Process.Id }
+        Test-Case D-PEND-3 { -not $pendKey.ContainsKey('pend-3') }
+        Test-Case D-PEND-4 { $pendKey['pend-4'].State -ceq 'pending' -and $pendKey['pend-4'].OwnerLiveness -ceq 'gone' }
+        Test-Case D-PEND-5 { $pendKey['pend-5a'].State -ceq 'running' -and $pendKey['pend-5a'].OwnerLiveness -ceq 'alive' -and $null -eq $pendKey['pend-5a'].ChildLiveness -and $pendKey['pend-5b'].State -ceq 'overdue' -and $pendKey['pend-5b'].OwnerLiveness -ceq 'alive' }
+        Test-Case D-PEND-6 { $pendKey['pend-6'].State -ceq 'running' -and $pendKey['pend-6'].OwnerLiveness -ceq 'unknown' }
+        Test-Case D-PEND-9 { $pendKey['pend-9'].State -ceq 'ended' -and $null -eq $pendKey['pend-9'].OwnerLiveness -and $null -eq $pendKey['pend-9'].ChildLiveness -and $null -eq $pendKey['pend-9'].OwnerRole -and $null -eq $pendKey['pend-9'].OwnerPid -and $null -eq $pendKey['pend-9'].ChildPid }
+
+        # 筆數上限之外：超過 24 小時而子行程仍在執行的紀錄照常讀取；子行程已結束或沒有子行程者不列出。
+        $limitRoot = Join-Path $tempRoot 'dispatch-pend-limit'
+        New-RunFixture -Root $limitRoot -Line 'line-limit' -RunKey 'limit-ended' -Fields @{ started_utc = $startedRecent; ended_utc = '2026-11-16T11:58:00.0000000Z'; result = 'success' } -RecordUtc $recent
+        New-RunFixture -Root $limitRoot -Line 'line-limit' -RunKey 'limit-child-alive' -Fields @{ started_utc = $startedOld; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $liveChild.Identity)) } -RecordUtc $old
+        New-RunFixture -Root $limitRoot -Line 'line-limit' -RunKey 'limit-child-gone' -Fields @{ started_utc = $startedOld; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $deadChild.Identity)) } -RecordUtc $old.AddMinutes(-1)
+        New-RunFixture -Root $limitRoot -Line 'line-limit' -RunKey 'limit-no-child' -Fields @{ started_utc = $startedOld; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity)) } -RecordUtc $old.AddMinutes(-2)
+        $limited = Get-DispatchSummary -Roots @($limitRoot) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow -ReadLimit 1
+        $limitedKey = @{}
+        foreach ($item in @($limited.runs)) { $limitedKey[$item.RunKey] = $item }
+        Test-Case D-PEND-13 { $limitedKey['limit-child-alive'].State -ceq 'pending' -and $limitedKey['limit-child-alive'].ChildLiveness -ceq 'alive' -and -not $limitedKey.ContainsKey('limit-child-gone') -and -not $limitedKey.ContainsKey('limit-no-child') -and $limitedKey['limit-ended'].State -ceq 'ended' }
+
+        # 競態：判為待判定之前，入口寫入結果時改判已結束。
+        $raceRoot = Join-Path $tempRoot 'dispatch-pend-race'
+        New-RunFixture -Root $raceRoot -Line 'line-race' -RunKey 'pend-race' -Fields @{ started_utc = $startedRecent; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity)) } -RecordUtc $recent
+        $racePath = Join-Path $raceRoot '.local\ai-sessions\report\line-race\runs\pend-race.record.json'
+        $script:raceOriginal = ${function:Get-RunProcessSnapshot}
+        $script:raceCalls = 0
+        $script:racePath = $racePath
+        function Get-RunProcessSnapshot {
+            param([Parameter(Mandatory)][int]$ProcessId)
+            if ($script:raceCalls -eq 0) {
+                $script:raceCalls++
+                $current = [IO.File]::ReadAllText($script:racePath)
+                [IO.File]::WriteAllText($script:racePath, [regex]::Replace($current, '"result"\s*:\s*null', '"result": "success"'), $noBom)
+            }
+            return (& $script:raceOriginal -ProcessId $ProcessId)
+        }
+        $race = Get-DispatchSummary -Roots @($raceRoot) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow
+        Set-Item -Path function:Get-RunProcessSnapshot -Value $script:raceOriginal
+        Test-Case D-PEND-7 { $script:raceCalls -eq 1 -and @($race.runs).Count -eq 1 -and $race.runs[0].State -ceq 'ended' -and $race.runs[0].Result -ceq 'success' -and $null -eq $race.runs[0].OwnerLiveness }
+
+        # 同名紀錄在兩個根目錄：已結束者優先。
+        $dupA = Join-Path $tempRoot 'dispatch-pend-dup-a'
+        $dupB = Join-Path $tempRoot 'dispatch-pend-dup-b'
+        New-RunFixture -Root $dupA -Line 'line-dup' -RunKey 'pend-dup' -Fields @{ started_utc = $startedRecent; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity)) } -RecordUtc $recent
+        New-RunFixture -Root $dupB -Line 'line-dup' -RunKey 'pend-dup' -Fields @{ started_utc = $startedRecent; ended_utc = '2026-11-16T11:58:00.0000000Z'; result = 'success' } -RecordUtc $dispatchNow.AddMinutes(-4)
+        $dup = Get-DispatchSummary -Roots @($dupA, $dupB) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow
+        Test-Case D-PEND-8 { @($dup.runs).Count -eq 1 -and $dup.runs[0].State -ceq 'ended' -and $dup.runs[0].WorkRoot -eq $dupB }
+
+        # 文字模式與 JSON 輸出使用實際時間，fixture 的時間以現在為準。
+        $liveRoot = Join-Path $tempRoot 'dispatch-pend-live'
+        $liveNow = [DateTime]::UtcNow
+        $liveStarted = $liveNow.AddMinutes(-5).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+        New-RunFixture -Root $liveRoot -Line 'line-live-gone' -RunKey 'live-gone' -Fields @{ started_utc = $liveStarted; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity)) } -RecordUtc $liveNow.AddMinutes(-1)
+        New-RunFixture -Root $liveRoot -Line 'line-live-child' -RunKey 'live-child' -Fields @{ started_utc = $liveStarted; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $liveChild.Identity)) } -RecordUtc $liveNow.AddMinutes(-1)
+        $liveText = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $liveRoot -MachineConfigPath $dispatchMachine -SkipQuota
+        $liveTextCode = $LASTEXITCODE
+        $liveTextLines = @($liveText | ForEach-Object { [string]$_ })
+        Test-Case D-PEND-10 {
+            $goneLine = @($liveTextLines | Where-Object { $_ -match 'line-live-gone' })
+            $childLine = @($liveTextLines | Where-Object { $_ -match 'line-live-child' })
+            $liveTextCode -eq 0 -and $goneLine.Count -eq 1 -and $goneLine[0] -match '\bpending\b' -and $goneLine[0] -match 'owner-gone' -and $childLine.Count -eq 1 -and $childLine[0] -match '\bpending\b' -and $childLine[0] -match 'child-alive'
+        }
+        $liveRaw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $liveRoot -MachineConfigPath $dispatchMachine -SkipQuota -AsJson
+        $liveJsonCode = $LASTEXITCODE
+        $liveJson = ($liveRaw -join "`n") | ConvertFrom-Json
+        $liveByKey = @{}
+        foreach ($item in @($liveJson.dispatch.runs)) { $liveByKey[$item.RunKey] = $item }
+        Test-Case D-PEND-12 { $liveJsonCode -eq 0 -and ($liveRaw -join '') -notmatch '[^\u0000-\u007f]' -and $liveByKey['live-gone'].State -eq 'pending' -and $liveByKey['live-gone'].OwnerLiveness -eq 'gone' -and $null -eq $liveByKey['live-gone'].ChildLiveness -and $liveByKey['live-child'].ChildLiveness -eq 'alive' -and $liveByKey['live-child'].ChildPid -eq $liveChild.Process.Id -and $liveByKey['live-child'].OwnerRole -eq 'entry' }
+
+        # 文字預篩依賴 Write-RunJsonAtomic 輸出的 "result": null 形式。
+        $openPath = Join-Path $tempRoot 'open-check\open.record.json'
+        $donePath = Join-Path $tempRoot 'open-check\done.record.json'
+        & {
+            . (Join-Path $PSScriptRoot '..\codex-run\00-common.ps1')
+            Write-RunJsonAtomic -Path $openPath -InputObject ([ordered]@{ run_key = 'open'; started_utc = $startedRecent; ended_utc = $null; result = $null; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity)) })
+            Write-RunJsonAtomic -Path $donePath -InputObject ([ordered]@{ run_key = 'done'; started_utc = $startedRecent; ended_utc = $startedRecent; result = 'success'; processes = $null })
+        }
+        $childPath = Join-Path $tempRoot 'open-check\child.record.json'
+        & {
+            . (Join-Path $PSScriptRoot '..\codex-run\00-common.ps1')
+            Write-RunJsonAtomic -Path $childPath -InputObject ([ordered]@{ run_key = 'child'; started_utc = $startedRecent; ended_utc = $null; result = $null; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $deadChild.Identity)) })
+        }
+        Test-Case D-PEND-11 { (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $openPath) })) -eq $true -and (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $donePath) })) -eq $false -and (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $openPath) }) -RequireChild) -eq $false -and (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $childPath) }) -RequireChild) -eq $true }
+    }
+    finally {
+        foreach ($process in $pendProcs) { Stop-PendProcess -Process $process }
+    }
     Test-Case C31 { $script:failed -eq 0 }
 }
 catch {

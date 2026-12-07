@@ -11,6 +11,7 @@ $moduleRoot = Join-Path $scriptsRoot 'codex-run'
 $entryPath = Join-Path $scriptsRoot 'Invoke-CodexRun.ps1'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 . (Join-Path $moduleRoot '00-common.ps1')
+. (Join-Path $moduleRoot '15-liveness.ps1')
 $fakeCodexText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'codex-run-fixtures\fake-codex.ps1'))
 $hostPath = [Environment]::ProcessPath
 $savedScenarioDir = [Environment]::GetEnvironmentVariable('FAKE_CODEX_SCENARIO_DIR')
@@ -683,6 +684,106 @@ try {
         Assert-Equal ([int]$draft.timeout_seconds) ([int]$record.timeout_seconds)
         Assert-Equal 'recorded' $record.usage.status
         Assert-True (-not [string]::IsNullOrWhiteSpace([string]$record.ended_utc)) 'ended_utc 應已寫入'
+    }
+    Test-Case 'E2E-PROCESSES 一般成功執行：最終紀錄記有入口 owner（entry、pwsh、啟動時間不晚於 started_utc）與子行程 child（假 codex 的 cmd 殼）' {
+        $record = Get-Record -Path $run1.Document.final.record_path
+        Assert-Equal ([Environment]::MachineName) $record.processes.machine
+        Assert-Equal 'entry' $record.processes.owner.role
+        Assert-Equal 'pwsh' $record.processes.owner.name
+        Assert-True ([int]$record.processes.owner.pid -gt 0) 'owner.pid'
+        Assert-True (([DateTime]$record.processes.owner.start_utc) -le ([DateTime]$record.started_utc)) 'owner.start_utc 不得晚於 started_utc'
+        Assert-True ($null -ne $record.processes.child) 'child 應已由回呼補記'
+        Assert-Equal 'cmd' $record.processes.child.name
+        Assert-True ([int]$record.processes.child.pid -gt 0 -and [int]$record.processes.child.pid -ne [int]$record.processes.owner.pid) 'child.pid'
+        Assert-True ($null -eq $record.processes.capture_error)
+        Assert-Equal 'ended' (Get-RunRecordState -Result $record.result -Processes $record.processes).State
+        $draft = Get-Record -Path (Join-Path $e1.Scenarios 'record-draft-acct-a.json')
+        Assert-Equal 'entry' $draft.processes.owner.role '初稿就記有入口 owner'
+        Assert-Equal $record.processes.owner.pid $draft.processes.owner.pid
+    }
+    Test-Case 'E2E-KILL-ENTRY 入口被強制終止：result 仍為 null，子行程仍存活時為待判定（owner gone、child alive），子行程也結束後仍為待判定（child gone）' {
+        $eKill = New-EntryEnvironment -Name 'kill-entry'
+        Set-Scenario -Environment $eKill -Account 'acct-a' -Scenario @{ events = @([ordered]@{ type = 'turn.started' }, [ordered]@{ type = 'item.started'; item = [ordered]@{ type = 'command_execution' } }); exit_code = 0; hang_seconds = 120 }
+        $orderKill = New-OrderFile -Environment $eKill
+        [Environment]::SetEnvironmentVariable('FAKE_CODEX_SCENARIO_DIR', $eKill.Scenarios)
+        $outPath = Join-Path $eKill.Base 'entry-out.txt'
+        $entryArguments = @('-NoProfile', '-File', $entryPath, '-DispatchFile', $orderKill, '-CodexPath', $eKill.Codex, '-MachineConfigPath', $eKill.Machine, '-SkipProfileCheck')
+        $entry = Start-Process -FilePath $hostPath -ArgumentList $entryArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $outPath -RedirectStandardError ($outPath + '.err')
+        # 以 Process 物件（持有控制代碼）終止，不依 PID 終止，避免 PID 被重用時誤殺其他行程。
+        $handles = New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'
+        try {
+            $recordFile = $null
+            $record = $null
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            while ([DateTime]::UtcNow -lt $deadline -and $null -eq $record) {
+                foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $eKill.ReportRoot 'runs') -Filter '*.record.json' -File -ErrorAction SilentlyContinue)) {
+                    try {
+                        $candidate = Get-Record -Path $file.FullName
+                        if ($null -ne $candidate.processes -and $null -ne $candidate.processes.child) { $record = $candidate; $recordFile = $file.FullName }
+                    }
+                    catch { $null = $_ }
+                }
+                if ($null -eq $record) { Start-Sleep -Milliseconds 200 }
+            }
+            Assert-True ($null -ne $record) 'processes.child 沒有在 30 秒內寫入紀錄'
+            Assert-Equal $entry.Id ([int]$record.processes.owner.pid) 'owner.pid 是所啟動的入口 pwsh'
+            Assert-Equal 'cmd' $record.processes.child.name
+            $childProcess = Get-Process -Id ([int]$record.processes.child.pid) -ErrorAction SilentlyContinue
+            if ($null -ne $childProcess) { $handles.Add($childProcess) }
+            $pidFile = Join-Path $eKill.Scenarios 'pid-acct-a.txt'
+            $pidDeadline = [DateTime]::UtcNow.AddSeconds(30)
+            while ([DateTime]::UtcNow -lt $pidDeadline -and -not [IO.File]::Exists($pidFile)) { Start-Sleep -Milliseconds 200 }
+            Assert-True ([IO.File]::Exists($pidFile)) '假 codex 沒有寫出 PID 檔'
+            $fakeProcess = Get-Process -Id ([int](Get-Content -LiteralPath $pidFile -Raw)) -ErrorAction SilentlyContinue
+            if ($null -ne $fakeProcess) { $handles.Add($fakeProcess) }
+            Assert-Equal 'running' (Get-RunRecordState -Result $record.result -Processes $record.processes).State '終止前為 running'
+
+            $entry.Kill()
+            $null = $entry.WaitForExit(10000)
+            $afterKill = Get-Record -Path $recordFile
+            Assert-True ($null -eq $afterKill.result) '入口被終止後 result 仍為 null'
+            Assert-True ($null -eq $afterKill.ended_utc) '入口被終止後 ended_utc 仍為 null'
+            $state = Get-RunRecordState -Result $afterKill.result -Processes $afterKill.processes -StartedUtc ([DateTime]$afterKill.started_utc) -NowUtc ([DateTime]::UtcNow)
+            Write-Host ('  processes=' + (ConvertTo-Json -InputObject $afterKill.processes -Compress -Depth 5))
+            Write-Host ('  入口終止後 State=' + $state.State + ' OwnerLiveness=' + $state.OwnerLiveness + ' ChildLiveness=' + $state.ChildLiveness)
+            Assert-Equal 'pending' $state.State
+            Assert-Equal 'gone' $state.OwnerLiveness
+            Assert-Equal 'alive' $state.ChildLiveness
+            # 面板與 JSON 輸出的資料端 Get-LineStatus 讀同一份紀錄，State 與存活判定須一致。
+            $statusRoot = (Resolve-Path -LiteralPath (Join-Path $eKill.ReportRoot '..\..\..\..')).Path
+            $readStatus = {
+                $raw = & $hostPath -NoProfile -File (Join-Path $scriptsRoot 'Get-LineStatus.ps1') -WorkRoot $statusRoot -MachineConfigPath $eKill.Machine -SkipQuota -AsJson
+                $json = ($raw -join "`n") | ConvertFrom-Json
+                return @($json.dispatch.runs)
+            }
+            $statusRuns = & $readStatus
+            Assert-Equal 1 @($statusRuns).Count 'Get-LineStatus 應只列出該筆紀錄'
+            Write-Host ('  Get-LineStatus State=' + $statusRuns[0].State + ' OwnerLiveness=' + $statusRuns[0].OwnerLiveness + ' ChildLiveness=' + $statusRuns[0].ChildLiveness)
+            Assert-Equal 'pending' $statusRuns[0].State
+            Assert-Equal 'gone' $statusRuns[0].OwnerLiveness
+            Assert-Equal 'alive' $statusRuns[0].ChildLiveness
+
+            foreach ($handle in $handles) { try { $handle.Kill() } catch { $null = $_ } }
+            $childGone = $false
+            for ($i = 0; $i -lt 40 -and -not $childGone; $i++) {
+                $childGone = ((Test-RunProcessAlive -Identity $afterKill.processes.child) -ceq 'gone')
+                if (-not $childGone) { Start-Sleep -Milliseconds 250 }
+            }
+            Assert-True $childGone '子行程應已結束'
+            $stateAfterChild = Get-RunRecordState -Result $afterKill.result -Processes $afterKill.processes -StartedUtc ([DateTime]$afterKill.started_utc) -NowUtc ([DateTime]::UtcNow)
+            Write-Host ('  子行程終止後 State=' + $stateAfterChild.State + ' OwnerLiveness=' + $stateAfterChild.OwnerLiveness + ' ChildLiveness=' + $stateAfterChild.ChildLiveness)
+            Assert-Equal 'pending' $stateAfterChild.State
+            Assert-Equal 'gone' $stateAfterChild.ChildLiveness
+            $statusRunsAfterChild = & $readStatus
+            Assert-Equal 1 @($statusRunsAfterChild).Count 'Get-LineStatus 應只列出該筆紀錄'
+            Write-Host ('  Get-LineStatus 子行程終止後 State=' + $statusRunsAfterChild[0].State + ' OwnerLiveness=' + $statusRunsAfterChild[0].OwnerLiveness + ' ChildLiveness=' + $statusRunsAfterChild[0].ChildLiveness)
+            Assert-Equal 'pending' $statusRunsAfterChild[0].State
+            Assert-Equal 'gone' $statusRunsAfterChild[0].ChildLiveness
+        }
+        finally {
+            foreach ($handle in (@($handles.ToArray()) + @($entry))) { try { if (-not $handle.HasExited) { $handle.Kill() } } catch { $null = $_ } }
+            foreach ($path in @($outPath, ($outPath + '.err'))) { if ([IO.File]::Exists($path)) { try { [IO.File]::Delete($path) } catch { $null = $_ } } }
+        }
     }
     . (Join-Path $moduleRoot '45-profile-sync.ps1')
     function New-ProfileRoot {

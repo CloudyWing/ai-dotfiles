@@ -95,12 +95,65 @@
 
 每次嘗試的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`、`<runKey>.record.json`、`<runKey>.events.jsonl`、`<runKey>.stderr.txt`、`<runKey>.last-message.md`。
 
+## 執行紀錄的狀態
+
+執行紀錄的 `result` 是唯一持久化的完成標記，非 `null` 即已完成。其餘狀態由讀取端依紀錄的 `processes` 與時限推導，不寫回紀錄檔。Codex、Antigravity 與 Claude 三種紀錄共用同一套狀態值，判讀實作只在 `scripts/codex-run/15-liveness.ps1` 的 `Get-RunRecordState`，`scripts/Get-LineStatus.ps1` 與 `scripts/Write-ClaudeRunRecord.ps1` 都呼叫它。
+
+`processes` 記錄判定存活所需的行程識別，各欄如下。
+
+- `machine`：寫入紀錄時的電腦名稱。
+- `owner`：負責這次執行的行程。Codex 與 Antigravity 為入口本身（`role` 為 `entry`），Claude 為呼叫 `Write-ClaudeRunRecord.ps1 -Action Start` 的 Claude Code 主行程（`role` 為 `claude-host`）。取不到時為 `null`，原因在 `capture_error`。
+- `child`：入口啟動的 codex 或 agy 行程，在行程啟動後補寫。Claude 紀錄沒有這一項。
+
+每個行程記 `pid`、`name` 與啟動時間 `start_utc`。PID 相同而啟動時間相差超過 1 秒時，視為該 PID 已被其他行程重用，判為行程已不存在。
+
+| 狀態 | 判定條件（依序判定） | 處置 |
+| --- | --- | --- |
+| `invalid` | 紀錄無法解析或缺少 `started_utc` | 讀紀錄檔排除原因 |
+| `ended` | `result` 非 `null` | 進入「回收」 |
+| `pending`（待判定） | `result` 為 `null`，`owner` 已不存在，且子行程仍在執行或最後活動未超過 24 小時 | 依下方「待判定的處置」 |
+| `abandoned` | `result` 為 `null`，最後活動超過 24 小時，且不屬上一列（`owner` 已不存在而子行程仍在執行者為 `pending`） | 面板不列出；整筆重跑 |
+| `overdue` | `result` 為 `null`，`owner` 存活或無法判定，超過總時限加回合結束寬限且近期沒有事件 | 讀事件流與 stderr 判斷是否已中斷 |
+| `running` | 其餘 `result` 為 `null` 的紀錄 | 等待 |
+
+下列情形無法判定存活，狀態只依時限判為 `running`、`overdue` 或 `abandoned`，不判為 `pending`。
+
+- 紀錄沒有 `processes`（加入此欄之前的紀錄）。
+- `owner` 為 `null`。
+- `machine` 缺少，或與讀取端的電腦名稱不同。
+- 行程存在但啟動時間無法讀取。
+
+Claude 紀錄的 `owner` 是 Claude Code 主行程，只有派生的 subagent 中斷、主行程仍在時，紀錄不判為 `pending`，維持 `running` 直到超過時限成為 `overdue`。
+
+待判定的處置如下。被強制終止的執行，實際效果在終止當下不確定，一律不續行。
+
+- `ChildLiveness` 為 `alive`：入口已不存在而子行程仍在執行，可能還在改動工作樹。子行程結束前不重派，重新取得狀態直到 `ChildLiveness` 為 `gone`，再以同一份派遣檔整筆重跑。
+- Codex 與 Antigravity 的其餘 `pending`：以同一份派遣檔整筆重跑。
+- Claude 的 `pending`（`OwnerRole` 為 `claude-host`）：Claude Code 主行程已不存在。先執行 `Write-ClaudeRunRecord.ps1 -Action End` 收尾（可由其他 Claude Code Session 執行），再重新 Start 並整筆重跑。
+
+| `result` | 意義 | 寫入者 |
+| --- | --- | --- |
+| `success` | 子行程正常結束且報告可用；Claude 紀錄為收件資格成立 | Codex、Antigravity、Claude |
+| `failed` | 執行失敗或不具收件資格，原因在 `failure_reason` | Codex、Antigravity、Claude |
+| `rejected` | 服務端拒絕，原因在 `rejection_kind` | Codex、Antigravity |
+
+Antigravity 未登入時寫 `failed`（`failure_reason` 為 `unauthorized`），Codex 寫 `rejected`。
+
+取得某次執行的狀態：
+
+```powershell
+pwsh -NoProfile -File scripts\Get-LineStatus.ps1 -AsJson -SkipQuota -WorkRoot <work-root> | ConvertFrom-Json | ForEach-Object { $_.dispatch.runs } | Where-Object RunKey -eq <runKey> | Select-Object RunKey,State,OwnerLiveness,ChildLiveness
+```
+
+`<work-root>` 是派遣檔 `report_line_root` 去掉結尾 `\.local\ai-sessions\report\<lineSlug>` 後的目錄，線工作樹上的派工填線工作樹的根目錄。輸出不含 `abandoned` 與最近 10 筆以外的 `ended`。找不到該 `RunKey` 時讀紀錄檔的 `result`，非 `null` 為 `ended`；為 `null` 時屬 `abandoned`，子行程不會仍在執行，可整筆重跑。
+
 ## 等待與終止
 
 - 事件流與 stderr 在執行中即時寫入檔案，可以在執行中讀取進度。
 - 超過總時限（`-TimeoutSeconds`）時，入口終止整棵 Codex 行程樹，結果為 `failed`，`failure_reason` 為 `timeout`，執行紀錄的 `terminated_by_entry` 為 `timeout`。
 - 事件流的最後一個事件為 `turn.completed` 且最後訊息檔非空之後，Codex 行程 60 秒內仍未結束時，入口終止行程樹，執行紀錄的 `terminated_by_entry` 為 `after-turn-end`。結果依報告判定，與正常結束相同，報告存在且格式合格即為成功，不需要重跑。
 - 行程由入口終止時，執行紀錄的 `exit_code` 是終止所致的值，不作為判定依據。
+- 入口本身被強制終止時，Codex 行程不會隨之結束，紀錄沒有結果。狀態與處置見「執行紀錄的狀態」。
 
 ## 沙盒內的 git
 
@@ -205,4 +258,4 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 
 ## 重跑
 
-重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。逾時的執行已由入口終止並寫入結果，直接重跑。主 Agent 手動終止背景命令時，執行紀錄沒有結束時間，不影響下一次發動。
+重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。逾時的執行已由入口終止並寫入結果，直接重跑。主 Agent 手動終止背景命令時，入口隨之消失而 Codex 行程可能仍在執行，紀錄為 `pending`（待判定），依「執行紀錄的狀態」的處置重跑，子行程結束前不重派。

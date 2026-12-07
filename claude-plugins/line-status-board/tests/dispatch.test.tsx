@@ -642,3 +642,46 @@ test('Z2a the dispatch block renders rows, an empty state and a copy button for 
   expect(copied.length).toBe(2)
   expect(JSON.parse(copied[0]).runs[0].RunKey).toBe('k')
 })
+test('Z2a pending runs say the dispatcher stopped and what to do next', () => {
+  const pendingBase: DispatchRun = { ...base, State: 'pending', StartedUtc: '2026-11-16T11:00:00Z', OwnerRole: 'entry', OwnerPid: 4242, OwnerLiveness: 'gone', ChildPid: 9898 }
+  const childAlive = dispatchRow({ ...pendingBase, ChildLiveness: 'alive' }, now)
+  const childGone = dispatchRow({ ...pendingBase, ChildLiveness: 'gone' }, now)
+  const noChild = dispatchRow({ ...pendingBase, ChildPid: null, ChildLiveness: null }, now)
+  const claudeHost = dispatchRow({ ...pendingBase, OwnerRole: 'claude-host', ChildPid: null, ChildLiveness: null }, now)
+  const claudeHostChildAlive = dispatchRow({ ...pendingBase, OwnerRole: 'claude-host', ChildLiveness: 'alive' }, now)
+  expect([childAlive.name, childAlive.tag, childAlive.right, childAlive.dot, segmentsText(childAlive.detail), childAlive.detail?.[0].tone]).toEqual(['line-a · 審查', 'acct-a', '1 小時前開始', 'warning', '待判定：派工程式已中斷，子行程仍在執行，暫勿重派', 'attention'])
+  expect([childGone.dot, segmentsText(childGone.detail)]).toEqual(['warning', '待判定：派工程式已中斷，結果不明，需整筆重跑'])
+  expect([noChild.dot, segmentsText(noChild.detail)]).toEqual(['warning', '待判定：派工程式已中斷，結果不明，需整筆重跑'])
+  expect([claudeHost.dot, segmentsText(claudeHost.detail)]).toEqual(['warning', '待判定：Claude Code 已結束，結果不明，需收尾後重跑'])
+  expect(segmentsText(claudeHostChildAlive.detail)).toBe('待判定：派工程式已中斷，子行程仍在執行，暫勿重派')
+  for (const item of [childAlive, childGone, noChild, claudeHost, claudeHostChildAlive]) {
+    expect(item.name).not.toMatch(/紀錄無法讀取/)
+    expect(JSON.stringify(item)).not.toMatch(/RunKey|\\\\|C:|4242|9898|usage-limit|timeout|scan|test|review/)
+  }
+})
+test('Z2a an unknown State still lands in the unreadable row', () => {
+  const weird = dispatchRow({ RunKey: 'x', LineSlug: 'line-weird', State: 'weird', OwnerLiveness: 'gone', RecordUpdatedUtc: '2026-11-16T11:00:00Z' }, now)
+  expect([weird.name, weird.dot, weird.tone, weird.right]).toEqual(['line-weird · 紀錄無法讀取', 'error', 'error', '1 小時前'])
+})
+test('Z2a dispatch block keeps pending runs with the active ones', () => {
+  const ended = Array.from({ length: 6 }, (_, i): DispatchRun => ({ ...base, RunKey: `e${i}`, LineSlug: `ended-${i}`, Result: 'success', EndedUtc: '2026-11-16T11:00:00Z' }))
+  const pending: DispatchRun = { ...base, RunKey: 'p', LineSlug: 'pending-1', State: 'pending', StartedUtc: '2026-11-16T10:00:00Z', OwnerRole: 'entry', OwnerLiveness: 'gone', ChildLiveness: null }
+  const result = dispatchBlock(dispatch([...ended, pending]), now)
+  expect(result.rows.length).toBe(1 + DISPATCH_ENDED_LIMIT)
+  expect(result.rows[0].name).toBe('pending-1 · 審查')
+  expect(result.rows.filter(item => item.name === 'pending-1 · 審查').length).toBe(1)
+  const crowded = dispatchBlock(dispatch([{ ...base, RunKey: 'r', LineSlug: 'running-1', State: 'running', StartedUtc: '2026-11-16T11:00:00Z' }, pending, ...ended]), now)
+  expect(crowded.rows.slice(0, 2).map(item => item.name)).toEqual(['running-1 · 審查', 'pending-1 · 審查'])
+})
+test('Z2a parseDispatch accepts the process fields and an older script output without them', () => {
+  const parsed = parseDispatch({ runs: [
+    { RunKey: 'old', LineSlug: 'line-a', State: 'running' },
+    { RunKey: 'new', LineSlug: 'line-a', State: 'pending', OwnerRole: 'entry', OwnerPid: 4242, OwnerLiveness: 'gone', ChildPid: 9898, ChildLiveness: 'alive' },
+    { RunKey: 'nulls', LineSlug: 'line-a', State: 'pending', OwnerRole: null, OwnerPid: null, OwnerLiveness: null, ChildPid: null, ChildLiveness: null },
+    { RunKey: 'bad-pid', LineSlug: 'line-a', State: 'pending', OwnerPid: '4242' },
+    { RunKey: 'bad-child-pid', LineSlug: 'line-a', State: 'pending', ChildPid: {} },
+    { RunKey: 'bad-liveness', LineSlug: 'line-a', State: 'pending', ChildLiveness: 1 },
+  ], accounts: [] })
+  expect(parsed?.runs.map(run => run.RunKey)).toEqual(['old', 'new', 'nulls'])
+  expect(parsed?.runs[1].ChildLiveness).toBe('alive')
+})

@@ -72,7 +72,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 | `demo-empty`、`demo-path-invalid`、`demo-locked` | `design` 沒有 Demo 檔、路徑或大小不合格，或目的地正被另一次執行寫入 | 前兩者修正 `## 任務` 後重跑；`demo-locked` 等另一次執行結束後重跑 |
 | `image-missing`、`image-copy-failed` | `generate` 沒有取得影像，常見於影像模型暫時沒有容量 | 重跑；連續發生時依「健康記錄與改派」改派 |
 
-每次執行的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`（含報告、`agy-settings.json` 與 agy 的原始輸出）、`<runKey>.record.json`、`<runKey>.stderr.txt`。執行紀錄沿用 schema `ai-agents.codex-run-record.v1`，`executor_platform` 為 `antigravity`。
+每次執行的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`（含報告、`agy-settings.json` 與 agy 的原始輸出）、`<runKey>.record.json`、`<runKey>.stderr.txt`。執行紀錄沿用 schema `ai-agents.codex-run-record.v1`，`executor_platform` 為 `antigravity`。紀錄的 `processes` 以入口本身為 `owner`、agy 行程為 `child`，狀態值、取得狀態的命令與 `pending`（待判定）的處置同 Codex，見 `codex-dispatch` skill `references/run.md`「執行紀錄的狀態」。
 
 ## 回收
 
@@ -95,4 +95,4 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 ## 重跑
 
-重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。`design` 重跑會覆寫同一個 Demo 目錄，覆寫前入口先備份。
+重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。`design` 重跑會覆寫同一個 Demo 目錄，覆寫前入口先備份。入口被強制終止時 agy 行程不會隨之結束，紀錄為 `pending`（待判定），依 `codex-dispatch` skill `references/run.md`「執行紀錄的狀態」的處置重跑，子行程結束前不重派。

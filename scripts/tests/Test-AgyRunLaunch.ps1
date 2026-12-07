@@ -66,11 +66,13 @@ Test-Case 'L08 指定存在的 agy 路徑時回傳完整路徑' {
 
 # 行程層：以假 agy 實際啟動
 function Invoke-FakeAgy {
-    param([string]$Name, [hashtable]$Scenario, [string]$StdinText = $null, [int]$TimeoutSeconds = 60, [string[]]$Argument = @('--model', 'gemini-m', '-p=hi'))
+    param([string]$Name, [hashtable]$Scenario, [string]$StdinText = $null, [int]$TimeoutSeconds = 60, [string[]]$Argument = @('--model', 'gemini-m', '-p=hi'), [scriptblock]$OnStarted = $null)
     $directory = Join-Path $work $Name
     $cmd = New-FakeAgyCmd -Directory (Join-Path $directory 'fake')
     $scenarioPath = Set-AgyScenario -Directory (Join-Path $directory 'scn') -Scenario $Scenario
-    $process = Invoke-AgyProcess -AgyPath $cmd -Argument $Argument -StdinText $StdinText -StdoutPath (Join-Path $directory 'out\o.txt') -StderrPath (Join-Path $directory 'out\e.txt') -WorkingDirectory $directory -TimeoutSeconds $TimeoutSeconds -ExtraEnvironment @{ FAKE_AGY_SCENARIO = $scenarioPath }
+    $startedArgument = @{}
+    if ($null -ne $OnStarted) { $startedArgument['OnStarted'] = $OnStarted }
+    $process = Invoke-AgyProcess -AgyPath $cmd -Argument $Argument -StdinText $StdinText -StdoutPath (Join-Path $directory 'out\o.txt') -StderrPath (Join-Path $directory 'out\e.txt') -WorkingDirectory $directory -TimeoutSeconds $TimeoutSeconds -ExtraEnvironment @{ FAKE_AGY_SCENARIO = $scenarioPath } @startedArgument
     return [pscustomobject]@{ Process = $process; Directory = $directory; Calls = @(Get-AgyCall -Directory (Join-Path $directory 'scn')); Stdout = (Join-Path $directory 'out\o.txt'); Stderr = (Join-Path $directory 'out\e.txt'); ScenarioDir = (Join-Path $directory 'scn') }
 }
 
@@ -108,6 +110,25 @@ Test-Case 'L12 逾時：終止整棵行程樹，TerminatedBy 為 timeout' {
     $fakePid = [int](Get-Content -LiteralPath (Join-Path $run.ScenarioDir 'pid.txt') -Raw)
     Start-Sleep -Milliseconds 500
     Assert-True ($null -eq (Get-Process -Id $fakePid -ErrorAction SilentlyContinue)) '假 agy 行程應已被終止'
+}
+Test-Case 'L12-ONSTARTED -OnStarted 在子行程啟動後被呼叫一次，收到已啟動的 Process，輸出與結束碼不受影響' {
+    $script:onStartedCalls = New-Object 'System.Collections.Generic.List[object]'
+    $callback = { param($Started) $script:onStartedCalls.Add([pscustomobject]@{ IsProcess = ($Started -is [System.Diagnostics.Process]); Id = $Started.Id }) }
+    $run = Invoke-FakeAgy -Name 'p12a' -Scenario @{ response = '回呼測試'; exit_code = 3 } -OnStarted $callback
+    Assert-Equal 1 $script:onStartedCalls.Count '回呼只呼叫一次'
+    Assert-True $script:onStartedCalls[0].IsProcess '回呼參數是 Process'
+    Assert-True ($script:onStartedCalls[0].Id -gt 0) 'Process.Id'
+    Assert-Equal 3 ([int]$run.Process.ExitCode)
+    $result = (Get-Content -LiteralPath $run.Stdout -Encoding UTF8 | Where-Object { $_ -like '*"event":"result"*' } | ForEach-Object { ConvertFrom-Json -InputObject $_ })[0]
+    Assert-Equal '回呼測試' $result.result.response
+}
+Test-Case 'L12-ONSTARTED-THROW NEGATIVE 回呼拋出例外時派工仍完成，結果不受影響' {
+    $callback = { param($Started) throw '回呼例外測試' }
+    $run = Invoke-FakeAgy -Name 'p12b' -Scenario @{ response = '例外後仍完成'; exit_code = 0 } -OnStarted $callback
+    Assert-Equal 0 ([int]$run.Process.ExitCode)
+    Assert-True ($null -eq $run.Process.TerminatedBy) 'TerminatedBy 應為 null'
+    $result = (Get-Content -LiteralPath $run.Stdout -Encoding UTF8 | Where-Object { $_ -like '*"event":"result"*' } | ForEach-Object { ConvertFrom-Json -InputObject $_ })[0]
+    Assert-Equal '例外後仍完成' $result.result.response
 }
 
 # prompt
