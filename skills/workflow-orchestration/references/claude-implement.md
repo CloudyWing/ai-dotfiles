@@ -1,6 +1,6 @@
 # Claude 實作路徑
 
-本檔收錄 Workflow 的 Phase 由 Claude subagent 承接時的派生契約、驗證失敗處置、主 Agent 核對、收斂計數、審查與修正，以及 Phase commit 回收。派生 Developer 與回收其結果前讀取。逐站順序見 `../SKILL.md`「自動推進鏈」。
+本檔收錄 Workflow 的 Phase 由 Claude subagent 承接時的派生契約、驗證失敗處置、主 Agent 核對、收斂計數、審查與修正，以及回收後的 commit。派生 Developer 與回收其結果前讀取。逐站順序見 `../SKILL.md`「自動推進鏈」。
 
 Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` 檢查點「下一站」欄），依下列契約執行。各執行者共用本檔，驗證失敗的處置依選派結果的 `executor.selfRepair`，見「驗證失敗處置」。
 
@@ -49,8 +49,10 @@ Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` �
 - 審查配對依 `rules/claude/40-workflow.md` 審查配對，Claude 實作的變更由選派入口選出的外部審查者（Antigravity 優先，其次 Codex `Reviewer`）審查。必發清單第 1 項因 diff 觸及程式碼檔而命中，不另設豁免。
 - 審查者退回的修正：各 finding 依小型修改例外重判。門檻內者由主 Agent 自理，或以「前輪未閉合 finding 處置」表與 Phase 範圍重新派生同一執行者；同一執行者無法完成時依 `implement-routing.md`「未完成與轉移」處理。
 
-## Phase commit 回收
+## 回收後的 commit
 
-- 回收判定為「收下」後立即執行，不等審查與需求意圖驗收。依報告「Phase 對照」節逐 Phase 暫存指名路徑並建立 commit，commit 落在符合 `git-workflow` 註記模式的來源分支，commit 訊息依 `generate-commit` skill；依 `design.md` 的 Phase 宣告順序回收，同檔橫跨多個 Phase 時沿用「歸入最早 Phase」。
+- 回收判定為「收下」後立即執行，不等審查與需求意圖驗收。把來源工作樹的未 commit 變更依 `generate-commit` skill「Commit 粒度」分組並建立 commit，commit 落在符合 `git-workflow` 註記模式的來源分支。報告「Phase 對照」節用於核對實際改動路徑（「主 Agent 核對」第 3 項），不是分組依據。
+- 一次回收涵蓋多個 Phase 時，同一主題的檔案為一筆；多個主題依各主題最早出現的 Phase 先後建立。同一檔案含多個主題時依段落分組。
 - 來源分支為線分支時不需授權。來源分支為整合分支時 commit 即落地，不需授權，須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。
-- 審查退回的修正與文件同步的改動，回收並覆核後由 `generate-commit` 步驟 4 建立 `fixup!` commit。每個 Phase 一筆 commit 的最終形態由 `git-workflow` skill「整理流程」收合 `fixup!` 達成，整理時點依模式檔。
+- 審查退回的修正與文件同步的改動，回收並覆核後建立新的一般 commit，同樣依「Commit 粒度」分組。這些 commit 於落地前與推送前由 `git-workflow` skill `references/history-rewrite.md`「依主題重整」併回所屬主題。
+- 回收衝突時停止並保留證據。

@@ -131,7 +131,7 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 
 線的這一段工作符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時執行，不需授權。線還有後續工作（例如審查尚未完成）時可留在線分支繼續，待該段完成再落地；落地後的修正直接在整合分支進行，同樣適用落地條件。
 
-1. 線分支範圍內有 `fixup!` commit 時，先依「整理流程」整理 `<整合分支>..feature/<lineSlug>`，是否需要授權依該流程第 1 步的判定。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。第 2 步的 rebase 會改寫目標的 SHA，`fixup!` 須在其前收合。使用者對線分支提出依主題重整的要求時，在本步依 `references/history-rewrite.md`「依主題重整」整理。範圍內沒有 `fixup!` commit、沒有這項要求，只有整理計畫時，整理可在本步執行，也可留到模式檔規定的時點（`trunk` 在 push 前，`release-flow` 在合併前流程），此時略過本步。
+1. 對 `<整合分支>..feature/<lineSlug>` 依 `references/history-rewrite.md`「依主題重整」整理，並通過「commit 粒度檢查」。範圍已符合時不整理，只產生主題表。是否需要授權依「整理流程」第 1 步的判定，線分支範圍全部尚未推送時不需授權。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。本步須在第 2 步的 rebase 之前完成。
 2. `git merge-base --is-ancestor <整合分支> feature/<lineSlug>` 的 exit code 為 `0` 時，線分支已包含整合分支，略過本步，直接執行第 3 步。exit code 不是 `0` 時，從整理後的線分支建立整理分支，在整理分支執行 `git -c rebase.updateRefs=false rebase <整合分支>`，以 `references/history-rewrite.md` 第一層「整合上游變更」路徑驗證，通過後依該檔第一層「更新來源分支指標」更新線分支，再依「刪除重整建立的分支」刪除本步建立的分支。發生衝突時依該檔第一層「解衝突路徑」處理。
 3. 在主 checkout 先確認 `git branch --show-current` 是整合分支，不是時停止回報，不切換分支，此時主 checkout 可能有進行中的整理。確認後執行 `git merge --ff-only feature/<lineSlug>`。整合分支已前進而被拒時，重做第 2 步一次；仍被拒時停止回報。主 checkout 含其他線未 commit 的改動時不 stash、不還原，git 因檔案重疊拒絕時停止回報。
 4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\`、`.local\ai-sessions\report\<lineSlug>\` 與 `.local\ai-sessions\history\<lineSlug>\` 複製回主 checkout 同路徑，`.local\ai-sessions\backups\` 下的各時間戳目錄複製到主 checkout 的 `backups\` 下（存在者才複製）。這些目錄屬保留性質，第 5 步移除 worktree 時會一併刪除。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`；`backups\` 下已有同名時間戳目錄時停止回報，不覆蓋。複製後逐檔比對 SHA-256。檢查點 ref 為 repo 共用，不需歸還。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
@@ -164,18 +164,9 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 | Merge Commit（`--no-ff`） | `release-flow` 的 `release/vX.Y.Z`、`hotfix/vX.Y.Z` 併入 `main`，訊息固定為 `Merge branch '<分支>'` |
 | Rebase | 線分支或 release 分支同步整合分支或 `main`；已推送的分支依「改寫與 force push 邊界」 |
 | Squash Merge | 僅限 PR 協作專案 |
-| Phase commit 回收 | 來源工作樹的未 commit 變更 → 來源分支，依 `design.md` Phase 順序回收 |
 
 - 已推送分支的 rebase 與 force push 依「改寫與 force push 邊界」。
 - PR 協作專案 Squash 後的 commit message 使用 PR 標題，不使用自動產生的 commit 清單，且須符合 `generate-commit` skill 的規範。
-
-### Phase commit 回收
-
-Workflow Phase 由 Claude 執行者直接修改來源工作樹，執行者不建立 commit，成果以來源工作樹的未 commit 變更形式存在。Phase commit 以 Phase 為單位回收，一個 Phase 一個 commit。主 Agent 依結案報告「Phase 對照」節記載的逐 Phase 檔案清單分組，重整為每個 Phase 恰有一筆 commit；每筆訊息依 `generate-commit` skill 產生，且符合其 type、subject 與 body 規範。
-
-Developer 回收收下並覆核後，立即依 Phase 順序逐 Phase 暫存指名路徑並建立對應 commit，不等 Reviewer 與需求意圖驗收。來源分支為線分支時不需授權；來源分支為整合分支時 commit 即落地，不需授權，須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。Reviewer 退回時，修正仍在同一來源工作樹進行，回收並覆核後依 `generate-commit` 步驟 4 判定並建立 commit；判定為 `fixup!` 者，每個 Phase 一筆 commit 的最終形態由模式檔規定時點（落地前、`trunk` 的 push 前或 `release-flow` 的合併前流程）的「整理流程」收合 `fixup!` 達成，判定為一般 commit 者先保留為獨立的修正 commit，於 push 前或合併前流程的依主題重整依內容歸組。
-
-Phase commit 回收步驟依 Phase 順序將各 Phase 的差異套用至來源分支並建立對應 commit。來源分支是符合 `git-workflow` 註記模式的線分支或整合分支，分支前置見 `workflow-orchestration` skill「自動推進鏈」第 1 步。保留每個 Phase 的獨立語意，不在此步驟把全部 Phase squash 成單一 commit，也不以 merge commit 取代 Phase commit。回收完成並通過驗證後，依模式檔規定的整理時機執行「整理流程」。每筆 commit 必須通過可用性驗證，且回收後歷史整理必須通過 `references/history-rewrite.md` 第一層零差異 gate。回收衝突時停止並保留證據。
 
 ### 分組 commit 與 pre-commit hook 的先後順序
 
@@ -187,15 +178,52 @@ pre-commit hook 會重新產生索引或格式化產物並自行 `git add`。分
 
 ### 重整後驗證
 
-Rebase 或解衝突完成後，先確認重整後的 Phase commit 數量與專案可用的建置命令。
+Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可用的建置命令。
 
 - 重整後 commit 數不超過 10 且存在可執行建置命令時，逐 commit 執行建置並記錄每筆結果。
 - 重整後 commit 數超過 10 時，只驗證最終 commit，並在回報中說明未逐個驗證與原因。
 - 沒有建置命令時，改用既有驗證手段；專案也沒有既有驗證手段時，在回報中明寫略過與原因。
 
+## commit 粒度檢查
+
+本節檢查一段歷史的分組是否符合 `generate-commit` skill「Commit 粒度」，產出主題表。零差異 gate 回答內容有沒有遺失，本檢查回答分組是否正確，兩者各自必須通過。
+
+| 時點 | 範圍 |
+| --- | --- |
+| `references/history-rewrite.md`「整理流程」第 6 步（任何依主題重整之後） | `<rangeBase>..<afterSha>` |
+| 「落地程序」第 1 步（線分支落地前） | `<整合分支>..feature/<lineSlug>` |
+| 提出 push 授權請求前（各模式，含 `release-flow` 合併後推送 `main`） | 每個待推送分支的 `<遠端追蹤分支>..<分支>`；遠端沒有對應分支時為該分支將推送的全部 commit |
+| `release-flow`「合併前流程」第 2 步 | `main..<release 分支>` |
+
+範圍沒有 commit 時略過。範圍含 merge commit 時（例如 `release-flow` 合併後推送 `main`），步驟 1 改用 `git rev-list --reverse --no-merges <範圍>`，merge commit 不列入步驟 2 至 5，另列於主題表下方並寫明合併的分支。沒有 parent 的 commit（初始 commit，或遠端沒有對應分支時的根 commit）沒有較早的 commit 可配對，略過該筆的步驟 2。程序如下。
+
+1. 列出範圍：`git rev-list --reverse <範圍>`，逐筆執行 `git show --name-only --format="%h %s" <SHA>`。
+2. 核對行來源：逐筆對 `git diff -U0 -M <SHA>^ <SHA>` 的每個 hunk，舊範圍寫作 `-a,b`（省略 `,b` 時 b 為 1），b 大於 0 時執行 `git blame -l -s -L a,+b <SHA>^ -- <舊路徑>`。來源 commit 位於範圍內且不是該筆時，記錄一對「該筆改寫來源」。blame 命令失敗時判為不通過，回報命令與錯誤，不以略過代替。
+3. 核對共用檔案：步驟 1 輸出中被兩筆以上 commit 修改的檔案，逐檔列出是哪幾筆。
+4. 產生主題表，每筆 commit 一列。
+
+    | 欄位 | 寫法 |
+    | --- | --- |
+    | 短 SHA、標題 | 取自步驟 1 |
+    | 主題 | 一句話，寫功能、修正或重構的對象。一句話寫不出單一主題時判為含多個主題 |
+    | 來源線或 Session | `lineSlug` 或 Session 識別，無法確認時寫「無法確認」 |
+    | 對應需求項 | 來源線同線 `requirement-summary.md` 的項目編號，沒有需求摘要時寫「無」 |
+    | 與較早 commit 的關係 | 步驟 2 的配對與步驟 3 的共用檔案，各寫一句為何屬不同主題，沒有時寫「無」 |
+    | 收完依據 | 僅 push 與發佈時點填寫：審查報告路徑與結論、需求意圖驗收位置（有需求摘要者）；依 Reviewer 必發清單不需審查者寫不發理由；使用者當輪講明接受先推送或發佈的未收完主題寫「使用者接受」並附原話 |
+
+5. 判定。任一項成立即不通過。
+    - 兩筆以上的主題相同。
+    - 兩筆的對應需求項有交集，而「與較早 commit 的關係」欄沒有寫出兩筆為何屬不同主題，例如在實作回收前已建立的 ADR 與它記錄的功能。
+    - 一筆含兩個以上主題。已依「Commit 粒度」標註「例外合併」並附該例外要求的證據者，以及依 `generate-commit` skill「初始 commit」產生的初始 commit 不在此列。
+    - 步驟 2 的配對或步驟 3 的共用檔案沒有寫出屬不同主題的說明，或說明沒有指出被改寫的行為何與較早 commit 的主題無關。
+    - 僅 push 與發佈時點：某主題的收完依據缺少，或最後一輪審查有未閉合的 `Critical` 或 `Major`。使用者已依 `rules/claude/20-coordination.md`「授權分類」的 push 條或 `references/release-flow.md`「合併前流程」第 1 步當輪講明接受的主題與 finding 不在此列。
+6. 不通過時不提出推送，落地前時點不落地。範圍內全部是尚未推送的 commit 時，依 `references/history-rewrite.md`「依主題重整」處理後重做本檢查；範圍含已推送的 commit 時依「改寫與 force push 邊界」。`main` 的首次推送（`origin/main` 不存在）在 `references/history-rewrite.md` 的 `rangeBase` 對照表沒有可用的基準，不重整，停止並回報主題表，由使用者決定；其他分支依對照表的 `rangeBase` 重整。通過後把主題表原樣放入 push 授權請求或發佈授權請求。
+
+步驟 1 至 3 的輸出由 git 計算。步驟 4 的主題與說明由 Agent 填寫，使用者在授權請求中直接核對。
+
 ## 整理流程
 
-整理（歸併、拆分、刪除或重排 commit）的 `rangeBase` 對照表與 8 步程序見 `references/history-rewrite.md`，整理、rebase、squash 與 `fixup!` 收合前讀取。
+整理（歸併、拆分、刪除或重排 commit）的 `rangeBase` 對照表與 8 步程序見 `references/history-rewrite.md`，整理、rebase 與 squash 前讀取。
 
 ## 當輪授權
 
@@ -213,7 +241,8 @@ Rebase 或解衝突完成後，先確認重整後的 Phase commit 數量與專�
 ### push 授權請求
 
 - 每次 push 都取得使用者當輪直接授權，授權不跨輪、不跨分支。
-- 請求附變更摘要（待推送範圍的 commit 清單、各自主題與來源的線或 Session；一併推送標籤時另列每個標籤的名稱與 `git rev-parse --verify refs/tags/<標籤>` 取得的物件 ID）、審查結論（審查者、輪數、結論與報告路徑；依 Reviewer 必發清單不需審查時附不發理由）、驗證結果（建置與測試命令及其結果；專案沒有可執行的測試或驗證手段時明寫「無可執行測試」）、整理結果（各 commit 的去向；沒有整理時註明），以及未解事項（範圍與重複時的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條；沒有時寫「無」）。
+- 請求附變更摘要（待推送範圍的「commit 粒度檢查」主題表，每筆 commit 一列；一併推送標籤時另列每個標籤的名稱與 `git rev-parse --verify refs/tags/<標籤>` 取得的物件 ID）、審查結論（審查者、輪數、結論與報告路徑；依 Reviewer 必發清單不需審查時附不發理由）、驗證結果（建置與測試命令及其結果；專案沒有可執行的測試或驗證手段時明寫「無可執行測試」）、整理結果（各 commit 的去向；沒有整理時註明），以及未解事項（範圍與重複時的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條；沒有時寫「無」）。
+- 「commit 粒度檢查」不通過時不提出請求，依該節第 6 步處置。主題收完才提出請求與推送後修正的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條。
 - 提出請求前須完成的審查與整理依模式檔。
 - 執行 push 前重新取得待推送範圍，與授權請求列出的內容逐筆相同才推送；不同時不推送，重新提出請求。
   - 分支先以 `git rev-parse --verify refs/heads/<分支>` 取得分支尖端的完整 SHA，再以 `git log <遠端追蹤分支>..<尖端 SHA>` 取得 commit 清單。遠端沒有對應分支時，以該尖端 SHA 將推送的全部 commit 為範圍。

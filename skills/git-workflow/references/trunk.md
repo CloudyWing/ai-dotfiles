@@ -22,17 +22,17 @@
 
 ## 線分支落地
 
-依本體「線分支與獨立 worktree」的落地程序，以 `main` 為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過與整理不是落地的前提，於 push 前完成；線分支範圍內有 `fixup!` commit，或使用者要求依主題重整線分支時，依落地程序第 1 步在落地前整理。
+依本體「線分支與獨立 worktree」的落地程序，以 `main` 為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於 push 前完成。落地前依落地程序第 1 步整理為主題粒度。
 
 ## 尚未推送前的修正
 
-修正尚未推送的 commit 時，依 `generate-commit` 步驟 4 判定。判定為 `fixup!` 時建立 `fixup!` commit，不另建獨立的修正 commit。判定為一般 commit 時依該步驟建立一般 commit。
+修正尚未推送的 commit 時建立一般 commit，訊息依 `generate-commit` skill。修正與原 commit 屬同一主題，於下一個整理時點（落地前或 push 前）由 `history-rewrite.md`「依主題重整」併回。
 
 ## push 前整理與檢查
 
 - 確認 `origin/main..main` 中依 Reviewer 必發清單需要審查的變更已審查通過，即沒有未閉合的 `Critical` 或 `Major`，剩餘 `Minor` 已批次修正或記為候選。未通過時不請求 push。
-- 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並把重整結果列入 push 授權請求。整理不需授權。範圍已符合該節的完成條件時不整理。
-- 確認 `git log origin/main..main --format=%s` 沒有以 `fixup! `、`squash! `、`amend! ` 開頭的行，並在整理後的最終內容上確認測試通過，再依本體「push 授權請求」請求 push 授權。
+- 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」。整理不需授權。範圍已符合該節的完成條件時不整理，只產生主題表。
+- 在整理後的最終內容上確認測試通過，再依本體「push 授權請求」附主題表請求 push 授權。
 - `origin/main` 不存在（沒有遠端）時本節不適用。
 
 ## 改寫已推送的 main

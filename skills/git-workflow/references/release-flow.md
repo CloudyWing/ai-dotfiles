@@ -24,12 +24,12 @@
 
 - 純文件修改指變更檔案全部符合 `*.md`、`docs/**`、`LICENSE*`，且不含 `CHANGELOG.md`。
 - `main` 上的變更含非純文件檔案時，commit 停止並詢問版號，處置與啟動 Workflow 相同。
-- 純文件修改 commit 到 `main` 之後，進行中的 `release/*`、`hotfix/*` 在下一次於其上 commit 前或合併前（先到者為準），以 `git merge-base --is-ancestor main <分支>` 檢查。落後時以本體「整理流程」的整理分支 rebase 到 `main`，走 `history-rewrite.md` 第一層「整合上游變更」路徑；分支範圍內有 `fixup!` commit 時，先依本體「整理流程」收合再 rebase；分支已推送時依本體「改寫與 force push 邊界」取得當輪授權。
+- 純文件修改 commit 到 `main` 之後，進行中的 `release/*`、`hotfix/*` 在下一次於其上 commit 前或合併前（先到者為準），以 `git merge-base --is-ancestor main <分支>` 檢查。落後時以本體「整理流程」的整理分支 rebase 到 `main`，走 `history-rewrite.md` 第一層「整合上游變更」路徑；分支已推送時依本體「改寫與 force push 邊界」取得當輪授權。
 - 開發期間（合併前流程以外）的 commit 變更集含 `CHANGELOG.md` 時停止，說明 CHANGELOG 在合併前流程才寫入，詢問是否將該檔排除於本次 commit。
 
 ## 線分支落地
 
-依本體「線分支與獨立 worktree」的落地程序，以線分支的 upstream（`release/*`、`hotfix/*`，尚無版本標籤時為 `main`）為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過與整理不是落地的前提，於「合併前流程」完成；線分支範圍內有 `fixup!` commit，或使用者要求依主題重整線分支時，依落地程序第 1 步在落地前整理。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
+依本體「線分支與獨立 worktree」的落地程序，以線分支的 upstream（`release/*`、`hotfix/*`，尚無版本標籤時為 `main`）為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於「合併前流程」完成。落地前依落地程序第 1 步整理為主題粒度。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
 
 ## 初次發佈前
 
@@ -48,7 +48,7 @@
 | 其他分支或 detached HEAD | 停止回報 | 停止回報 |
 
 - 開發期間 commit 的變更集含 `CHANGELOG.md` 時，處置與已有版本標籤時相同，CHANGELOG 在初次發佈流程才寫入。
-- 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並確認 `git log origin/main..main --format=%s` 沒有以 `fixup! `、`squash! `、`amend! ` 開頭的行。`origin/main` 不存在時本項不適用。
+- 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」，push 授權請求附主題表。`origin/main` 不存在時本項不適用。
 
 ### 遠端分支判定
 
@@ -71,7 +71,7 @@
 6. 取得使用者當輪直接授權。這是發佈授權，不可轉述，請求內容同「合併前流程」第 6 步，但不含第 2 步的整理結果，涵蓋第 7 步的整理與第 8 步的打標籤。第 7 步的整理結果在第 9 步推送前的 push 授權請求呈現。
 7. 整理歷史。
     - 未推送：依「壓縮成初始 commit」把 `main` 整理為單一 commit。
-    - 已推送：不壓縮。對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理。
+    - 已推送：不壓縮。對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」。
 8. 打標籤：`git tag -a vX.Y.Z -m "vX.Y.Z" <SHA>`。未推送時 `<SHA>` 是初始 commit，已推送時 `<SHA>` 是 `main` 的 HEAD。
 9. 推送 `main` 與標籤前，另取得使用者當輪授權。未推送路徑是首次推送，不使用 force push。
 10. 清理：依「壓縮成初始 commit」第 7 步處理備份分支。
@@ -102,13 +102,13 @@
 依下列順序執行，前一步通過才進入下一步。
 
 1. 確認沒有已知未解問題。列出本 release 範圍各線的審查報告（`review-report*.md`、`frontend-reviewer-report.md`、`contract-auditor-report.md`）finding（含 `Minor`）、Developer 結案報告「未解決項目」、`exceptions.md` 中類型為「範圍外既有問題」且未處理的條目、測試中看到的異常（含偶發失敗）、做到一半的項目，以及自己標過待確認的地方，逐筆標示已修或未修。已修指問題已不存在；記為候選或已被接受而未修正的 finding，以及前次發佈時使用者接受的項目，一律為未修，界定依 `rules/claude/20-coordination.md`「授權分類」的發佈條目。任一筆未修時停止，不提出發佈，只回報現況與這份清單，不附接受與否的建議，也不詢問是否排除或接受其中幾筆或全部。「最初的需求已改完」不構成提出發佈的理由。使用者看過清單後主動指示發佈並講明接受哪幾筆時才續行；這項指示須是使用者在執行端的當輪直接指示，不可轉述，也不由協調者提議。使用者只指示發佈、沒有講明接受哪幾筆時，回報清單並停止，不代使用者列舉或建議可接受的項目。使用者未講明接受的未修項目仍使流程停止。被接受的各筆不記入 `exceptions.md`，改列於第 6 步的授權請求與該次發佈的結案報告。本 release 範圍的線，以 `.local\ai-sessions\report\` 下最後寫入時間晚於該分支第一筆獨有 commit 時間的 `lineSlug` 目錄列出，交使用者確認。
-2. 對 `main..<release 分支>` 依 `history-rewrite.md`「依主題重整」整理。
+2. 對 `main..<release 分支>` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」。
 3. 更新版號檔。專案在檔案內宣告版號（例如 `<Version>`、`package.json`）時，更新後成為一筆獨立 commit；以 MinVer 或標籤推導版號的專案略過。無法判定版號宣告位置時詢問使用者。
 4. 寫入 CHANGELOG。在 release 分支加入最後一筆獨立 commit，只含 `CHANGELOG.md`，type 為 `docs`，主題記錄該版本的變更。
-5. 確認末筆。`git log -1 --name-only --format=` 只列出 `CHANGELOG.md`，且 `git diff --name-only <第 2 步的 afterSha，第 2 步沒有改寫時為當時的 HEAD> HEAD` 只含 `CHANGELOG.md` 與第 3 步的版號檔。第 4 步之後若出現修正，先把變更分成兩組，`CHANGELOG.md` 一組，其餘檔案一組，各自依 `generate-commit` 步驟 4 判定並建立 commit，再重做第 2 步。分組後其餘檔案的修正與 CHANGELOG commit 沒有共同的檔案，排到它之前不會衝突。
-    - 其餘檔案的一組判定為 `fixup!` 時，autosquash 把修正併入目標。判定為一般 commit 時，第 2 步把該筆歸入所屬主題，CHANGELOG commit 維持在末筆，被越過的只有僅含 `CHANGELOG.md` 的 commit。範圍含已推送的 commit 而使用者不授權改寫，或使用者在整理流程第 1 步決定不整理時，該筆留在 CHANGELOG commit 之後，本步的末筆確認無法通過，停止並回報，由使用者決定。
-    - `CHANGELOG.md` 一組判定為 `fixup!` 時，autosquash 把修正併入目標，目標是只含 `CHANGELOG.md` 的 commit。判定為一般 commit 時（例如 CHANGELOG commit 已推送），第 2 步把它併入 CHANGELOG commit；範圍含已推送的 commit 而使用者不授權改寫，或使用者在整理流程第 1 步決定不整理時，該筆留在 CHANGELOG commit 之後，分支末端是連續數筆只含 `CHANGELOG.md` 的 commit。
-6. 取得使用者當輪直接授權。這是發佈授權，不可轉述，涵蓋第 7 步的合併與第 8 步的打標籤。請求附第 1 步的清單、變更摘要、審查結論、驗證結果與第 2 步的整理結果（各 commit 的去向；未重整時註明原因）。清單各筆皆為已修；使用者依第 1 步主動指示接受的未修項目逐筆列出並附使用者的原話，同一內容寫入該次發佈的結案報告。
+5. 確認末筆。`git log -1 --name-only --format=` 只列出 `CHANGELOG.md`，且 `git diff --name-only <第 2 步的 afterSha，第 2 步沒有改寫時為當時的 HEAD> HEAD` 只含 `CHANGELOG.md` 與第 3 步的版號檔。第 4 步之後若出現修正，先把變更分成兩組，`CHANGELOG.md` 一組，其餘檔案一組，各自建立一般 commit（訊息依 `generate-commit` skill），再重做第 2 步。分組後其餘檔案的修正與 CHANGELOG commit 沒有共同的檔案，排到它之前不會衝突。
+    - 其餘檔案的一組由第 2 步歸入所屬主題，CHANGELOG commit 維持在末筆，被越過的只有僅含 `CHANGELOG.md` 的 commit。範圍含已推送的 commit 而使用者不授權改寫，或使用者在整理流程第 1 步決定不整理時，依 `history-rewrite.md`「依主題重整」停止並回報主題表與未重整的原因，不提出發佈授權請求，由使用者決定。
+    - `CHANGELOG.md` 一組由第 2 步併入 CHANGELOG commit。範圍含已推送的 commit 而使用者不授權改寫，或使用者在整理流程第 1 步決定不整理時，處置同上一項。
+6. 取得使用者當輪直接授權。這是發佈授權，不可轉述，涵蓋第 7 步的合併與第 8 步的打標籤。請求附第 1 步的清單、變更摘要、審查結論、驗證結果與第 2 步的整理結果（本體「commit 粒度檢查」的主題表與各 commit 的去向；範圍已符合完成條件而未改寫時註明）。清單各筆皆為已修；使用者依第 1 步主動指示接受的未修項目逐筆列出並附使用者的原話，同一內容寫入該次發佈的結案報告。
 7. 合併：執行 `git switch main` 後，以 `git merge --no-ff -m "Merge branch '<分支>'" <分支>` 合併。`main` 已前進而分支尚未 rebase 時，先依「commit 落點與啟動 Workflow 檢查」的規則 rebase 再合併。
 8. 打標籤：`git tag -a vX.Y.Z -m "vX.Y.Z" <merge commit SHA>`，標籤只打在 merge commit。
 9. 推送 `main` 與標籤前，另依本體「push 授權請求」取得使用者當輪授權。
@@ -121,7 +121,7 @@ hotfix 合併到 `main` 後，偵測進行中的 release 分支，即本機 `ref
 | 偵測結果 | 處置 |
 | --- | --- |
 | 沒有 | 回報「無進行中的 release 分支，略過同步」，不建立分支 |
-| 一個 | 將該分支 rebase 到 `main`，以本體「整理流程」的整理分支執行並走 `history-rewrite.md` 第一層「整合上游變更」路徑；分支範圍內有 `fixup!` commit 時，先依本體「整理流程」收合再 rebase；已推送時依本體「改寫與 force push 邊界」取得當輪授權；衝突時停止回報 |
+| 一個 | 將該分支 rebase 到 `main`，以本體「整理流程」的整理分支執行並走 `history-rewrite.md` 第一層「整合上游變更」路徑；已推送時依本體「改寫與 force push 邊界」取得當輪授權；衝突時停止回報 |
 | 多個 | 列出並詢問使用者，不自行選擇 |
 
 ## 改寫與 force push
