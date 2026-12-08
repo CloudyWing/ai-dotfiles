@@ -26,9 +26,12 @@ Test-Case 'S01 家目錄預設路徑：settings 與 config 位置' {
     Assert-Equal 'C:\Users\x\.gemini\config\config.json' $paths.config
 }
 Test-Case 'S02 指定 settings 路徑時 config 取其上兩層下的 config\config.json' {
-    $paths = Get-AgySettingsPath -SettingsPath 'D:\t\antigravity-cli\settings.json'
-    Assert-Equal 'D:\t\antigravity-cli\settings.json' $paths.settings
-    Assert-Equal 'D:\t\config\config.json' $paths.config
+    # Split-Path 會檢查磁碟機是否存在，因此以測試自己的暫存目錄（必然位於存在的磁碟機）當根，不寫死磁碟機代號。
+    $root = New-TestDirectory -Name 's02'
+    $settingsPath = Join-Path $root 'antigravity-cli\settings.json'
+    $paths = Get-AgySettingsPath -SettingsPath $settingsPath
+    Assert-Equal $settingsPath $paths.settings
+    Assert-Equal (Join-Path $root 'config\config.json') $paths.config
 }
 Test-Case 'S03 兩個檔案都不存在：ok' {
     $env1 = New-SettingsEnvironment -Name 's03' -SettingsJson $null -ConfigJson $null
