@@ -63,14 +63,14 @@ Workflow 的判定單位為 `design.md` 的 Phase。E=是代表該 Phase 的每�
 | `family` | 優先條件 | 執行者家族不等於實作者家族，以 `-ImplementerFamily` 傳入實作者家族。`review` 預設帶這個優先條件 |
 | `gated` | 約束 | 執行者需使用者當輪授權，以 `-Authorized` 表示已取得 |
 
-`review` 必須提供 `-ImplementerFamily`。Codex 與 Antigravity 不承擔實作，實作者家族目前恆為 `claude`。
+`review` 必須提供 `-ImplementerFamily`。`-ImplementerFamily` 的合法值是登錄表執行者 `family` 出現過的值，值不在其中時錯誤訊息列出目前的值。實作者家族取自實際承接 `edit` 的執行者的 `family`（`-Describe` 的 `executors[].family`），目前只有 Claude 執行者受理 `edit`，值為 `claude`。
 
 ## 選派入口
 
 ```powershell
 pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
   [-E <true|false>] [-T <true|false>] [-Tags <標籤,標籤>] [-Prefer <條件,條件>] `
-  [-ImplementerFamily <claude|codex>] [-Authorized] [-Offline <執行者 id,執行者 id>] `
+  [-ImplementerFamily <家族>] [-Authorized] [-Offline <執行者 id,執行者 id>] `
   [-Incomplete <執行者 id:次數,執行者 id:次數>] [-Label <說明>] [-RegistryPath <路徑>] `
   [-MachineConfigPath <machine.json 路徑>] [-NowUtc <ISO 8601 時間>] [-Describe]
 ```
@@ -247,7 +247,7 @@ prompt 必含：
 ## 擴充登錄表
 
 1. 修改 `scripts/dispatch/executor-registry.json`，新增或調整執行者、類型或優先條件。標籤詞彙合計不超過 9 個，排序值全表唯一。每個 Codex 與 Antigravity 執行者必填 `entry`，值為相對於 repo 根目錄的入口腳本路徑，格式為 `scripts/<檔名>.ps1`；Claude 執行者不得有此欄位。每個 Antigravity 執行者另必填 `model`（Gemini 基底名稱，不得以 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 結尾）與 `effort`（必須在頂層 `agyEfforts` 內），`family` 固定為 `gemini`，不得有 `profile`、`profileSettings` 與 `selfRepair`；承接 `test` 的 Antigravity 執行者另以頂層 `mcpServers` 宣告 MCP 伺服器，結構與 Codex 的 `profileSettings.mcpServers` 相同，其他平台的執行者不得有頂層 `mcpServers`。任何執行者可選填 `onlyForTags`（硬能力標籤陣列，須為其 `tags` 的子集），任務的有效標籤未涵蓋全部時該執行者排除（`considered` 的理由為 `tag-required:<標籤>`）。每個 Codex 執行者另必填 `profileSettings`（`model`、`effort`、`subagentModel`、`subagentEffort` 四個字串），Claude 執行者不得有此欄位。`profileSettings` 另可選填 `fallbackModels`（字串陣列，依序，不得重複、不得含主要 model），供帳號不支援主要 model 時改用。每個 Claude 執行者另必填 `selfRepair`（布林，驗證失敗時可否自行修正重跑），Codex 執行者不得有此欄位。檔位設定檔由 `profileSettings` 的欄位產生，見步驟 4。
-2. 確認每個類型至少有一位執行者受理，每個 Codex 執行者的 `profile` 在登錄表內唯一，且不在登錄表頂層的 `retiredProfiles`（已退役的檔位名稱）內；`profileSettings.effort` 與 `subagentEffort` 必須在頂層 `codexEfforts` 內。檔位名稱、退役名稱與 effort 允許清單都只存在登錄表，沒有第二份。`platform` 與 `id` 的格式同樣受驗證。登錄表的讀取與結構驗證只寫在 `scripts/lib/executor-registry.ps1`，選派入口、檔位設定檔的產生器、Setup、帳號建立與派工前比對都載入這個檔並呼叫同一組函式，不另有規則；要改驗證規則只改這個檔。類型的 `preferred` 只能列硬能力標籤或 `family`，含 `family` 時呼叫端必須提供 `-ImplementerFamily`；類型的 `skippable` 選填，必須為布林；頂層 `maxIncomplete` 為 1 至 999 的整數。已移除的欄位 `crossFamily`、`degradable`、`escalationOnly`、`escalatesTo`、`onOffline` 出現時登錄表無效。
+2. 確認每個類型至少有一位執行者受理，每個 Codex 執行者的 `profile` 在登錄表內唯一，且不在登錄表頂層的 `retiredProfiles`（已退役的檔位名稱）內；`profileSettings.effort` 與 `subagentEffort` 必須在頂層 `codexEfforts` 內。檔位名稱、退役名稱與 effort 允許清單都只存在登錄表，沒有第二份。`platform` 與 `id` 的格式同樣受驗證。登錄表的讀取與結構驗證只寫在 `scripts/lib/executor-registry.ps1`，選派入口、檔位設定檔的產生器、Setup、帳號建立與派工前比對都載入這個檔並呼叫同一組函式，不另有規則；要改驗證規則只改這個檔。類型的 `preferred` 只能列硬能力標籤或 `family`，含 `family` 時呼叫端必須提供 `-ImplementerFamily`，值須為登錄表執行者 `family` 出現過的值。新增家族只在執行者節點填入新的 `family`，不修改選派入口與條文；類型的 `skippable` 選填，必須為布林；頂層 `maxIncomplete` 為 1 至 999 的整數。已移除的欄位 `crossFamily`、`degradable`、`escalationOnly`、`escalatesTo`、`onOffline` 出現時登錄表無效。
 3. 執行 `pwsh -NoProfile -File scripts/tests/Test-SelectDispatchExecutor.ps1`，全部通過才算完成。
 4. 修改 `profile` 或 `profileSettings` 後，commit 時 `.githooks/Update-CodexProfiles.ps1` 會重新產生 `scripts/codex-profiles/<檔位>.config.toml` 並暫存；需要提早確認時手動執行 `pwsh -NoProfile -File .githooks\Update-CodexProfiles.ps1`。新增檔位後，各機器重跑 `scripts\Setup-AIGlobalConfig.ps1` 為帳號目錄建立連結；未建立或內容與產生檔不一致時，`Invoke-CodexRun.ps1` 在啟動前停止（`CodexProfileDrift`）。`-Describe` 輸出每個 Codex 執行者的 `profileSettings`（含 `fallbackModels`）。
 

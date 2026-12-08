@@ -51,7 +51,7 @@ lib\agy-health.ps1，健康狀態檔取 machine.json 同目錄的 agy-health.jso
 接在該類型登錄表 preferred 之後，已出現者不重複。
 
 .PARAMETER ImplementerFamily
-實作者家族，claude 或 codex。有效優先條件含 family 時必填。
+實作者家族，值須為登錄表執行者的 family（-Describe 的 executors[].family 可查）。有效優先條件含 family 時必填。
 
 .PARAMETER Authorized
 使用者已授權 gated 執行者。
@@ -522,8 +522,13 @@ function Invoke-Selector {
     }
     $needsFamily = $preferences.Contains($script:FamilyPreference)
 
-    if ($needsFamily -and ($ImplementerFamily -cne 'claude' -and $ImplementerFamily -cne 'codex')) {
-        throw (New-SelectorError -Code 'SelectorFamilyRequired' -Message ('類型 {0} 的優先條件含 family，必須提供 -ImplementerFamily（claude 或 codex）' -f $Type) -ExitCode 2)
+    # -ImplementerFamily 的合法值是登錄表執行者 family 的集合，區分大小寫。
+    $knownFamilies = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($familyOwner in @($registry.Executors)) {
+        if (-not $knownFamilies.Contains($familyOwner.Family)) { $knownFamilies.Add($familyOwner.Family) }
+    }
+    if ($needsFamily -and -not $knownFamilies.Contains($ImplementerFamily)) {
+        throw (New-SelectorError -Code 'SelectorFamilyRequired' -Message ('類型 {0} 的優先條件含 family，必須提供 -ImplementerFamily，值須為登錄表執行者的 family（{1}）' -f $Type, ($knownFamilies -join ', ')) -ExitCode 2)
     }
 
     $offlineIds = Split-ListArgument -Value $Offline

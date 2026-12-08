@@ -268,6 +268,10 @@ try {
         # 檔位名稱不再於腳本內寫死白名單，只由登錄表決定。
         $text -notmatch 'CodexProfileNames' -and $text -notmatch "'review', 'test', 'factcheck', 'advisor'"
     }
+    Test-Case S08 {
+        # -ImplementerFamily 的合法值取自登錄表執行者的 family，腳本內不寫死家族名稱。
+        $text -cnotmatch "-c(ne|eq) '(claude|codex|gemini)'" -and $text -cnotmatch 'claude 或 codex'
+    }
 
     # 出貨登錄表：詞彙與 -Describe
     $describe = Invoke-Selector -Arguments @('-Describe')
@@ -514,7 +518,7 @@ try {
     Test-Case V11 { Assert-Rejected '-Type survey -Tags write' 'SelectorTagNotAllowed' }
     Test-Case V12 { Assert-Rejected '-Type review -Tags write -ImplementerFamily claude' 'SelectorTagNotAllowed' }
     Test-Case V13 { Assert-Rejected '-Type review' 'SelectorFamilyRequired' }
-    Test-Case V14 { Assert-Rejected '-Type review -ImplementerFamily gemini' 'SelectorFamilyRequired' }
+    Test-Case V14 { Assert-Rejected '-Type review -ImplementerFamily nonexistent-family' 'SelectorFamilyRequired' }
     Test-Case V15 { Assert-Rejected '-Type survey -Offline ghost' 'SelectorExecutorUnknown' }
     Test-Case V16 { Assert-Rejected '-Type survey -EscalateFrom ghost' 'SelectorFlagRemoved' }
     Test-Case V17 { Assert-Rejected '-Type edit -E true -T false -Offline sonnet,ghost' 'SelectorExecutorUnknown' }
@@ -677,6 +681,39 @@ try {
     Test-Case M11 {
         # 任務自行宣告 family 優先條件時同樣必須提供實作者家族。
         (Assert-Rejected '-Type look -Prefer family' 'SelectorFamilyRequired' 2 $fixture) -and (Invoke-Fixture '-Type look -Prefer family -ImplementerFamily claude' $fixture).ExitCode -eq 0
+    }
+    # FM 系列：-ImplementerFamily 的合法值是登錄表執行者 family 的集合，新增家族只改登錄表。
+    # 虛構家族 zeta 的審查者 zulu 是 platform 為 claude 的節點（登錄表對非 antigravity 平台只要求 family 非空）。
+    $zetaRegistry = New-FixtureRegistry 'fm-zeta' {
+        param($r)
+        $r.executors = @($r.executors) + @([pscustomobject]@{ id = 'zulu'; display = 'Zulu'; platform = 'claude'; model = 'm-zulu'; selfRepair = $true; family = 'zeta'; accepts = @('check'); tags = @(); when = [pscustomobject]@{}; order = 99; gated = $false })
+    }
+    Test-Case FM01 {
+        # zulu 的排序值最大仍先於 charlie 與 delta：由 family 優先條件選出，不是由排序值選出。
+        $r = Invoke-Fixture '-Type check -ImplementerFamily claude -Offline bravo' $zetaRegistry
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'zulu' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'bravo,zulu,charlie,delta'
+    }
+    Test-Case FM02 {
+        # 以虛構家族作為實作者被接受，家族標籤原樣輸出。
+        $r = Invoke-Fixture '-Type check -ImplementerFamily zeta' $zetaRegistry
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'bravo' -and (@($r.Json.candidates) -join ',') -ceq 'bravo,charlie,delta,zulu' -and $r.Json.labels.implementerFamily -ceq 'zeta'
+    }
+    Test-Case FM03 {
+        # 登錄表沒有的家族被拒，訊息列出登錄表目前的家族。
+        $r = Invoke-Fixture '-Type check -ImplementerFamily nofamily' $zetaRegistry
+        $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorFamilyRequired') -and [string]::IsNullOrWhiteSpace($r.StdOut) -and
+        $r.StdErr.Contains('zeta') -and $r.StdErr.Contains('claude') -and $r.StdErr.Contains('codex')
+    }
+    Test-Case FM04 {
+        # 同一個名稱在沒有該節點的登錄表被拒。
+        Assert-Rejected '-Type check -ImplementerFamily zeta' 'SelectorFamilyRequired' 2 $fixture
+    }
+    Test-Case FM05 {
+        # 家族集合隨登錄表縮減：移除全部 codex 家族節點後 codex 被拒，claude 仍被接受。
+        $noCodex = New-FixtureRegistry 'fm-no-codex' { param($r) $r.executors = @($r.executors | Where-Object { $_.id -cne 'bravo' -and $_.id -cne 'foxtrot' }) }
+        $rejected = Assert-Rejected '-Type check -ImplementerFamily codex' 'SelectorFamilyRequired' 2 $noCodex
+        $accepted = Invoke-Fixture '-Type check -ImplementerFamily claude' $noCodex
+        $rejected -and $accepted.ExitCode -eq 0 -and $accepted.Json.executor.id -ceq 'charlie' -and (@($accepted.Json.unmetPreferences) -join ',') -ceq 'family'
     }
 
     # 不可用時的選派
@@ -1582,6 +1619,11 @@ try {
         # 實作者為 codex 家族時，gemini 家族的 agy-review 滿足 family 優先條件，排序值最小而被選出；Codex 審查者因同家族排在其後
         $r = Invoke-ShippedSelect '-Type review -ImplementerFamily codex'
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'agy-review,sonnet,opus,codex-review'
+    }
+    Test-Case FM06 {
+        # gemini 是出貨登錄表出現過的家族，可作為 -ImplementerFamily；agy-review 同家族排在最後，由 codex-review 承接。
+        $r = Invoke-ShippedSelect '-Type review -ImplementerFamily gemini'
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and (@($r.Json.candidates) -join ',') -ceq 'codex-review,sonnet,opus,agy-review'
     }
     Test-Case AG04 {
         # antigravity 離線時改派同類 Codex，再離線改派 Claude；advise 全部離線為 omitted
