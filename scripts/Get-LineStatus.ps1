@@ -18,9 +18,16 @@ codex-account-health.json 中未過期的記錄。記錄分兩種顯示：帳號
 派工紀錄帶有 processes（派工程式與子行程的身分）時，讀取端以 OwnerLiveness 與 ChildLiveness（alive、gone、unknown）推導 State，
 推導規則在 codex-run\15-liveness.ps1。沒有 processes 的舊紀錄，以及機器或行程身分無法比對（unknown）的紀錄，沿用時限判定。
 
-另有 Platform 為 antigravity 的項目（Name 為 agy），Platform 為 codex 的項目是 Codex 帳號。Antigravity 項目只在
-agy-health.json 存在或有 executor_platform 為 antigravity 的執行紀錄時加入（Codex 帳號的結果不取這類紀錄，缺少 executor_platform 的舊紀錄視為 Codex），其額度用完與不支援 model 的記錄經 lib\agy-health.ps1 讀取（只讀，
+另有 Platform 為 antigravity 的項目（Name 為 agy），Platform 為 codex 的項目是 Codex 帳號。Antigravity 項目在本機已安裝 agy
+時固定加入，未安裝時不加入；安裝判定與 Setup -Check 的 agy-cli 相同（PATH 上有 agy，或預設安裝位置存在），不啟動 agy，
+也不檢查登入狀態。沒有任何紀錄時項目的 Last* 為 null、Unsupported 為空陣列。最近一次結果取 executor_platform 為 antigravity 的執行紀錄
+（Codex 帳號的結果不取這類紀錄，缺少 executor_platform 的舊紀錄視為 Codex），其額度用完與不支援 model 的記錄經 lib\agy-health.ps1 讀取（只讀，
 未過期者才列出）；agy-health.json 無法讀取時在 warnings 加註，項目的其餘欄位照常輸出。
+
+Antigravity 項目另有 PermissionStatus，反映 agy 全域權限設定（settings.json 與 config.json 的 permissions.allow）經
+lib\agy-settings.ps1 的唯讀檢查結果。ok 為兩個設定檔都不存在，或 allow 規則皆為唯讀已知動作；mismatch 為至少一條 allow 規則為
+寫入類或無法辨識，派工入口會拒絕執行；unknown 為有設定檔無法解析且沒有 mismatch 的證據，派工入口警告後仍繼續；
+null 為無法檢查（lib\agy-settings.ps1 缺檔或檢查失敗），此時在 warnings 加註。輸出不含規則原文。
 
 腳本不寫入任何檔案。Git 以 --no-optional-locks 執行，避免 status 更新 index。
 執行紀錄只讀 *.record.json 與同名 events.jsonl 的最後寫入時間，不讀事件內容與報告。
@@ -1076,6 +1083,49 @@ function Test-RunRecordOpen {
     return $false
 }
 
+function Get-AgyExecutablePath {
+    # 判定同 Setup-AIGlobalConfig.ps1 的 agy 安裝判定：PATH 上有 agy，或預設安裝位置 %LOCALAPPDATA%\agy\bin\agy.exe 存在。
+    # 不啟動 agy。找不到時回傳空字串。
+    $executable = ''
+    $command = Get-Command -Name 'agy' -ErrorAction SilentlyContinue
+    if ($null -ne $command) { $executable = [string]$command.Source }
+    if ([string]::IsNullOrWhiteSpace($executable) -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $defaultPath = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'agy\bin\agy.exe'
+        if (Test-Path -LiteralPath $defaultPath -PathType Leaf) { $executable = $defaultPath }
+    }
+    return $executable
+}
+
+function Get-AgyPermissionStatus {
+    param(
+        [string]$SettingsPath,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Warnings
+    )
+
+    # 回傳 ok、mismatch、unknown 或 $null。檢查規則共用 lib\agy-settings.ps1（只讀），本檔不另做第二套；不輸出規則原文。
+    # 檢查函式無法載入或執行失敗時回傳 $null 並在 Warnings 加註，不讓腳本失敗。
+    try {
+        . (Join-Path -Path $PSScriptRoot -ChildPath 'lib\agy-settings.ps1')
+        $paths = if ([string]::IsNullOrWhiteSpace($SettingsPath)) {
+            Get-AgySettingsPath -UserProfile $env:USERPROFILE
+        }
+        else {
+            Get-AgySettingsPath -SettingsPath $SettingsPath
+        }
+        $result = Test-AgyPermissionSettings -SettingsPath ([string]$paths.settings) -ConfigPath ([string]$paths.config)
+        $status = [string]$result.status
+        if ($status -ceq 'ok' -or $status -ceq 'mismatch' -or $status -ceq 'unknown') { return $status }
+        return $null
+    }
+    catch {
+        $Warnings.Add('Antigravity 權限設定無法檢查，未標示權限狀態')
+        return $null
+    }
+}
+
 function Get-DispatchSummary {
     param(
         [AllowEmptyCollection()]
@@ -1089,6 +1139,12 @@ function Get-DispatchSummary {
 
         # machine.json 所在目錄；agy-health.json 位於同一目錄。未提供時不讀取 Antigravity 的健康記錄。
         [string]$AgyHealthDirectory,
+
+        # 本機已安裝 agy 時為真。Antigravity 項目只在已安裝時輸出，預設為未安裝。
+        [bool]$AgyInstalled = $false,
+
+        # agy 的 settings.json 路徑（測試用）。空白時由 $env:USERPROFILE 推導。
+        [string]$AgySettingsPath,
 
         [Parameter(Mandatory)]
         [string]$RunScriptPath,
@@ -1162,10 +1218,10 @@ function Get-DispatchSummary {
     }
 
     # Antigravity 沒有帳號概念，執行紀錄的帳號名固定為 agy。健康記錄的讀取與到期判定共用 lib\agy-health.ps1，本檔不另做第二套。
+    # 健康記錄只在已安裝 agy 時讀取，未安裝的電腦不會因 agy-health.json 產生警告。
     $agyAccountName = 'agy'
     $agyEntries = @()
-    $agyHealthFileExists = $false
-    if (-not [string]::IsNullOrWhiteSpace($AgyHealthDirectory)) {
+    if ($AgyInstalled -and -not [string]::IsNullOrWhiteSpace($AgyHealthDirectory)) {
         $agyHealthFileExists = Test-Path -LiteralPath (Join-Path -Path $AgyHealthDirectory -ChildPath 'agy-health.json') -PathType Leaf
         if ($agyHealthFileExists) {
             try {
@@ -1207,9 +1263,9 @@ function Get-DispatchSummary {
             }
         })
 
-    # 只在健康記錄檔存在或有 agy 的執行紀錄時加入 Antigravity 項目，沒有使用 agy 的電腦不出現這一項。
+    # 本機已安裝 agy 時固定輸出 Antigravity 項目，未安裝的電腦不出現這一項。
     $agyRuns = @($runs | Where-Object { $_.ExecutorPlatform -ceq 'antigravity' -and [string]::Equals([string]$_.Account, $agyAccountName, [StringComparison]::OrdinalIgnoreCase) })
-    if ($agyHealthFileExists -or $agyRuns.Count -gt 0) {
+    if ($AgyInstalled) {
         $agyLast = @($agyRuns | Where-Object { $_.State -eq 'ended' } |
                 Sort-Object -Property @{ Expression = { if ($null -eq $_.EndedUtc) { $_.RecordUpdatedUtc } else { $_.EndedUtc } }; Descending = $true } |
                 Select-Object -First 1)
@@ -1237,6 +1293,7 @@ function Get-DispatchSummary {
             UsageLimitUntilUtc = if ($agyUsageLimit.Count -gt 0) { ConvertTo-IsoUtcText -Value $agyUsageLimit[0].ExpiresAt } else { $null }
             # agy-health.json 的 reset-time 對應面板的 server-reset，其餘（default）視為預估。
             UsageLimitBasis   = if ($agyUsageLimit.Count -gt 0) { if ($agyUsageLimit[0].ExpiresBasis -ceq 'reset-time') { 'server-reset' } else { 'default' } } else { $null }
+            PermissionStatus  = Get-AgyPermissionStatus -SettingsPath $AgySettingsPath -Warnings $warnings
         }
     }
 
@@ -1318,6 +1375,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             $dispatchSummary = Get-DispatchSummary -Roots @($roots) -AccountNames $accountNames `
                 -HealthPath (Join-Path -Path (Split-Path -Parent $MachineConfigPath) -ChildPath 'codex-account-health.json') `
                 -AgyHealthDirectory (Split-Path -Parent $MachineConfigPath) `
+                -AgyInstalled (-not [string]::IsNullOrWhiteSpace((Get-AgyExecutablePath))) `
                 -RunScriptPath (Join-Path -Path $PSScriptRoot -ChildPath 'codex-run\70-run.ps1')
         }
         catch {

@@ -227,6 +227,58 @@ test('antigravity-row no antigravity dispatch account leaves the quota block unc
   const old = parseDispatch({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', Unsupported: [] }, { Name: 'x', Platform: 5, Unsupported: [] }] })
   expect(old?.accounts.map(item => item.Platform ?? null)).toEqual([null, 'antigravity', null])
 })
+test('antigravity-row shows an idle row when nothing is recorded and marks a permission mismatch in red', () => {
+  const agyRow = (fields: Record<string, unknown> = {}) => {
+    const value = documentWith({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [], ...fields }], totalCount: 0, warnings: [], error: null })
+    return buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now).quota.rows[0]
+  }
+  const mismatchName = 'Antigravity · 權限設定不符，派工會被拒絕'
+  const until = new Date(now.getTime() + 3 * 3600000).toISOString()
+  // 沒有任何狀態：灰點、「尚未派工」。
+  const idle = agyRow()
+  expect(idle.name).toBe('Antigravity')
+  expect(idle.dot).toBe('inactive')
+  expect(idle.tone).toBe('normal')
+  expect(idle.right).toBe('-')
+  expect(segmentsText(idle.extra)).toBe('尚未派工')
+  expect(idle.extra?.[0].tone).toBe('normal')
+  // 權限設定不符：紅點、紅色名稱帶狀態文字；沒有其他狀態時 extra 為「尚未派工」。
+  const mismatch = agyRow({ PermissionStatus: 'mismatch' })
+  expect(mismatch.name).toBe(mismatchName)
+  expect(mismatch.tone).toBe('error')
+  expect(mismatch.dot).toBe('error')
+  expect(segmentsText(mismatch.extra)).toBe('尚未派工')
+  // 與最近一次結果並存：extra 維持上次派工，不含「尚未派工」。
+  const withResult = agyRow({ PermissionStatus: 'mismatch', LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' })
+  expect(withResult.name).toBe(mismatchName)
+  expect(withResult.dot).toBe('error')
+  expect(segmentsText(withResult.extra)).toBe('上次派工完成 · 1 小時前')
+  expect(segmentsText(withResult.extra)).not.toContain('尚未派工')
+  // 與額度用完、不支援 model 並存：圓點紅色，extra 兩者並列。
+  const withLimit = agyRow({ PermissionStatus: 'mismatch', UsageLimitUntilUtc: until, UsageLimitBasis: 'server-reset', Unsupported: [{ Profile: 'agy-neon', Model: 'gemini-4-neon' }] })
+  expect(withLimit.dot).toBe('error')
+  expect(segmentsText(withLimit.extra)).toContain('額度用完')
+  expect(segmentsText(withLimit.extra)).toContain('不支援 gemini-4-neon')
+  // 不支援 model 並存最近結果為失敗：圓點維持黃色（現行優先序）。
+  const unsupportedFailed = agyRow({ LastResult: 'failed', LastFailureReason: 'timeout', Unsupported: [{ Model: 'gemini-4-neon' }] })
+  expect(unsupportedFailed.dot).toBe('warning')
+  expect(unsupportedFailed.name).toBe('Antigravity')
+  // 有紀錄且權限狀態非 mismatch 時，名稱、圓點與 extra 同改動前。
+  for (const status of ['ok', 'unknown', null, undefined, 5, 'MISMATCH', { a: 1 }]) {
+    const quiet = agyRow({ PermissionStatus: status, LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' })
+    expect(quiet.name).toBe('Antigravity')
+    expect(quiet.tone).toBe('normal')
+    expect(quiet.dot).toBe('inactive')
+    expect(segmentsText(quiet.extra)).toBe('上次派工完成 · 1 小時前')
+    expect(agyRow({ PermissionStatus: status }).name).toBe('Antigravity')
+    expect(segmentsText(agyRow({ PermissionStatus: status }).extra)).toBe('尚未派工')
+  }
+})
+test('antigravity-row parseDispatch keeps PermissionStatus and falls back to null for missing or non-string values', () => {
+  const parsed = parseDispatch({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [], PermissionStatus: 'mismatch' }, { Name: 'agy', Platform: 'antigravity', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', Unsupported: [], PermissionStatus: 5 }, { Name: 'agy', Platform: 'antigravity', Unsupported: [], PermissionStatus: null }], totalCount: 0, warnings: [], error: null })
+  expect(parsed?.accounts.map(item => item.PermissionStatus ?? null)).toEqual(['mismatch', null, null, null])
+  expect(parsed?.accounts.length).toBe(4)
+})
 test('quota-reset-display limit-reached account row shows the server reset time only while it is in the future', () => {
   // 重設時間不含時區，以本地時間解析；測試以本地時間建構 now，避免依賴執行機器的時區。
   const quotaRow = (nowAt: Date, resetLocal: string | null, kind = 'usage-limit') => {

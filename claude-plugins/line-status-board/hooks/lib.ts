@@ -702,7 +702,7 @@ export const WAITING_FUTURE_TOLERANCE_MS = REFRESH_MS
 export const WAITING_TOOL_NAMES = ['Bash', 'PowerShell', 'Write', 'Edit', 'NotebookEdit', 'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Skill']
 export type DispatchRun = { RunKey: string; LineSlug: string; State: string; LimitSource?: string | null; DispatchSlug?: string | null; TaskType?: string | null; ExecutorPlatform?: string | null; Profile?: string | null; Account?: string | null; Model?: string | null; WorkRoot?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; TerminatedByEntry?: string | null; OwnerRole?: string | null; OwnerPid?: number | null; OwnerLiveness?: string | null; ChildPid?: number | null; ChildLiveness?: string | null; Error?: string | null }
 export type DispatchUnsupported = { Profile?: string | null; Model?: string | null }
-export type DispatchAccount = { Name: string; Platform?: string | null; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null }
+export type DispatchAccount = { Name: string; Platform?: string | null; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null; PermissionStatus?: string | null }
 export type Dispatch = { runs: DispatchRun[]; accounts: DispatchAccount[]; totalCount: number; warnings: string[]; error: string | null; errorDetail?: string | null }
 export type WaitingKind = 'permission' | 'question' | 'plan'
 export type WaitingEntry = { key: string; sessionId: string; callId: string; kind: WaitingKind; tool: string | null; at: number }
@@ -720,7 +720,7 @@ function toDispatchAccount(value: unknown): DispatchAccount | null {
   const list = Array.isArray(value.Unsupported) ? value.Unsupported : isRecord(value.Unsupported) ? [value.Unsupported] : []
   return { Name: value.Name, Platform: text(value.Platform), LastResult: text(value.LastResult), LastFailureReason: text(value.LastFailureReason), LastRejectionKind: text(value.LastRejectionKind), LastLimitResetLocal: text(value.LastLimitResetLocal), LastEndedUtc: text(value.LastEndedUtc),
     Unsupported: list.filter(isRecord).map(item => ({ Profile: text(item.Profile), Model: text(item.Model) })),
-    UsageLimitUntilUtc: text(value.UsageLimitUntilUtc), UsageLimitBasis: text(value.UsageLimitBasis) }
+    UsageLimitUntilUtc: text(value.UsageLimitUntilUtc), UsageLimitBasis: text(value.UsageLimitBasis), PermissionStatus: text(value.PermissionStatus) }
 }
 export function parseDispatch(value: unknown): Dispatch | null {
   if (!isRecord(value)) return null
@@ -880,10 +880,17 @@ export function isAntigravityAccount(account: DispatchAccount): boolean { return
 export function findDispatchAccount(dispatch: Dispatch | null, name: string): DispatchAccount | undefined {
   return dispatch?.accounts.find(account => !isAntigravityAccount(account) && account.Name.toLowerCase() === name.toLowerCase())
 }
-// Antigravity 沒有額度查詢，只顯示上次派工結果、額度用完的恢復時間與不支援的 model。
+const AGY_NAME = 'Antigravity'
+const AGY_PERMISSION_TEXT = '權限設定不符，派工會被拒絕'
+const AGY_IDLE_TEXT = '尚未派工'
+// Antigravity 沒有額度查詢，只顯示上次派工結果、額度用完的恢復時間與不支援的 model；沒有這些狀態時顯示「尚未派工」。
+// 權限設定不符（派工入口會拒絕）時名稱帶狀態文字並以紅色呈現，圓點為紅色，與其他狀態並存。
 export function antigravityRow(account: DispatchAccount, now: Date): BoardRow {
+  const mismatch = account.PermissionStatus === 'mismatch'
   const limited = futureTimeText(account.UsageLimitUntilUtc, now) !== ''
-  return row('Antigravity', { dot: limited ? 'error' : account.Unsupported.length ? 'warning' : dispatchResultTone(account.LastResult), right: '-', extra: accountExtra(account, now) })
+  const dot = mismatch || limited ? 'error' : account.Unsupported.length ? 'warning' : dispatchResultTone(account.LastResult)
+  const extra = accountExtra(account, now) ?? [{ text: AGY_IDLE_TEXT, tone: 'normal' as const }]
+  return row(mismatch ? `${AGY_NAME} · ${AGY_PERMISSION_TEXT}` : AGY_NAME, { dot, tone: mismatch ? 'error' : 'normal', right: '-', extra })
 }
 
 const STORE_ID = /^[A-Za-z0-9_-]{1,128}$/

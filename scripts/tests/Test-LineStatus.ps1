@@ -33,6 +33,63 @@ function New-FakeQuotaScript {
     return $Path
 }
 
+# agy 權限設定夾具：<家目錄>\.gemini\antigravity-cli\settings.json 與 <家目錄>\.gemini\config\config.json。文字為空時不建立該檔。
+function New-AgyPermissionFixture {
+    param([string]$Name, [string]$SettingsText, [string]$ConfigText)
+
+    $fixtureHome = Join-Path $tempRoot ('agy-home-' + $Name)
+    $settings = Join-Path $fixtureHome '.gemini\antigravity-cli\settings.json'
+    $config = Join-Path $fixtureHome '.gemini\config\config.json'
+    New-Item -ItemType Directory -Force -Path $fixtureHome | Out-Null
+    foreach ($pair in @(@($settings, $SettingsText), @($config, $ConfigText))) {
+        if ([string]::IsNullOrEmpty([string]$pair[1])) { continue }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent ([string]$pair[0])) | Out-Null
+        [IO.File]::WriteAllText([string]$pair[0], [string]$pair[1], (New-Object Text.UTF8Encoding($false)))
+    }
+    return [pscustomobject]@{ Home = $fixtureHome; Settings = $settings; Config = $config }
+}
+
+# LOCALAPPDATA 夾具：有或沒有 agy\bin\agy.exe（內容為空的假檔，只供存在判定）。
+function New-AgyLocalAppData {
+    param([string]$Name, [bool]$WithAgy)
+
+    $directory = Join-Path $tempRoot ('localappdata-' + $Name)
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    if ($WithAgy) {
+        $binDirectory = Join-Path $directory 'agy\bin'
+        New-Item -ItemType Directory -Force -Path $binDirectory | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $binDirectory 'agy.exe'), [byte[]]@(77, 90))
+    }
+    return $directory
+}
+
+# 子行程環境注入：PATH 移除含 agy.* 的目錄（-ExtraPathDirectory 可補回一個目錄），LOCALAPPDATA 與 USERPROFILE 指向夾具。回傳結束碼與標準輸出文字。
+function Invoke-HostWithAgyEnvironment {
+    param([string[]]$ArgumentList, [string]$LocalAppData, [string]$UserProfileDirectory, [string]$ExtraPathDirectory)
+
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $hostPath
+    foreach ($argument in $ArgumentList) { $info.ArgumentList.Add($argument) }
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $kept = @([Environment]::GetEnvironmentVariable('PATH') -split ';' | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_) -and @(Get-ChildItem -LiteralPath $_ -Filter 'agy.*' -File -ErrorAction SilentlyContinue).Count -eq 0
+        })
+    if (-not [string]::IsNullOrWhiteSpace($ExtraPathDirectory)) { $kept = @($ExtraPathDirectory) + $kept }
+    $info.Environment['PATH'] = $kept -join ';'
+    $info.Environment['LOCALAPPDATA'] = $LocalAppData
+    $info.Environment['USERPROFILE'] = $UserProfileDirectory
+    $process = [Diagnostics.Process]::Start($info)
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $null = $stderrTask.GetAwaiter().GetResult()
+    return [pscustomobject]@{ Code = $process.ExitCode; Text = $stdout }
+}
+
 try {
     New-Item -ItemType Directory -Path $tempRoot | Out-Null
     $text = [IO.File]::ReadAllText((Resolve-Path $scriptPath).Path)
@@ -376,6 +433,25 @@ exit 0
         $keys = 'Name,CodexHome,State,PrimaryRemaining,PrimaryResetsAtLocal,PrimaryWindowMinutes,SecondaryRemaining,SecondaryResetsAtLocal,Error,ErrorKind,ErrorReason'
         $code -eq 0 -and @($quotaJson.quota).Count -eq 2 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and @($quotaJson.quota | Where-Object { ($_.PSObject.Properties.Name -join ',') -eq $keys -and $_.ErrorKind -eq 'auth-expired' -and $_.Error -match '失敗：' }).Count -eq 2
     }
+    # 單獨複製的腳本在已安裝 agy 的環境下載入不到 lib\agy-settings.ps1：權限狀態降級為 null 並加註，其餘輸出與結束碼不變。
+    Test-Case C30b {
+        $bundle = Join-Path $tempRoot 'bundle-agy'
+        $emptyRoot = Join-Path $tempRoot 'empty-root-agy'
+        New-Item -ItemType Directory -Path $bundle, $emptyRoot | Out-Null
+        $copiedScript = Join-Path $bundle 'Get-LineStatus.ps1'
+        Copy-Item -LiteralPath $scriptPath -Destination $copiedScript
+        $null = New-FakeQuotaScript -Path (Join-Path $bundle 'Get-CodexQuota.ps1') -Body "[Console]::Error.WriteLine('Get-CodexQuota.ps1 失敗：QuotaApiFailure; category=HttpFailure; status=401'); exit 1"
+        $machinePath = Join-Path $bundle 'machine.json'
+        $machine = @{ codex_accounts = @(@{ name = 'a'; codex_home = $fakeCodexHome }, @{ name = 'b'; codex_home = $fakeCodexHome }) } | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText($machinePath, $machine, (New-Object Text.UTF8Encoding($false)))
+        $profileFixture = New-AgyPermissionFixture -Name 'bundle' -SettingsText '{"permissions":{"allow":["read_file(*)"]}}'
+        $result = Invoke-HostWithAgyEnvironment -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copiedScript, '-WorkRoot', $emptyRoot, '-MachineConfigPath', $machinePath, '-AsJson') -LocalAppData (New-AgyLocalAppData -Name 'bundle' -WithAgy $true) -UserProfileDirectory $profileFixture.Home
+        $bundleJson = $result.Text | ConvertFrom-Json
+        $codexKeys = 'Name,Platform,LastResult,LastFailureReason,LastRejectionKind,LastLimitResetLocal,LastEndedUtc,Unsupported,UsageLimitUntilUtc,UsageLimitBasis'
+        $codexItems = @($bundleJson.dispatch.accounts | Where-Object { $_.Platform -eq 'codex' })
+        $agyItem = @($bundleJson.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+        $result.Code -eq 0 -and $codexItems.Count -eq 2 -and @($codexItems | Where-Object { ($_.PSObject.Properties.Name -join ',') -ne $codexKeys }).Count -eq 0 -and $agyItem.Count -eq 1 -and (@($agyItem[0].PSObject.Properties.Name) -contains 'PermissionStatus') -and $null -eq $agyItem[0].PermissionStatus -and @($bundleJson.dispatch.warnings) -contains 'Antigravity 權限設定無法檢查，未標示權限狀態'
+    }
     # 派工執行紀錄彙整（Invoke-CodexRun.ps1 的 runs\*.record.json）
     $dispatchNow = [DateTime]::new(2026, 11, 16, 12, 0, 0, [DateTimeKind]::Utc)
     $dispatchMain = Join-Path $tempRoot 'dispatch-main'
@@ -495,8 +571,18 @@ exit 0
     Test-Case D14-WARNING-NOTE { @($noLimit.warnings) -contains '帳號狀態檔無法讀取，未顯示不支援的 model，也未顯示額度用完的資訊' -and $null -eq $noLimit.accounts[0].UsageLimitUntilUtc -and $null -eq $noLimit.accounts[0].UsageLimitBasis }
     $dispatchMachine = Join-Path $tempRoot 'machine.json'
     [IO.File]::WriteAllText($dispatchMachine, (@{ codex_accounts = @(@{ name = 'acct-a'; codex_home = 'C:\x' }) } | ConvertTo-Json -Depth 4), $noBom)
-    $raw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot "$dispatchMain;$dispatchTree" -ForceWorkRoot $dispatchTree -MachineConfigPath $dispatchMachine -SkipQuota -AsJson
-    $code = $LASTEXITCODE
+    # agy 權限設定與安裝環境夾具：ok（allow 皆為唯讀已知動作）、mismatch（含 command(...)）、config 含寫入類規則、無法解析、兩個設定檔皆不存在。
+    $agyOk = New-AgyPermissionFixture -Name 'ok' -SettingsText '{"permissions":{"allow":["read_file(*)","read_url(*)"]}}'
+    $agyMismatch = New-AgyPermissionFixture -Name 'mismatch' -SettingsText '{"permissions":{"allow":["read_file(*)","command(git status)"]}}'
+    $agyConfigMismatch = New-AgyPermissionFixture -Name 'config-mismatch' -SettingsText '{"permissions":{"allow":["read_file(*)"]}}' -ConfigText '{"userSettings":{"permissions":{"allow":["write_file(*)"]}}}'
+    $agyUnparseable = New-AgyPermissionFixture -Name 'unparseable' -SettingsText '{ not json'
+    $agyNoSettings = New-AgyPermissionFixture -Name 'none'
+    $localAppDataInstalled = New-AgyLocalAppData -Name 'installed' -WithAgy $true
+    $localAppDataMissing = New-AgyLocalAppData -Name 'missing' -WithAgy $false
+    # 未安裝 agy 的環境：Antigravity 項目不輸出。
+    $uninstalled = Invoke-HostWithAgyEnvironment -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, '-WorkRoot', "$dispatchMain;$dispatchTree", '-ForceWorkRoot', $dispatchTree, '-MachineConfigPath', $dispatchMachine, '-SkipQuota', '-AsJson') -LocalAppData $localAppDataMissing -UserProfileDirectory $agyOk.Home
+    $raw = $uninstalled.Text -split "`r?`n"
+    $code = $uninstalled.Code
     $dispatchJson = ($raw -join "`n") | ConvertFrom-Json
     Test-Case D15 { $code -eq 0 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and $dispatchJson.dispatch.totalCount -eq 18 -and $dispatchJson.dispatch.timeoutSeconds -eq 1800 -and @($dispatchJson.dispatch.accounts).Count -eq 1 -and $dispatchJson.dispatch.accounts[0].Name -eq 'acct-a' -and @($dispatchJson.dispatch.accounts[0].Unsupported).Count -eq 0 -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitUntilUtc') -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitBasis') -and $null -eq $dispatchJson.dispatch.accounts[0].UsageLimitUntilUtc -and $null -eq $dispatchJson.dispatch.error -and @($dispatchJson.lines).Count -eq 0 }
     $rawText = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot "$dispatchMain;$dispatchTree" -MachineConfigPath $dispatchMachine -SkipQuota
@@ -534,27 +620,31 @@ exit 0
         @{ reason_code = 'model-not-supported'; executor_id = 'agy-old'; model = 'gemini-old'; recorded_at_utc = '2026-11-14T00:00:00Z'; expires_at_utc = '2026-11-15T00:00:00Z'; expires_basis = 'default' }
     )
     $agyDirFull = New-AgyHealthDir -Name 'agy-health-full' -Entries $agyHealthEntries
-    $agyFull = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyDirFull -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyFull = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyDirFull -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     $agyFullItem = @($agyFull.accounts | Where-Object { $_.Platform -eq 'antigravity' })
     Test-Case D21 { $agyFullItem.Count -eq 1 -and $agyFullItem[0].Name -eq 'agy' -and $agyFullItem[0].UsageLimitUntilUtc -eq '2026-11-16T15:30:00Z' -and $agyFullItem[0].UsageLimitBasis -eq 'server-reset' -and @($agyFullItem[0].Unsupported).Count -eq 1 -and $agyFullItem[0].Unsupported[0].Model -eq 'gemini-4-neon' -and $agyFullItem[0].Unsupported[0].Profile -eq 'agy-neon' -and $agyFullItem[0].LastResult -eq 'success' -and @($agyFull.warnings).Count -eq 0 }
     Test-Case D21b { @($agyFull.accounts | Where-Object { $_.Platform -eq 'codex' }).Count -eq 1 -and @($agyFull.accounts)[0].Name -eq 'acct-a' -and @($agyFull.accounts)[0].Platform -eq 'codex' }
     $agyDirDefault = New-AgyHealthDir -Name 'agy-health-default' -Entries @($agyHealthEntries[0])
-    $agyDefault = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirDefault -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyDefault = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirDefault -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     Test-Case D22 { $agyDefault.accounts[0].Name -eq 'agy' -and $agyDefault.accounts[0].UsageLimitUntilUtc -eq '2026-11-16T14:00:00Z' -and $agyDefault.accounts[0].UsageLimitBasis -eq 'default' -and @($agyDefault.accounts[0].Unsupported).Count -eq 0 }
     $agyDirExpired = New-AgyHealthDir -Name 'agy-health-expired' -Entries @($agyHealthEntries[2], $agyHealthEntries[4])
-    $agyExpired = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirExpired -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyExpired = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirExpired -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     Test-Case D23 { @($agyExpired.accounts).Count -eq 1 -and $null -eq $agyExpired.accounts[0].UsageLimitUntilUtc -and $null -eq $agyExpired.accounts[0].UsageLimitBasis -and @($agyExpired.accounts[0].Unsupported).Count -eq 0 -and @($agyExpired.warnings).Count -eq 0 }
     $agyDirInvalid = New-AgyHealthDir -Name 'agy-health-invalid' -RawText '{ not json'
-    $agyInvalid = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirInvalid -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyInvalid = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirInvalid -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     Test-Case D24 { $null -eq $agyInvalid.error -and @($agyInvalid.warnings) -contains 'Antigravity 狀態檔無法讀取，未顯示額度用完與不支援的 model' -and @($agyInvalid.accounts).Count -eq 1 -and $agyInvalid.accounts[0].Platform -eq 'antigravity' -and $null -eq $agyInvalid.accounts[0].UsageLimitUntilUtc -and @($agyInvalid.accounts[0].Unsupported).Count -eq 0 -and $agyInvalid.accounts[0].LastResult -eq 'success' }
     $agyEmptyDir = Join-Path $tempRoot 'agy-health-none'
     New-Item -ItemType Directory -Force -Path $agyEmptyDir | Out-Null
-    $agyAbsent = Get-DispatchSummary -Roots @($dispatchMain) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
+    # 未安裝 agy 時，即使有 agy 的派工紀錄與（無法解析的）健康記錄檔也不輸出 Antigravity 項目，不讀取健康記錄，也不產生警告。
+    $agyAbsent = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyDirInvalid -AgyInstalled $false -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     Test-Case D25 { @($agyAbsent.accounts).Count -eq 1 -and @($agyAbsent.accounts | Where-Object { $_.Platform -eq 'antigravity' -or $_.Name -eq 'agy' }).Count -eq 0 -and @($agyAbsent.warnings).Count -eq 0 }
-    $agyRunsOnly = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
+    # 已安裝但沒有任何派工紀錄與健康記錄檔時，仍輸出 Antigravity 項目，Last* 為 null、Unsupported 為空；兩個權限設定檔皆不存在時 PermissionStatus 為 ok。
+    $agyIdle = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyNoSettings.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D25b { @($agyIdle.accounts).Count -eq 1 -and $agyIdle.accounts[0].Platform -eq 'antigravity' -and $agyIdle.accounts[0].Name -eq 'agy' -and $null -eq $agyIdle.accounts[0].LastResult -and $null -eq $agyIdle.accounts[0].LastFailureReason -and $null -eq $agyIdle.accounts[0].LastRejectionKind -and $null -eq $agyIdle.accounts[0].LastLimitResetLocal -and $null -eq $agyIdle.accounts[0].LastEndedUtc -and @($agyIdle.accounts[0].Unsupported).Count -eq 0 -and $null -eq $agyIdle.accounts[0].UsageLimitUntilUtc -and $null -eq $agyIdle.accounts[0].UsageLimitBasis -and $agyIdle.accounts[0].PermissionStatus -ceq 'ok' -and @($agyIdle.warnings).Count -eq 0 }
+    $agyRunsOnly = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     Test-Case D26 { @($agyRunsOnly.accounts).Count -eq 1 -and $agyRunsOnly.accounts[0].Platform -eq 'antigravity' -and $agyRunsOnly.accounts[0].LastResult -eq 'success' -and $agyRunsOnly.accounts[0].LastEndedUtc -eq '2026-11-16T11:10:00Z' -and $null -eq $agyRunsOnly.accounts[0].UsageLimitUntilUtc -and @($agyRunsOnly.warnings).Count -eq 0 }
-    $agyNoDir = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow
-    $agyHealthOnly = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirFull -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyNoDir = Get-DispatchSummary -Roots @($dispatchAgy) -AccountNames @() -HealthPath $healthMissing -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
+    $agyHealthOnly = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyDirFull -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     Test-Case D27 { @($agyNoDir.accounts).Count -eq 1 -and $null -eq $agyNoDir.accounts[0].UsageLimitUntilUtc -and @($agyHealthOnly.accounts).Count -eq 1 -and $agyHealthOnly.accounts[0].Platform -eq 'antigravity' -and $null -eq $agyHealthOnly.accounts[0].LastResult -and $agyHealthOnly.accounts[0].UsageLimitBasis -eq 'server-reset' }
     # 端到端使用實際時鐘，記錄的到期時間取遠未來。
     $agyJsonEntries = @(
@@ -563,21 +653,64 @@ exit 0
     )
     $agyJsonDir = New-AgyHealthDir -Name 'agy-health-json' -Entries $agyJsonEntries
     [IO.File]::WriteAllText((Join-Path $agyJsonDir 'machine.json'), (@{ codex_accounts = @(@{ name = 'acct-a'; codex_home = 'C:\x' }) } | ConvertTo-Json -Depth 4), $noBom)
-    $rawAgy = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $dispatchAgy -MachineConfigPath (Join-Path $agyJsonDir 'machine.json') -SkipQuota -AsJson
-    $codeAgy = $LASTEXITCODE
+    $installedRun = Invoke-HostWithAgyEnvironment -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, '-WorkRoot', $dispatchAgy, '-MachineConfigPath', (Join-Path $agyJsonDir 'machine.json'), '-SkipQuota', '-AsJson') -LocalAppData $localAppDataInstalled -UserProfileDirectory $agyOk.Home
+    $rawAgy = $installedRun.Text -split "`r?`n"
+    $codeAgy = $installedRun.Code
     $agyJson = ($rawAgy -join "`n") | ConvertFrom-Json
     $agyJsonItem = @($agyJson.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
     Test-Case D28 { $codeAgy -eq 0 -and ($rawAgy -join '') -notmatch '[^\u0000-\u007f]' -and @($agyJson.dispatch.accounts).Count -eq 2 -and $agyJson.dispatch.accounts[0].Platform -eq 'codex' -and $agyJsonItem.Count -eq 1 -and $agyJsonItem[0].Name -eq 'agy' -and $agyJsonItem[0].UsageLimitBasis -eq 'server-reset' -and @($agyJsonItem[0].Unsupported).Count -eq 1 }
-    # Codex 帳號名剛好是 agy 時，不因其執行紀錄產生 Antigravity 項目，兩者的最近結果也不互相污染（缺少 executor_platform 的舊紀錄視為 Codex）。
+    # 已安裝 agy 且 Codex 帳號名剛好是 agy 時，Codex 與 Antigravity 兩筆項目並存，兩者的最近結果不互相污染（缺少 executor_platform 的舊紀錄視為 Codex）。
     $dispatchClash = Join-Path $tempRoot 'dispatch-clash'
     New-RunFixture -Root $dispatchClash -Line 'line-clash' -RunKey 'codex-named-agy' -Fields @{ account = @{ name = 'agy'; codex_home = 'C:\x' }; ended_utc = '2026-11-16T11:05:00.0000000Z'; result = 'failed'; failure_reason = 'timeout' } -RecordUtc $dispatchNow.AddMinutes(-55)
-    $clashCodexOnly = Get-DispatchSummary -Roots @($dispatchClash) -AccountNames @('agy') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
-    Test-Case D29 { @($clashCodexOnly.accounts).Count -eq 1 -and $clashCodexOnly.accounts[0].Platform -eq 'codex' -and $clashCodexOnly.accounts[0].Name -eq 'agy' -and $clashCodexOnly.accounts[0].LastResult -eq 'failed' -and $clashCodexOnly.accounts[0].LastFailureReason -eq 'timeout' -and @($clashCodexOnly.runs | Where-Object { $_.RunKey -eq 'codex-named-agy' })[0].ExecutorPlatform -eq 'codex' }
+    $clashCodexOnly = Get-DispatchSummary -Roots @($dispatchClash) -AccountNames @('agy') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case D29 { @($clashCodexOnly.accounts).Count -eq 2 -and $clashCodexOnly.accounts[0].Platform -eq 'codex' -and $clashCodexOnly.accounts[0].Name -eq 'agy' -and $clashCodexOnly.accounts[0].LastResult -eq 'failed' -and $clashCodexOnly.accounts[0].LastFailureReason -eq 'timeout' -and $clashCodexOnly.accounts[1].Platform -eq 'antigravity' -and $null -eq $clashCodexOnly.accounts[1].LastResult -and @($clashCodexOnly.runs | Where-Object { $_.RunKey -eq 'codex-named-agy' })[0].ExecutorPlatform -eq 'codex' }
     New-RunFixture -Root $dispatchClash -Line 'line-clash' -RunKey 'agy-real' -Fields @{ executor_platform = 'antigravity'; account = @{ name = 'agy' }; ended_utc = '2026-11-16T11:30:00.0000000Z'; result = 'success' } -RecordUtc $dispatchNow.AddMinutes(-30)
-    $clashBoth = Get-DispatchSummary -Roots @($dispatchClash) -AccountNames @('agy') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -RunScriptPath $runScript -NowUtc $dispatchNow
+    $clashBoth = Get-DispatchSummary -Roots @($dispatchClash) -AccountNames @('agy') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
     $clashCodexItem = @($clashBoth.accounts | Where-Object { $_.Platform -eq 'codex' })
     $clashAgyItem = @($clashBoth.accounts | Where-Object { $_.Platform -eq 'antigravity' })
     Test-Case D30 { $clashCodexItem.Count -eq 1 -and $clashAgyItem.Count -eq 1 -and $clashCodexItem[0].LastResult -eq 'failed' -and $clashCodexItem[0].LastFailureReason -eq 'timeout' -and $clashAgyItem[0].LastResult -eq 'success' -and $null -eq $clashAgyItem[0].LastFailureReason -and @($clashBoth.runs | Where-Object { $_.RunKey -eq 'agy-real' })[0].ExecutorPlatform -eq 'antigravity' }
+    # agy 權限狀態：以夾具的設定檔檢查，結果為 ok、mismatch 或 unknown；檢查只讀取設定檔。
+    $permissionFixtureFiles = @($agyOk, $agyMismatch, $agyConfigMismatch, $agyUnparseable, $agyNoSettings | ForEach-Object { $_.Settings; $_.Config } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object)
+    $permissionHashBefore = @($permissionFixtureFiles | ForEach-Object { $_ + '|' + (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join "`n"
+    $permissionOptions = @{ Roots = @($dispatchEmpty); AccountNames = @(); HealthPath = $healthMissing; AgyHealthDirectory = $agyEmptyDir; AgyInstalled = $true; RunScriptPath = $runScript; NowUtc = $dispatchNow }
+    $permOk = Get-DispatchSummary @permissionOptions -AgySettingsPath $agyOk.Settings
+    $permMismatch = Get-DispatchSummary @permissionOptions -AgySettingsPath $agyMismatch.Settings
+    $permConfigMismatch = Get-DispatchSummary @permissionOptions -AgySettingsPath $agyConfigMismatch.Settings
+    Test-Case D31 { $permOk.accounts[0].PermissionStatus -ceq 'ok' -and $permMismatch.accounts[0].PermissionStatus -ceq 'mismatch' -and $permConfigMismatch.accounts[0].PermissionStatus -ceq 'mismatch' -and @($permMismatch.warnings).Count -eq 0 -and -not (@($permMismatch.accounts[0].PSObject.Properties.Name) -contains 'findings') }
+    $permUnknown = Get-DispatchSummary @permissionOptions -AgySettingsPath $agyUnparseable.Settings
+    Test-Case D32 { $permUnknown.accounts[0].PermissionStatus -ceq 'unknown' -and @($permUnknown.warnings).Count -eq 0 -and @($permUnknown.accounts).Count -eq 1 }
+    $permNone = Get-DispatchSummary @permissionOptions -AgySettingsPath $agyNoSettings.Settings
+    Test-Case D33 { $permNone.accounts[0].PermissionStatus -ceq 'ok' -and @($permNone.warnings).Count -eq 0 }
+    $permissionFilesAfter = @($agyOk, $agyMismatch, $agyConfigMismatch, $agyUnparseable, $agyNoSettings | ForEach-Object { $_.Settings; $_.Config } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object)
+    $permissionHashAfter = @($permissionFilesAfter | ForEach-Object { $_ + '|' + (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join "`n"
+    Test-Case D34 { $permissionFixtureFiles.Count -eq 5 -and $permissionHashBefore -eq $permissionHashAfter }
+    # 安裝判定：PATH 上有 agy.exe、僅預設安裝位置有、兩者皆無。
+    $pathAgyDirectory = Join-Path $tempRoot 'path-with-agy'
+    New-Item -ItemType Directory -Force -Path $pathAgyDirectory | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $pathAgyDirectory 'agy.exe'), [byte[]]@(77, 90))
+    $probeArguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ". '$scriptPath'; Write-Output ('[' + (Get-AgyExecutablePath) + ']')")
+    $probePath = Invoke-HostWithAgyEnvironment -ArgumentList $probeArguments -LocalAppData $localAppDataMissing -UserProfileDirectory $agyOk.Home -ExtraPathDirectory $pathAgyDirectory
+    $probeDefault = Invoke-HostWithAgyEnvironment -ArgumentList $probeArguments -LocalAppData $localAppDataInstalled -UserProfileDirectory $agyOk.Home
+    $probeNone = Invoke-HostWithAgyEnvironment -ArgumentList $probeArguments -LocalAppData $localAppDataMissing -UserProfileDirectory $agyOk.Home
+    Test-Case D35 {
+        $probePath.Code -eq 0 -and $probeDefault.Code -eq 0 -and $probeNone.Code -eq 0 -and
+        $probePath.Text.Trim() -ieq ('[' + (Join-Path $pathAgyDirectory 'agy.exe') + ']') -and
+        $probeDefault.Text.Trim() -ieq ('[' + (Join-Path $localAppDataInstalled 'agy\bin\agy.exe') + ']') -and
+        $probeNone.Text.Trim() -ceq '[]'
+    }
+    # 子行程 -AsJson：未安裝時沒有 Antigravity 項目；已安裝時有項目與 PermissionStatus 鍵。輸出為 ASCII、結束碼 0。
+    $jsonArguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, '-WorkRoot', $dispatchAgy, '-MachineConfigPath', $dispatchMachine, '-SkipQuota', '-AsJson')
+    $jsonMissing = Invoke-HostWithAgyEnvironment -ArgumentList $jsonArguments -LocalAppData $localAppDataMissing -UserProfileDirectory $agyMismatch.Home
+    $jsonInstalled = Invoke-HostWithAgyEnvironment -ArgumentList $jsonArguments -LocalAppData $localAppDataInstalled -UserProfileDirectory $agyMismatch.Home
+    $jsonMissingParsed = $jsonMissing.Text | ConvertFrom-Json
+    $jsonInstalledParsed = $jsonInstalled.Text | ConvertFrom-Json
+    $jsonInstalledItem = @($jsonInstalledParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+    Test-Case D36 {
+        $jsonMissing.Code -eq 0 -and $jsonInstalled.Code -eq 0 -and $jsonMissing.Text -notmatch '[^\u0000-\u007f]' -and $jsonInstalled.Text -notmatch '[^\u0000-\u007f]' -and
+        @($jsonMissingParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' }).Count -eq 0 -and
+        $jsonInstalledItem.Count -eq 1 -and (@($jsonInstalledItem[0].PSObject.Properties.Name) -contains 'PermissionStatus') -and $jsonInstalledItem[0].PermissionStatus -ceq 'mismatch' -and
+        @($jsonInstalledParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'codex' } | Where-Object { @($_.PSObject.Properties.Name) -contains 'PermissionStatus' }).Count -eq 0
+    }
     # 派工程式中斷後的待判定（pending）：存活判定取自紀錄的 processes，時限推導取自 -NowUtc；使用獨立 fixture 根目錄與獨立的彙整呼叫。
     . (Join-Path $PSScriptRoot '..\codex-run\15-liveness.ps1')
     $pendProcs = New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'

@@ -172,7 +172,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 
 **權限設定。** 派工入口每次以唯讀方式啟動 agy，派遣中的 agy 不寫檔、不執行命令，報告由入口寫入。因此：
 
-- `~/.gemini/antigravity-cli/settings.json` 與 `~/.gemini/config/config.json` 的 `permissions.allow` 只能含 `read_file(...)` 與 `read_url(...)` 兩種規則。`write_file(...)`、`command(...)`、`unsandboxed(...)`、任何 `mcp(...)` 與其他無法辨識的規則都會讓派工入口拒絕執行，`-Check` 的 `agy-permissions` 會列出那幾條規則，請自行移除。
+- `~/.gemini/antigravity-cli/settings.json` 與 `~/.gemini/config/config.json` 的 `permissions.allow` 只能含 `read_file(...)` 與 `read_url(...)` 兩種規則。`write_file(...)`、`command(...)`、`unsandboxed(...)`、任何 `mcp(...)` 與其他無法辨識的規則都會讓派工入口拒絕執行，`-Check` 的 `agy-permissions` 會列出那幾條規則，請自行移除。工作總覽的 Antigravity 列在 agy 已安裝且含這類規則時，會標示「權限設定不符，派工會被拒絕」。
 - 瀏覽器與桌面的測試取證是例外。派工入口只對登錄表列出的 Playwright 與 FlaUI.Mcp 工具放行，伺服器名稱一律加 `aia-` 前綴。`~/.gemini/config/mcp_config.json` 已有同名伺服器時入口拒絕執行。桌面操作的 FlaUI.Mcp 指令取自 `~/.ai-agents/.local/machine.json`，需先以 `scripts\Register-McpServer.ps1 -FlaUI` 寫入。
 
 **額度與暫時略過。** Antigravity 回報額度用完或不支援設定的 model 時，派工會暫時略過它，改派其他執行者；額度用完的記錄在服務端給的重設時間後自動恢復（沒有重設時間時為 1 小時），不支援 model 的記錄為 24 小時。額度提前恢復或更換訂閱後，可執行下列命令清除記錄，加 `-WhatIf` 只列出將清除的項目。

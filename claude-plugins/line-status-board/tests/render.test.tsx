@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { BoardSnapshot, CleanupItem, CleanupPlan } from '../types'
 import type { Engine, On } from 'claude-code'
-import { SELF_SESSION_TIMEOUT_MS, buildSnapshot } from '../hooks/lib'
+import { SELF_SESSION_TIMEOUT_MS, antigravityRow, buildSnapshot } from '../hooks/lib'
 import { notify } from '../hooks/register'
 
 const PANE = {
@@ -199,6 +199,16 @@ test('R11b empty states use section names', async ($, on) => {
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, quota: emptyBlock, lines: emptyBlock, workRoots: emptyBlock }) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   for (const text of ['（沒有 Codex 帳號資料）', '（沒有工作線）', '（沒有工作目錄）']) expect(await ui.find({ type: 'Text', text })).not.toBe(undefined)
+  await ui.unmount()
+})
+test('R11c quota block with only the Antigravity row does not show the empty Codex state', async ($, on) => {
+  const idleRow = antigravityRow({ Name: 'agy', Platform: 'antigravity', Unsupported: [] }, new Date('2026-11-16T12:00:00Z'))
+  mock.store(on)
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, quota: { ...block, rows: [idleRow] } }) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '（沒有 Codex 帳號資料）' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'Antigravity' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '尚未派工' })).not.toBe(undefined)
   await ui.unmount()
 })
 test('R12 R13 dot and number colours', async ($, on) => {
