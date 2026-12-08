@@ -475,6 +475,11 @@ function Get-LineRecord {
         NextStop             = $null
         NextStepSummary      = $null
         CheckpointUpdatedUtc = $null
+        CreatedUtc           = $null
+        HasRequirementSummary = $false
+        HasDesign            = $false
+        ReportUpdatedUtc     = $null
+        HasClosureReport     = $false
         Error                = $null
     }
 
@@ -498,6 +503,40 @@ function Get-LineRecord {
     }
     catch {
         $record.Error = ('line.json 解析失敗：{0}' -f $_.Exception.Message)
+    }
+
+    # 面板判定階段與最後活動時間用的原始訊號。line.json 解析失敗時維持 false 與 null；單一訊號讀取失敗只讓該欄位維持預設值。
+    if ($null -eq $record.Error) {
+        $createdUtc = $null
+        try {
+            $createdProperty = $line.PSObject.Properties['created-at-utc']
+            if ($null -ne $createdProperty) { $createdUtc = ConvertTo-UtcDateTime -Value $createdProperty.Value }
+            if ($null -eq $createdUtc) { $createdUtc = $LineFile.LastWriteTimeUtc }
+            $record.CreatedUtc = ConvertTo-IsoUtcText -Value $createdUtc
+        }
+        catch { $record.CreatedUtc = $null }
+        $handoffDirectory = $LineFile.Directory.FullName
+        try { $record.HasRequirementSummary = Test-Path -LiteralPath (Join-Path -Path $handoffDirectory -ChildPath 'requirement-summary.md') -PathType Leaf }
+        catch { $record.HasRequirementSummary = $false }
+        try { $record.HasDesign = Test-Path -LiteralPath (Join-Path -Path $handoffDirectory -ChildPath 'design.md') -PathType Leaf }
+        catch { $record.HasDesign = $false }
+        # 報告目錄只計直屬檔案，不含 runs 子目錄；派工的活動時間由派工紀錄另行提供。
+        try {
+            $reportDirectory = Join-Path -Path $Root -ChildPath ('.local\ai-sessions\report\{0}' -f $LineFile.Directory.Name)
+            if (Test-Path -LiteralPath $reportDirectory -PathType Container) {
+                $latest = @(Get-ChildItem -LiteralPath $reportDirectory -File -ErrorAction Stop | Sort-Object -Property LastWriteTimeUtc -Descending | Select-Object -First 1)
+                if ($latest.Count -gt 0) { $record.ReportUpdatedUtc = ConvertTo-IsoUtcText -Value $latest[0].LastWriteTimeUtc }
+            }
+        }
+        catch { $record.ReportUpdatedUtc = $null }
+        # 結案訊號只認驗收報告與結案報告兩個固定檔名，只看報告目錄的直屬檔案；其他檔名與 runs 子目錄內的同名檔不算。
+        try {
+            $closureDirectory = Join-Path -Path $Root -ChildPath ('.local\ai-sessions\report\{0}' -f $LineFile.Directory.Name)
+            foreach ($closureName in @('intent-acceptance.md', 'closure-report.md')) {
+                if (Test-Path -LiteralPath (Join-Path -Path $closureDirectory -ChildPath $closureName) -PathType Leaf) { $record.HasClosureReport = $true; break }
+            }
+        }
+        catch { $record.HasClosureReport = $false }
     }
 
     $checkpointPath = Join-Path -Path $Root -ChildPath ('.local\ai-sessions\report\{0}\handoff-checkpoint.md' -f $LineFile.Directory.Name)
@@ -1151,9 +1190,12 @@ function Get-DispatchSummary {
 
         [DateTime]$NowUtc = [DateTime]::UtcNow,
 
-        [int]$ReadLimit = 40,
+        [int]$ReadLimit = 300,
 
-        [int]$EndedLimit = 10
+        [int]$EndedLimit = 10,
+
+        # 精簡的已結束紀錄（history）保留的筆數上限。面板用它合併、分頁與推算線的最後活動時間。
+        [int]$HistoryLimit = 300
     )
 
     $warnings = New-Object -TypeName System.Collections.Generic.List[string]
@@ -1208,7 +1250,24 @@ function Get-DispatchSummary {
         })
     $open = @($runs | Where-Object { $_.State -eq 'running' -or $_.State -eq 'overdue' -or $_.State -eq 'pending' } | Sort-Object -Property StartedUtc -Descending)
     # 已結束段的排序鍵與面板顯示的時間同欄位：EndedUtc 缺值（invalid 紀錄）時回退 RecordUpdatedUtc。
-    $closed = @($runs | Where-Object { $_.State -eq 'ended' -or $_.State -eq 'invalid' } | Sort-Object -Property @{ Expression = { if ($null -eq $_.EndedUtc) { $_.RecordUpdatedUtc } else { $_.EndedUtc } }; Descending = $true } | Select-Object -First $EndedLimit)
+    $closedAll = @($runs | Where-Object { $_.State -eq 'ended' -or $_.State -eq 'invalid' } | Sort-Object -Property @{ Expression = { if ($null -eq $_.EndedUtc) { $_.RecordUpdatedUtc } else { $_.EndedUtc } }; Descending = $true })
+    $closed = @($closedAll | Select-Object -First $EndedLimit)
+    $history = @($closedAll | Select-Object -First $HistoryLimit | ForEach-Object {
+            [pscustomobject][ordered]@{
+                RunKey           = $_.RunKey
+                LineSlug         = $_.LineSlug
+                TaskType         = $_.TaskType
+                ExecutorPlatform = $_.ExecutorPlatform
+                Account          = $_.Account
+                State            = $_.State
+                Result           = $_.Result
+                FailureReason    = $_.FailureReason
+                RejectionKind    = $_.RejectionKind
+                EndedUtc         = $_.EndedUtc
+                RecordUpdatedUtc = $_.RecordUpdatedUtc
+                DurationSeconds  = $_.DurationSeconds
+            }
+        })
 
     $health = @()
     try {
@@ -1301,8 +1360,10 @@ function Get-DispatchSummary {
     return [pscustomobject][ordered]@{
         timeoutSeconds      = $limit.TimeoutSeconds
         turnEndGraceSeconds = $limit.TurnEndGraceSeconds
-        totalCount          = $groups.Count
+        # abandoned 紀錄不輸出，總數同樣不計入，避免面板以為還有未列出的紀錄。
+        totalCount          = $groups.Count - @($runs | Where-Object { $_.State -eq 'abandoned' }).Count
         runs                = @($open) + @($closed)
+        history             = @($history)
         accounts            = $accounts
         warnings            = @($warnings.ToArray())
         error               = $null
@@ -1385,6 +1446,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 turnEndGraceSeconds = $null
                 totalCount          = 0
                 runs                = @()
+                history             = @()
                 accounts            = @()
                 warnings            = @()
                 error               = '派工紀錄無法彙整，請按「重新整理」再試一次'

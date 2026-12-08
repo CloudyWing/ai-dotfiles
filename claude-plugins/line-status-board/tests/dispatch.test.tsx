@@ -1,9 +1,17 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, On } from 'claude-code'
-import type { BoardSnapshot } from '../types'
-import { accountExtra, buildSnapshot, dispatchBlock, dispatchDetailText, dispatchResultText, dispatchRow, durationText, newWaiting, parseDispatch, parseScriptOutput, parseSelfSessionId, parseWaiting, pickPermissionCall, reusableScriptOutput, scopedWaiting, scriptSignature, statusText, waitingKey, waitingKindForTool, waitingText, waitingToastText, DISPATCH_ENDED_LIMIT, SCRIPT_CACHE_KEY, WAITING_MAX_AGE_MS } from '../hooks/lib'
-import { ACTIVITY_TOLERANCE_MS, PERMISSION_ACTIVE_MS, prunableWaitingKeys, staleWaitingText, waitingDiagnostics, waitingVerdict } from '../hooks/lib'
-import type { Dispatch, DispatchRun, Document, PendingCall, Session, WaitingEntry } from '../hooks/lib'
+import type { Board } from '../types'
+import { buildBoard } from '../hooks/board/board'
+import { durationText } from '../hooks/board/common'
+import { dispatchDetailText, dispatchResultText, dispatchRow, parseDispatch, DISPATCH_PAGE_SIZE, dispatchTaskLabel, endedSource, endedView, lineDispatchBadge, mergeEndedRuns, pageEnded } from '../hooks/board/dispatch'
+import type { Dispatch, DispatchRun, DispatchHistoryItem } from '../hooks/board/dispatch'
+import { accountExtra, statusText, antigravityRow, codexQuotaRow, executorRows, executorSummary } from '../hooks/board/quota'
+import { parseScriptOutput, reusableScriptOutput, scriptSignature, SCRIPT_CACHE_KEY } from '../hooks/board/script'
+import type { Document } from '../hooks/board/script'
+import { parseSelfSessionId } from '../hooks/board/sessions'
+import type { Session } from '../hooks/board/sessions'
+import { ACTIVITY_TOLERANCE_MS } from '../hooks/board/waiting'
+import type { WaitingEntry } from '../hooks/board/waiting'
 
 const now = new Date('2026-11-16T12:00:00Z')
 const base: DispatchRun = { RunKey: 'k', LineSlug: 'line-a', State: 'ended', TaskType: 'review', Profile: 'review', Account: 'acct-a', Model: 'model-x' }
@@ -29,14 +37,14 @@ test('Z2a missing or malformed dispatch section keeps the rest of the board', ()
   expect(old.ok && old.value.dispatch).toBe(null)
   expect(parseDispatch('text')).toBe(null)
   expect(parseDispatch({ runs: 'x', accounts: null })).toEqual({ runs: [], accounts: [], totalCount: 0, warnings: [], error: null, errorDetail: null })
-  expect(dispatchBlock(null, now).errorMessage).toBe('狀態腳本沒有提供派工資料，請更新腳本後重新整理')
+  expect(endedView(null, now).errorMessage).toBe('狀態腳本沒有提供派工資料，請更新腳本後重新整理')
   const failed = parseDispatch({ runs: [], accounts: [], error: '派工紀錄無法彙整', errorDetail: '找不到路徑 C:\\secret\\a.record.json' })
-  expect(dispatchBlock(failed, now).errorMessage).toBe('派工紀錄無法彙整，請按「重新整理」再試一次')
-  expect(dispatchBlock(failed, now).errorMessage).not.toMatch(/C:|secret/)
+  expect(endedView(failed, now).errorMessage).toBe('派工紀錄無法彙整，請按「重新整理」再試一次')
+  expect(endedView(failed, now).errorMessage).not.toMatch(/C:|secret/)
   expect(JSON.parse(dispatchDetailText(failed) ?? '{}').errorDetail).toBe('找不到路徑 C:\\secret\\a.record.json')
-  const snap = buildSnapshot({ ok: true, value: documentWith(undefined) }, { ok: true, value: [] }, now)
-  expect(snap.dispatch.errorMessage).not.toBe(null)
-  expect(snap.quota.errorMessage).toBe(null)
+  const snap = buildBoard({ ok: true, value: documentWith(undefined) }, { ok: true, value: [] }, now)
+  expect(snap.ended.errorMessage).not.toBe(null)
+  expect(snap.sections.executors.errorMessage).toBe(null)
   expect(snap.dispatchDetail).toBe(null)
 })
 test('Z2a dispatch rows describe running, overdue, ended and unreadable runs without implying a stall', () => {
@@ -108,22 +116,21 @@ test('Z2a antigravity run keeps its executor platform and records without the fi
   // 帳號名相同的 Codex 與 Antigravity 兩個項目，各自只取自己平台的最近結果。
   const value = documentWith({ runs: [], accounts: [{ Name: 'agy', Platform: 'codex', LastResult: 'failed', LastFailureReason: 'timeout', LastEndedUtc: '2026-11-16T11:00:00Z', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', LastResult: 'success', LastEndedUtc: '2026-11-16T11:30:00Z', Unsupported: [] }], totalCount: 0, warnings: [], error: null })
   value.quota = [{ Name: 'agy', State: 'ok', PrimaryRemaining: 40 }]
-  const snap = buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now)
-  expect(snap.quota.rows.map(item => item.name)).toEqual(['agy', 'Antigravity'])
-  expect(segmentsText(snap.quota.rows[0].extra)).toContain('上次派工失敗（超過時限）')
-  expect(segmentsText(snap.quota.rows[1].extra)).toBe('上次派工完成 · 30 分鐘前')
+  const snap = buildBoard({ ok: true, value }, { ok: true, value: [] }, now)
+  expect(snap.sections.executors.rows.map(item => item.name)).toEqual(['agy', 'Antigravity'])
+  expect(segmentsText(snap.sections.executors.rows[0].extra)).toContain('上次派工失敗（超過時限）')
+  expect(segmentsText(snap.sections.executors.rows[1].extra)).toBe('上次派工完成 · 30 分鐘前')
 })
-test('Z2a dispatch block lists running and overdue runs first and limits the rest', () => {
+test('Z2a the running section lists open dispatches first and carries the dispatch warnings and detail', () => {
   const ended = Array.from({ length: 8 }, (_, i): DispatchRun => ({ ...base, RunKey: `e${i}`, LineSlug: `ended-${i}`, Result: 'success', EndedUtc: '2026-11-16T11:00:00Z' }))
   const value = dispatch([{ ...base, RunKey: 'r', LineSlug: 'running-1', State: 'running', StartedUtc: '2026-11-16T11:00:00Z' }, { ...base, RunKey: 'o', LineSlug: 'overdue-1', State: 'overdue', StartedUtc: '2026-11-16T09:00:00Z' }, ...ended], { totalCount: 30, warnings: ['讀不到派工的逾時設定'] })
-  const result = dispatchBlock(value, now)
-  expect(result.rows.length).toBe(2 + DISPATCH_ENDED_LIMIT)
-  expect(result.rows.slice(0, 2).map(item => item.name)).toEqual(['running-1 · 審查', 'overdue-1 · 審查'])
-  expect(result.hiddenCount).toBe(30 - result.rows.length)
-  expect(result.warning).toBe('讀不到派工的逾時設定')
-  expect(dispatchBlock(dispatch([]), now).rows).toEqual([])
+  const board = buildBoard({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota: [], warnings: [], dispatch: value } }, { ok: true, value: [] }, now)
+  expect(board.sections.running.rows.map(item => item.name)).toEqual(['running-1 · 審查', 'overdue-1 · 審查'])
+  expect(board.sections.running.rows.every(item => item.icon === 'dispatch')).toBe(true)
+  expect(board.sections.running.warning).toBe('讀不到派工的逾時設定')
   expect(JSON.parse(dispatchDetailText(value) ?? '{}').runs[0].RunKey).toBe('r')
   expect(dispatchDetailText(dispatch([]))).toBe(null)
+  expect(buildBoard({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota: [], warnings: [], dispatch: dispatch([]) } }, { ok: true, value: [] }, now).sections.running.rows).toEqual([])
 })
 test('Z2a account state joins the existing quota rows instead of a new block', () => {
   const value = documentWith({ runs: [], accounts: [
@@ -132,22 +139,22 @@ test('Z2a account state joins the existing quota rows instead of a new block', (
     { Name: 'acct-c', Unsupported: [{ Profile: 'review', Model: null }] }
   ], totalCount: 0, warnings: [], error: null })
   value.quota = [{ Name: 'ACCT-A', State: 'ok', PrimaryRemaining: 40 }, { Name: 'acct-b', State: 'unknown', ErrorKind: 'auth-expired', CodexHome: 'C:\\h' }, { Name: 'acct-c', State: 'ok', PrimaryRemaining: 90 }, { Name: 'acct-d', State: 'ok', PrimaryRemaining: 90 }]
-  const snap = buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now)
-  expect(snap.quota.rows.map(item => segmentsText(item.extra))).toEqual(['上次派工被拒絕（額度用完） · 1 小時前 · 不支援 model-x', '上次派工完成 · 1 分鐘前', '有不支援的 model', ''])
-  expect(snap.quota.rows[0].extra?.map(item => item.tone)).toEqual(['attention', 'normal', 'attention'])
-  expect(snap.quota.rows[1].login?.account).toBe('acct-b')
-  expect(JSON.stringify(snap.quota.rows[2])).not.toMatch(/review/)
+  const snap = buildBoard({ ok: true, value }, { ok: true, value: [] }, now)
+  expect(snap.sections.executors.rows.map(item => segmentsText(item.extra))).toEqual(['上次派工被拒絕（額度用完） · 1 小時前 · 不支援 model-x', '有不支援的 model', '', ''])
+  expect(snap.sections.executors.rows[0].extra?.map(item => item.tone)).toEqual(['normal', 'normal', 'warning'])
+  expect(snap.sections.executors.rows[3].login?.account).toBe('acct-b')
+  expect(JSON.stringify(snap.sections.executors.rows[1])).not.toMatch(/review/)
   expect(accountExtra(undefined, now)).toBe(null)
   expect(accountExtra({ Name: 'x', Unsupported: [] }, now)).toBe(null)
 })
 
-test('usage-limit-display account row shows the recorded recovery time between the last dispatch and the unsupported models', () => {
+test('usage-limit-display account row shows the recorded recovery time before the last dispatch and the unsupported models', () => {
   const localStamp = (at: Date) => `${pad2(at.getMonth() + 1)}/${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
   const pad2 = (value: number) => String(value).padStart(2, '0')
   const rowFor = (account: Record<string, unknown>, limited = false) => {
     const value = documentWith({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [], ...account }], totalCount: 0, warnings: [], error: null })
     value.quota = [limited ? { Name: 'acct-a', State: 'unknown', ErrorKind: 'limit-reached' } : { Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
-    return buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now).quota.rows[0]
+    return buildBoard({ ok: true, value }, { ok: true, value: [] }, now).sections.executors.rows[0]
   }
   const until = new Date(now.getTime() + 3 * 3600000)
   const untilText = new Date(until.getTime()).toISOString()
@@ -160,11 +167,12 @@ test('usage-limit-display account row shows the recorded recovery time between t
   expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: null }).extra)).toBe(estimated)
   expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText }).extra)).toBe(estimated)
   expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: 'unknown-basis' }).extra)).toBe(estimated)
-  // 順序：上次派工、額度用完、不支援。
+  // 順序：額度用完恢復時間、上次派工、不支援。
   const full = rowFor({ LastResult: 'rejected', LastRejectionKind: 'usage-limit', LastEndedUtc: '2026-11-16T11:00:00Z', LastLimitResetLocal: '2026-11-22T17:21:00', UsageLimitUntilUtc: untilText, UsageLimitBasis: 'server-reset', Unsupported: [{ Profile: 'review', Model: 'model-x' }] }, true)
-  expect(segmentsText(full.extra)).toBe(`上次派工被拒絕（額度用完） · 1 小時前 · 額度用完 · 恢復 ${localStamp(until)}（約 3 小時後） · 不支援 model-x`)
+  // 靠右已顯示「已達上限」時，恢復時間不再加「額度用完 · 」前綴，同因的「被拒絕（額度用完）」上次派工也省略。
+  expect(segmentsText(full.extra)).toBe(`恢復 ${localStamp(until)}（約 3 小時後） · 不支援 model-x`)
   expect(segmentsText(full.extra)).not.toMatch(/重設 /)
-  expect(full.extra?.map(item => item.tone)).toEqual(['attention', 'normal', 'attention', 'normal', 'attention'])
+  expect(full.extra?.map(item => item.tone)).toEqual(['warning', 'normal', 'warning'])
   // 額度用完的帳號列不出現「不支援」字樣。
   expect(segmentsText(rowFor({ UsageLimitUntilUtc: untilText, UsageLimitBasis: 'server-reset' }).extra)).not.toMatch(/不支援/)
   // 沒有額度用完段落時，既有的「重設」段落照舊。
@@ -185,44 +193,45 @@ test('antigravity-row quota block adds an Antigravity row after the Codex rows f
   const snapshotFor = (accounts: Record<string, unknown>[]) => {
     const value = documentWith({ runs: [], accounts, totalCount: 0, warnings: [], error: null })
     value.quota = [{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
-    return buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now)
+    return buildBoard({ ok: true, value }, { ok: true, value: [] }, now)
   }
   const codex = { Name: 'acct-a', Platform: 'codex', Unsupported: [] }
   const until = new Date(now.getTime() + 3 * 3600000)
   const untilText = until.toISOString()
   const limited = snapshotFor([codex, { Name: 'agy', Platform: 'antigravity', Unsupported: [], LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z', UsageLimitUntilUtc: untilText, UsageLimitBasis: 'server-reset' }])
-  expect(limited.quota.rows.map(item => item.name)).toEqual(['acct-a', 'Antigravity'])
-  expect(limited.quota.rows[1].right).toBe('-')
-  expect(limited.quota.rows[1].dot).toBe('error')
-  expect(limited.quota.rows[1].bar).toBe(null)
-  expect(segmentsText(limited.quota.rows[1].extra)).toBe(`上次派工完成 · 1 小時前 · 額度用完 · 恢復 ${localStamp(until)}（約 3 小時後）`)
-  expect(limited.quota.rows[0].extra ?? null).toBe(null)
+  expect(limited.sections.executors.rows.map(item => item.name)).toEqual(['acct-a', 'Antigravity'])
+  expect(limited.sections.executors.rows[1].right).toBe('已達上限')
+  expect(limited.sections.executors.rows[1].rightTone).toBe('error')
+  expect(limited.sections.executors.rows[1].dot).toBe('error')
+  expect(limited.sections.executors.rows[1].bar).toBe(null)
+  expect(segmentsText(limited.sections.executors.rows[1].extra)).toBe(`恢復 ${localStamp(until)}（約 3 小時後） · 上次派工完成 · 1 小時前`)
+  expect(limited.sections.executors.rows[0].extra ?? null).toBe(null)
   const estimated = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], UsageLimitUntilUtc: untilText, UsageLimitBasis: 'default' }])
-  expect(segmentsText(estimated.quota.rows[1].extra)).toBe(`額度用完 · 預估恢復 ${localStamp(until)}（約 3 小時後）`)
+  expect(segmentsText(estimated.sections.executors.rows[1].extra)).toBe(`預估恢復 ${localStamp(until)}（約 3 小時後）`)
   const unsupported = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [{ Profile: 'agy-neon', Model: 'gemini-4-neon' }] }])
-  expect(unsupported.quota.rows[1].dot).toBe('warning')
-  expect(segmentsText(unsupported.quota.rows[1].extra)).toBe('不支援 gemini-4-neon')
+  expect(unsupported.sections.executors.rows[1].dot).toBe('warning')
+  expect(segmentsText(unsupported.sections.executors.rows[1].extra)).toBe('不支援 gemini-4-neon')
   const quiet = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' }])
-  expect(quiet.quota.rows[1].dot).toBe('inactive')
-  expect(segmentsText(quiet.quota.rows[1].extra)).toBe('上次派工完成 · 1 小時前')
-  // 時間已過時不顯示額度用完，圓點依上次結果。
+  expect(quiet.sections.executors.rows[1].dot).toBe('inactive')
+  expect(segmentsText(quiet.sections.executors.rows[1].extra)).toBe('上次派工完成 · 1 小時前')
+  // 時間已過時不顯示額度用完；上次派工失敗不使圓點變色。
   const past = snapshotFor([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], LastResult: 'failed', LastFailureReason: 'timeout', UsageLimitUntilUtc: '2026-11-16T11:00:00Z', UsageLimitBasis: 'default' }])
-  expect(past.quota.rows[1].dot).toBe('error')
-  expect(segmentsText(past.quota.rows[1].extra)).toBe('上次派工失敗（超過時限）')
+  expect(past.sections.executors.rows[1].dot).toBe('inactive')
+  expect(segmentsText(past.sections.executors.rows[1].extra)).toBe('上次派工失敗（超過時限）')
 })
 test('antigravity-row no antigravity dispatch account leaves the quota block unchanged and never matches a Codex row by name', () => {
   const none = documentWith({ runs: [], accounts: [{ Name: 'acct-a', Platform: 'codex', Unsupported: [] }, { Name: 'acct-b', Unsupported: [] }], totalCount: 0, warnings: [], error: null })
   none.quota = [{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
-  const plain = buildSnapshot({ ok: true, value: none }, { ok: true, value: [] }, now)
-  expect(plain.quota.rows.map(item => item.name)).toEqual(['acct-a'])
-  expect(buildSnapshot({ ok: true, value: documentWith(undefined) }, { ok: true, value: [] }, now).quota.rows).toEqual([])
+  const plain = buildBoard({ ok: true, value: none }, { ok: true, value: [] }, now)
+  expect(plain.sections.executors.rows.map(item => item.name)).toEqual(['acct-a'])
+  expect(buildBoard({ ok: true, value: documentWith(undefined) }, { ok: true, value: [] }, now).sections.executors.rows).toEqual([])
   // Codex 帳號名剛好是 agy 時，不會取到 Antigravity 項目的資料。
   const clash = documentWith({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [{ Model: 'gemini-4-neon' }] }], totalCount: 0, warnings: [], error: null })
   clash.quota = [{ Name: 'agy', State: 'ok', PrimaryRemaining: 40 }]
-  const snap = buildSnapshot({ ok: true, value: clash }, { ok: true, value: [] }, now)
-  expect(snap.quota.rows.map(item => item.name)).toEqual(['agy', 'Antigravity'])
-  expect(snap.quota.rows[0].extra ?? null).toBe(null)
-  expect(segmentsText(snap.quota.rows[1].extra)).toBe('不支援 gemini-4-neon')
+  const snap = buildBoard({ ok: true, value: clash }, { ok: true, value: [] }, now)
+  expect(snap.sections.executors.rows.map(item => item.name)).toEqual(['agy', 'Antigravity'])
+  expect(snap.sections.executors.rows[0].extra ?? null).toBe(null)
+  expect(segmentsText(snap.sections.executors.rows[1].extra)).toBe('不支援 gemini-4-neon')
   // 舊版腳本沒有 Platform 欄位，解析為 null 並維持 Codex 行為。
   const old = parseDispatch({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', Unsupported: [] }, { Name: 'x', Platform: 5, Unsupported: [] }] })
   expect(old?.accounts.map(item => item.Platform ?? null)).toEqual([null, 'antigravity', null])
@@ -230,34 +239,34 @@ test('antigravity-row no antigravity dispatch account leaves the quota block unc
 test('antigravity-row shows an idle row when nothing is recorded and marks a permission mismatch in red', () => {
   const agyRow = (fields: Record<string, unknown> = {}) => {
     const value = documentWith({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [], ...fields }], totalCount: 0, warnings: [], error: null })
-    return buildSnapshot({ ok: true, value }, { ok: true, value: [] }, now).quota.rows[0]
+    return buildBoard({ ok: true, value }, { ok: true, value: [] }, now).sections.executors.rows[0]
   }
-  const mismatchName = 'Antigravity · 權限設定不符，派工會被拒絕'
   const until = new Date(now.getTime() + 3 * 3600000).toISOString()
   // 沒有任何狀態：灰點、「尚未派工」。
   const idle = agyRow()
   expect(idle.name).toBe('Antigravity')
   expect(idle.dot).toBe('inactive')
   expect(idle.tone).toBe('normal')
-  expect(idle.right).toBe('-')
+  expect(idle.right).toBe('可用')
   expect(segmentsText(idle.extra)).toBe('尚未派工')
   expect(idle.extra?.[0].tone).toBe('normal')
-  // 權限設定不符：紅點、紅色名稱帶狀態文字；沒有其他狀態時 extra 為「尚未派工」。
+  // 權限設定不符：紅點、靠右紅色「權限不符」；沒有其他狀態時 extra 為「尚未派工」。
   const mismatch = agyRow({ PermissionStatus: 'mismatch' })
-  expect(mismatch.name).toBe(mismatchName)
-  expect(mismatch.tone).toBe('error')
+  expect([mismatch.name, mismatch.right]).toEqual(['Antigravity', '權限不符'])
+  expect(mismatch.tone).toBe('normal')
+  expect(mismatch.rightTone).toBe('error')
   expect(mismatch.dot).toBe('error')
   expect(segmentsText(mismatch.extra)).toBe('尚未派工')
   // 與最近一次結果並存：extra 維持上次派工，不含「尚未派工」。
   const withResult = agyRow({ PermissionStatus: 'mismatch', LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' })
-  expect(withResult.name).toBe(mismatchName)
+  expect([withResult.name, withResult.right]).toEqual(['Antigravity', '權限不符'])
   expect(withResult.dot).toBe('error')
   expect(segmentsText(withResult.extra)).toBe('上次派工完成 · 1 小時前')
   expect(segmentsText(withResult.extra)).not.toContain('尚未派工')
   // 與額度用完、不支援 model 並存：圓點紅色，extra 兩者並列。
   const withLimit = agyRow({ PermissionStatus: 'mismatch', UsageLimitUntilUtc: until, UsageLimitBasis: 'server-reset', Unsupported: [{ Profile: 'agy-neon', Model: 'gemini-4-neon' }] })
   expect(withLimit.dot).toBe('error')
-  expect(segmentsText(withLimit.extra)).toContain('額度用完')
+  expect(segmentsText(withLimit.extra)).toContain('恢復')
   expect(segmentsText(withLimit.extra)).toContain('不支援 gemini-4-neon')
   // 不支援 model 並存最近結果為失敗：圓點維持黃色（現行優先序）。
   const unsupportedFailed = agyRow({ LastResult: 'failed', LastFailureReason: 'timeout', Unsupported: [{ Model: 'gemini-4-neon' }] })
@@ -284,126 +293,35 @@ test('quota-reset-display limit-reached account row shows the server reset time 
   const quotaRow = (nowAt: Date, resetLocal: string | null, kind = 'usage-limit') => {
     const value = documentWith({ runs: [], accounts: [{ Name: 'acct-a', LastResult: 'rejected', LastRejectionKind: kind, LastLimitResetLocal: resetLocal, LastEndedUtc: nowAt.toISOString(), Unsupported: [] }], totalCount: 0, warnings: [], error: null })
     value.quota = [{ Name: 'acct-a', State: 'unknown', ErrorKind: 'limit-reached' }]
-    return buildSnapshot({ ok: true, value }, { ok: true, value: [] }, nowAt).quota.rows[0]
+    return buildBoard({ ok: true, value }, { ok: true, value: [] }, nowAt).sections.executors.rows[0]
   }
   const reset = '2026-11-22T17:21:00'
-  expect(segmentsText(quotaRow(new Date(2026, 10, 18, 17, 21), reset).extra)).toBe('上次派工被拒絕（額度用完） · 剛剛 · 重設 11/22 17:21（約 4 天後）')
-  expect(segmentsText(quotaRow(new Date(2026, 10, 22, 14, 21), reset).extra)).toBe('上次派工被拒絕（額度用完） · 剛剛 · 重設 11/22 17:21（約 3 小時後）')
-  expect(segmentsText(quotaRow(new Date(2026, 10, 22, 17, 0), reset).extra)).toBe('上次派工被拒絕（額度用完） · 剛剛 · 重設 11/22 17:21（約 21 分鐘後）')
-  // 沒有重設時間、重設時間已過、無法解析，或拒絕種類不是 usage-limit 時維持原顯示。
+  expect(segmentsText(quotaRow(new Date(2026, 10, 18, 17, 21), reset).extra)).toBe('重設 11/22 17:21（約 4 天後）')
+  expect(segmentsText(quotaRow(new Date(2026, 10, 22, 14, 21), reset).extra)).toBe('重設 11/22 17:21（約 3 小時後）')
+  expect(segmentsText(quotaRow(new Date(2026, 10, 22, 17, 0), reset).extra)).toBe('重設 11/22 17:21（約 21 分鐘後）')
+  // 沒有重設時間、重設時間已過或無法解析時，靠右已顯示「已達上限」，同因的上次派工不重複，說明留白；拒絕種類不是 usage-limit 時仍顯示上次派工。
   for (const value of [null, '2026-11-22T17:21:00', 'not a time']) {
-    expect(segmentsText(quotaRow(new Date(2026, 10, 22, 17, 21), value).extra)).toBe('上次派工被拒絕（額度用完） · 剛剛')
+    expect(segmentsText(quotaRow(new Date(2026, 10, 22, 17, 21), value).extra)).toBe('')
   }
   expect(segmentsText(quotaRow(new Date(2026, 10, 18, 17, 21), reset, 'rate-limited').extra)).toBe('上次派工被拒絕（請求過於頻繁） · 剛剛')
-  expect(quotaRow(new Date(2026, 10, 18, 17, 21), reset).name).toBe('acct-a · 已達上限')
+  expect([quotaRow(new Date(2026, 10, 18, 17, 21), reset).name, quotaRow(new Date(2026, 10, 18, 17, 21), reset).right]).toEqual(['acct-a', '已達上限'])
   // 邊界：進位到下一個單位。
   const at = (h: number, m: number) => new Date(2026, 10, 22, h, m)
-  expect(segmentsText(quotaRow(at(16, 22), reset).extra)).toMatch(/（約 59 分鐘後）$/)
-  expect(segmentsText(quotaRow(at(16, 21), reset).extra)).toMatch(/（約 1 小時後）$/)
-  expect(segmentsText(quotaRow(new Date(2026, 10, 21, 18, 21), reset).extra)).toMatch(/（約 23 小時後）$/)
-  expect(segmentsText(quotaRow(new Date(2026, 10, 21, 17, 21), reset).extra)).toMatch(/（約 1 天後）$/)
-  expect(segmentsText(quotaRow(new Date(2026, 10, 21, 17, 51), reset).extra)).toMatch(/（約 1 天後）$/)
-  expect(segmentsText(quotaRow(new Date(2026, 10, 22, 17, 21), reset).extra)).toBe('上次派工被拒絕（額度用完） · 剛剛')
+  expect(segmentsText(quotaRow(at(16, 22), reset).extra)).toMatch(/^重設 11\/22 17:21（約 59 分鐘後）$/)
+  expect(segmentsText(quotaRow(at(16, 21), reset).extra)).toMatch(/^重設 11\/22 17:21（約 1 小時後）$/)
+  expect(segmentsText(quotaRow(new Date(2026, 10, 21, 18, 21), reset).extra)).toMatch(/^重設 11\/22 17:21（約 23 小時後）$/)
+  expect(segmentsText(quotaRow(new Date(2026, 10, 21, 17, 21), reset).extra)).toMatch(/^重設 11\/22 17:21（約 1 天後）$/)
+  expect(segmentsText(quotaRow(new Date(2026, 10, 21, 17, 51), reset).extra)).toMatch(/^重設 11\/22 17:21（約 1 天後）$/)
+  expect(segmentsText(quotaRow(new Date(2026, 10, 22, 17, 21), reset).extra)).toBe('')
   // 額度查詢正常、最近一次派工是 usage-limit 時不顯示重設時間。
   const okValue = documentWith({ runs: [], accounts: [{ Name: 'acct-a', LastResult: 'rejected', LastRejectionKind: 'usage-limit', LastLimitResetLocal: reset, LastEndedUtc: new Date(2026, 10, 18, 17, 21).toISOString(), Unsupported: [] }], totalCount: 0, warnings: [], error: null })
   okValue.quota = [{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
-  expect(segmentsText(buildSnapshot({ ok: true, value: okValue }, { ok: true, value: [] }, new Date(2026, 10, 18, 17, 21)).quota.rows[0].extra)).toBe('上次派工被拒絕（額度用完） · 剛剛')
+  expect(segmentsText(buildBoard({ ok: true, value: okValue }, { ok: true, value: [] }, new Date(2026, 10, 18, 17, 21)).sections.executors.rows[0].extra)).toBe('上次派工被拒絕（額度用完） · 剛剛')
   expect(parseDispatch({ runs: [], accounts: [{ Name: 'a', LastLimitResetLocal: 5, Unsupported: [] }] })?.accounts).toEqual([])
 })
 
 const entry = (sessionId: string, kind: WaitingEntry['kind'], at: number, tool: string | null = null, callId = 'toolu_1'): WaitingEntry => ({ key: `waiting:${sessionId}:${callId}`, sessionId, callId, kind, tool, at })
 const nowMs = now.getTime()
-test('Z2a waiting entries parse per tool call and hide internal tool names', () => {
-  expect(waitingKey('local_1', 'toolu_a')).toBe('waiting:local_1:toolu_a')
-  expect(waitingKey('local 1', 'toolu_a')).toBe(null)
-  expect(waitingKey('local_1', 'a:b')).toBe(null)
-  expect(parseWaiting('waiting:local_1:toolu_a', { kind: 'permission', tool: 'Write', at: 1794852541585 })).toEqual(entry('local_1', 'permission', 1794852541585, 'Write', 'toolu_a'))
-  expect(parseWaiting('waiting:local_1:toolu_a', { kind: 'permission', tool: 'mcp__server__tool', at: 1794852541585 })?.tool).toBe(null)
-  for (const [key, value] of [['other:x:y', { kind: 'plan', at: 1 }], ['waiting:local_1', { kind: 'plan', at: 1794852541585 }], ['waiting::x', { kind: 'plan', at: 1 }], ['waiting:x:y', { kind: 'nope', at: 1794852541585 }], ['waiting:x:y', { kind: 'plan', at: 'soon' }], ['waiting:x:y', { kind: 'plan', at: -1 }], ['waiting:x:y', { kind: 'plan', at: 1e20 }], ['waiting:x:y', 'plan']] as const) expect(parseWaiting(key, value)).toBe(null)
-  expect([waitingText(entry('a', 'permission', 0, 'Bash')), waitingText(entry('a', 'permission', 0)), waitingText(entry('a', 'question', 0)), waitingText(entry('a', 'plan', 0))]).toEqual(['等你同意：Bash', '等你同意', '等你回答', '等你核准計畫'])
-  expect([waitingKindForTool('AskUserQuestion'), waitingKindForTool('ExitPlanMode'), waitingKindForTool('Bash')]).toEqual(['question', 'plan', null])
-})
-test('Z2a waiting verdicts rely on write time, listing and later activity, with isRunning only removing old permission requests', () => {
-  const at = nowMs - 120000
-  const live: Session = { sessionId: 'a', isRunning: true, lastActivityAt: new Date(at - 5000).toISOString() }
-  const verdict = (session: Session | undefined, value: WaitingEntry) => { const result = waitingVerdict(session, value, nowMs); return `${result.state}:${result.reason}` }
-  expect(verdict(live, entry('a', 'permission', at))).toBe('active:ok')
-  expect(verdict({ ...live, isRunning: false }, entry('a', 'permission', at))).toBe('active:ok')
-  expect(verdict({ ...live, isRunning: undefined }, entry('a', 'permission', at))).toBe('active:ok')
-  expect(verdict({ ...live, isRunning: false, lastActivityAt: new Date(nowMs - 31 * 60000).toISOString() }, entry('a', 'plan', nowMs - 30 * 60000))).toBe('active:ok')
-  expect(verdict({ ...live, lastActivityAt: new Date(at + ACTIVITY_TOLERANCE_MS).toISOString() }, entry('a', 'permission', at))).toBe('active:ok')
-  expect(verdict({ ...live, lastActivityAt: new Date(at + ACTIVITY_TOLERANCE_MS + 1).toISOString() }, entry('a', 'permission', at))).toBe('hidden:activity-after')
-  expect(verdict({ ...live, isArchived: true }, entry('a', 'permission', at))).toBe('hidden:archived')
-  expect(verdict({ ...live, lastActivityAt: undefined }, entry('a', 'permission', at))).toBe('hidden:no-activity-time')
-  expect(verdict({ ...live, lastActivityAt: new Date(nowMs - WAITING_MAX_AGE_MS - 10000).toISOString() }, entry('a', 'question', nowMs - WAITING_MAX_AGE_MS - 1))).toBe('hidden:expired')
-  expect(verdict(live, entry('a', 'permission', nowMs + 10 * 60000))).toBe('hidden:future')
-  expect(verdict(undefined, entry('a', 'permission', at))).toBe('hidden:not-listed')
-  const old = nowMs - PERMISSION_ACTIVE_MS - 1000
-  const oldSession = { ...live, lastActivityAt: new Date(old - 1000).toISOString() }
-  expect(verdict(oldSession, entry('a', 'permission', old))).toBe('stale:stale-permission')
-  expect(verdict({ ...oldSession, isRunning: undefined }, entry('a', 'permission', old))).toBe('stale:stale-permission')
-  expect(verdict({ ...oldSession, isRunning: false }, entry('a', 'permission', old))).toBe('hidden:not-running')
-  expect(verdict(oldSession, entry('a', 'permission', nowMs - PERMISSION_ACTIVE_MS))).toBe('active:ok')
-  expect(staleWaitingText(entry('a', 'permission', nowMs - 12 * 60000, 'Bash'), now)).toBe('同意請求 12 分鐘前：Bash')
-  expect(staleWaitingText(entry('a', 'permission', nowMs - 12 * 60000), now)).toBe('同意請求 12 分鐘前')
-  const sessions: Session[] = [{ ...live, sessionId: 'a', title: 'A' }, { ...live, sessionId: 'b', title: 'B' }, { title: 'no id' }, { ...live, sessionId: 'archived', isArchived: true, title: 'Archived' }, { ...oldSession, sessionId: 'old', title: 'Old' }]
-  const picked = scopedWaiting(sessions, [entry('b', 'plan', at - 1000, null, 'c1'), entry('a', 'question', at, null, 'c2'), entry('a', 'permission', at - 3000, 'Bash', 'c3'), entry('archived', 'plan', at), entry('zzz', 'plan', at), entry('old', 'permission', old, 'Bash', 'c4'), entry('old', 'question', old + 500, null, 'c5')], nowMs)
-  expect(picked.map(item => [item.session.title, item.entry.callId, item.state])).toEqual([['Old', 'c5', 'active'], ['A', 'c3', 'active'], ['B', 'c1', 'active']])
-  const onlyStale = scopedWaiting([{ ...oldSession, sessionId: 'old', title: 'Old' }], [entry('old', 'permission', old, 'Bash', 'c4')], nowMs)
-  expect(onlyStale.map(item => [item.entry.callId, item.state])).toEqual([['c4', 'stale']])
-})
-test('Z2a the reader prunes keys of archived, answered, expired, or stopped sessions but never its own or keys of unlisted sessions', () => {
-  const at = nowMs - 120000
-  const old = nowMs - PERMISSION_ACTIVE_MS - 1000
-  const sessions: Session[] = [
-    { sessionId: 'live', isRunning: false, lastActivityAt: new Date(at - 1000).toISOString() },
-    { sessionId: 'archived', isArchived: true, lastActivityAt: new Date(at - 1000).toISOString() },
-    { sessionId: 'answered', isRunning: true, lastActivityAt: new Date(at + ACTIVITY_TOLERANCE_MS + 5000).toISOString() },
-    { sessionId: 'stopped', isRunning: false, lastActivityAt: new Date(old - 1000).toISOString() },
-    { sessionId: 'unknown-time', isRunning: true }
-  ]
-  const waiting = [
-    entry('live', 'permission', at, 'Bash', 'k1'), entry('archived', 'plan', at, null, 'k2'), entry('answered', 'question', at, null, 'k3'),
-    entry('stopped', 'permission', old, 'Bash', 'k4'), entry('unknown-time', 'plan', at, null, 'k5'), entry('gone', 'plan', at, null, 'k6'),
-    entry('gone', 'plan', old, null, 'k7'), entry('local_me', 'plan', old, null, 'k8'), entry('live', 'question', nowMs - WAITING_MAX_AGE_MS - 1, null, 'k9')
-  ]
-  expect(prunableWaitingKeys(waiting, sessions, 'local_me', nowMs).map(key => key.split(':')[2])).toEqual(['k2', 'k3', 'k4', 'k9'])
-})
-test('Z2a waiting diagnostics show what the reader saw for each entry', () => {
-  const at = nowMs - 120000
-  const sessions: Session[] = [{ sessionId: 'a', title: 'A', isRunning: false, lastActivityAt: new Date(at - 1000).toISOString() }]
-  const diag = waitingDiagnostics([entry('a', 'permission', at, 'Bash'), entry('gone', 'plan', at - 1)], sessions, nowMs)
-  expect(diag.map(item => [item.sessionId, item.title, item.state, item.reason, item.isRunning, item.lastActivityAt, item.ageSeconds])).toEqual([
-    ['gone', null, 'hidden', 'not-listed', null, null, 120],
-    ['a', 'A', 'active', 'ok', false, new Date(at - 1000).toISOString(), 120]
-  ])
-  const text = dispatchDetailText(null, diag)
-  expect(JSON.parse(text ?? '{}').waiting.length).toBe(2)
-  expect(dispatchDetailText(null, [])).toBe(null)
-})
-test('Z2a permission requests map to the pending tool call without overwriting questions or plans', () => {
-  const calls = new Map<string, PendingCall>([['t1', { tool: 'Bash', asked: false, marked: false }], ['t2', { tool: 'Bash', asked: true, marked: false }], ['t3', { tool: 'ExitPlanMode', asked: false, marked: true }], ['t4', { tool: 'Write', asked: false, marked: true }]])
-  expect(pickPermissionCall(calls, 'Bash')).toBe('t2')
-  calls.get('t2')!.marked = true
-  expect(pickPermissionCall(calls, 'Bash')).toBe('t1')
-  expect(pickPermissionCall(calls, 'ExitPlanMode')).toBe(null)
-  expect(pickPermissionCall(calls, 'AskUserQuestion')).toBe(null)
-  expect(pickPermissionCall(calls, 'Write')).toBe(null)
-  expect(pickPermissionCall(calls, 'Read')).toBe(null)
-  const ambiguous = new Map<string, PendingCall>([['u1', { tool: 'Edit', asked: false, marked: false }], ['u2', { tool: 'Edit', asked: false, marked: false }], ['v1', { tool: 'Write', asked: true, marked: false }], ['v2', { tool: 'Write', asked: true, marked: false }], ['v3', { tool: 'Write', asked: false, marked: false }]])
-  expect(pickPermissionCall(ambiguous, 'Edit')).toBe(null)
-  expect(pickPermissionCall(ambiguous, 'Write')).toBe(null)
-})
-test('Z2a new waiting toasts start from a baseline, fire once per wait and skip stale requests', () => {
-  const items = [{ session: { sessionId: 'a', title: '任務一' }, entry: entry('a', 'permission', 10, 'Write') }]
-  const first = newWaiting(null, items)
-  expect(first.added).toEqual([])
-  expect(newWaiting(first.next, items).added).toEqual([])
-  const again = newWaiting(first.next, [...items, { session: { sessionId: 'b', name: 'line-b' }, entry: entry('b', 'question', 20) }, { session: { sessionId: 'c', name: 'line-c' }, entry: entry('c', 'permission', 30, 'Bash'), state: 'stale' as const }])
-  expect(again.added).toEqual([{ title: 'line-b', text: '等你回答' }])
-  expect(waitingToastText(again.added)).toBe('「line-b」等你回答')
-  expect(waitingToastText([{ title: 'A', text: 'x' }, { title: 'B', text: 'y' }, { title: 'C', text: 'z' }, { title: 'D', text: 'w' }])).toBe('4 個 Session 在等你：A、B、C…')
-})
 test('Z2a waiting sessions are listed first, old permission requests are grey and uncounted', () => {
   const at = nowMs - 120000
   const old = nowMs - 12 * 60000
@@ -415,17 +333,17 @@ test('Z2a waiting sessions are listed first, old permission requests are grey an
     { sessionId: 'outside', cwd: 'D:\\other', title: '別處', isRunning: true, lastActivityAt: new Date(at - 1000).toISOString() }
   ]
   const waiting = [entry('wait', 'permission', at, 'Bash'), entry('answered', 'permission', at, 'Write'), entry('long', 'permission', old, 'Bash'), entry('outside', 'plan', at)]
-  const snap = buildSnapshot({ ok: true, value: documentWith({ runs: [], accounts: [] }) }, { ok: true, value: sessions }, now, null, null, waiting)
-  expect(snap.sessions.rows.map(item => item.name)).toEqual(['等待中', '已回應', '忙碌', '長時間工具'])
-  expect([snap.sessions.rows[0].dot, snap.sessions.rows[0].right]).toEqual(['warning', '等你同意：Bash · 2 分鐘前'])
-  expect(snap.sessions.rows[1].right).toBe('剛剛')
-  expect([snap.sessions.rows[3].dot, snap.sessions.rows[3].right]).toEqual(['inactive', '同意請求 12 分鐘前：Bash'])
+  const snap = buildBoard({ ok: true, value: documentWith({ runs: [], accounts: [] }) }, { ok: true, value: sessions }, now, null, null, waiting)
+  expect(snap.sections.running.rows.map(item => item.name)).toEqual(['等待中', '已回應', '忙碌', '長時間工具'])
+  expect([snap.sections.running.rows[0].dot, snap.sections.running.rows[0].right]).toEqual(['warning', '等你同意：Bash · 2 分鐘前'])
+  expect(snap.sections.running.rows[1].right).toBe('剛剛')
+  expect([snap.sections.running.rows[3].dot, snap.sections.running.rows[3].right]).toEqual(['inactive', '同意請求 12 分鐘前：Bash'])
   expect(snap.waitingCount).toBe(1)
   const detail = JSON.parse(snap.dispatchDetail ?? '{}')
   expect(detail.waiting.map((item: { sessionId: string; state: string; isRunning: unknown }) => [item.sessionId, item.state, item.isRunning])).toEqual([['long', 'stale', true], ['wait', 'active', false], ['answered', 'hidden', true], ['outside', 'active', true]])
   expect(statusText(2, 40, 1)).toBe('1 等你 · 2 執行中 · 額度 40%')
   expect(statusText(2, 40)).toBe('2 執行中 · 額度 40%')
-  expect(buildSnapshot({ ok: false, error: 'x' }, { ok: true, value: sessions }, now, null, null, waiting).waitingCount).toBe(0)
+  expect(buildBoard({ ok: false, error: 'x' }, { ok: true, value: sessions }, now, null, null, waiting).waitingCount).toBe(0)
 })
 test('Z2a self session id and shared script output helpers', () => {
   expect(parseSelfSessionId({ structuredContent: { sessionId: 'local_abc-1' } })).toBe('local_abc-1')
@@ -667,27 +585,28 @@ test('Z2a session start keeps a wait written while the session id was still bein
 })
 
 const PANE = { plugin: 'line-status-board', component: 'Pane', requestId: 'line-status-board', props: { title: '工作總覽', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
-test('Z2a the dispatch block renders rows, an empty state and a copy button for details', async ($, on) => {
+test('Z2a the running section renders dispatch rows, an empty state and a copy button for details', async ($, on) => {
   mock.store(on)
   const value = dispatch([{ ...base, State: 'running', StartedUtc: '2026-11-16T11:50:00Z', LastEventUtc: new Date(Date.now() - 90000).toISOString() }])
-  const filled = buildSnapshot({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota: [], warnings: [], dispatch: value } }, { ok: true, value: [] }, new Date())
-  const empty: BoardSnapshot = { ...filled, dispatch: { rows: [], stalledRows: [], hiddenCount: 0, errorMessage: null }, dispatchDetail: null }
-  let current: BoardSnapshot = filled
+  const filled = buildBoard({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota: [], warnings: [], dispatch: value } }, { ok: true, value: [] }, new Date())
+  const empty: Board = { ...filled, sections: { ...filled.sections, running: { rows: [], total: 0, errorMessage: null } }, dispatchDetail: null }
+  let current: Board = filled
   const copied: string[] = []
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? { value: { value: { shape: 'snapshot-7', value: current }, version: 1 } } : next(e))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? { value: { value: { shape: 'snapshot-9', value: current }, version: 1 } } : next(e))
   on('ui.copy', (_, e) => { copied.push(e.text); return { value: { isCopied: true } } })
   on('ui.toast', () => ({ value: undefined }))
   for (const surface of ['terminal', 'desktop'] as const) {
     current = filled
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: 'line-a · 審查' })).not.toBe(undefined)
-    expect(await ui.find({ type: 'Text', text: /^派工 顯示 1 筆，共 1 筆/ })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'toggle-running' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: /1 執行中 · 共 1 項/ })).not.toBe(undefined)
     expect((await ui.findAll({ type: 'Text' })).some(item => item.text === '最後事件 1 分鐘前' && item.props.color !== 'warning')).toBe(true)
     await ui.press({ key: 'copy-dispatch' })
     await ui.unmount()
     current = empty
     const blank = await $.ui.mount({ ...PANE, surface })
-    expect(await blank.find({ type: 'Text', text: '（沒有派工紀錄，派工開始後會列在這裡）' })).not.toBe(undefined)
+    expect(await blank.find({ type: 'Text', text: '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。' })).not.toBe(undefined)
     expect(await blank.find({ type: 'Button', key: 'copy-dispatch' })).toBe(undefined)
     await blank.unmount()
   }
@@ -701,7 +620,7 @@ test('Z2a pending runs say the dispatcher stopped and what to do next', () => {
   const noChild = dispatchRow({ ...pendingBase, ChildPid: null, ChildLiveness: null }, now)
   const claudeHost = dispatchRow({ ...pendingBase, OwnerRole: 'claude-host', ChildPid: null, ChildLiveness: null }, now)
   const claudeHostChildAlive = dispatchRow({ ...pendingBase, OwnerRole: 'claude-host', ChildLiveness: 'alive' }, now)
-  expect([childAlive.name, childAlive.tag, childAlive.right, childAlive.dot, segmentsText(childAlive.detail), childAlive.detail?.[0].tone]).toEqual(['line-a · 審查', 'acct-a', '1 小時前開始', 'warning', '待判定：派工程式已中斷，子行程仍在執行，暫勿重派', 'attention'])
+  expect([childAlive.name, childAlive.tag, childAlive.right, childAlive.dot, segmentsText(childAlive.detail), childAlive.detail?.[0].tone]).toEqual(['line-a · 審查', 'acct-a', '1 小時前開始', 'warning', '待判定：派工程式已中斷，子行程仍在執行，暫勿重派', 'warning'])
   expect([childGone.dot, segmentsText(childGone.detail)]).toEqual(['warning', '待判定：派工程式已中斷，結果不明，需整筆重跑'])
   expect([noChild.dot, segmentsText(noChild.detail)]).toEqual(['warning', '待判定：派工程式已中斷，結果不明，需整筆重跑'])
   expect([claudeHost.dot, segmentsText(claudeHost.detail)]).toEqual(['warning', '待判定：Claude Code 已結束，結果不明，需收尾後重跑'])
@@ -715,15 +634,14 @@ test('Z2a an unknown State still lands in the unreadable row', () => {
   const weird = dispatchRow({ RunKey: 'x', LineSlug: 'line-weird', State: 'weird', OwnerLiveness: 'gone', RecordUpdatedUtc: '2026-11-16T11:00:00Z' }, now)
   expect([weird.name, weird.dot, weird.tone, weird.right]).toEqual(['line-weird · 紀錄無法讀取', 'error', 'error', '1 小時前'])
 })
-test('Z2a dispatch block keeps pending runs with the active ones', () => {
+test('Z2a the running section keeps pending runs with the running ones and leaves ended runs out', () => {
   const ended = Array.from({ length: 6 }, (_, i): DispatchRun => ({ ...base, RunKey: `e${i}`, LineSlug: `ended-${i}`, Result: 'success', EndedUtc: '2026-11-16T11:00:00Z' }))
   const pending: DispatchRun = { ...base, RunKey: 'p', LineSlug: 'pending-1', State: 'pending', StartedUtc: '2026-11-16T10:00:00Z', OwnerRole: 'entry', OwnerLiveness: 'gone', ChildLiveness: null }
-  const result = dispatchBlock(dispatch([...ended, pending]), now)
-  expect(result.rows.length).toBe(1 + DISPATCH_ENDED_LIMIT)
-  expect(result.rows[0].name).toBe('pending-1 · 審查')
-  expect(result.rows.filter(item => item.name === 'pending-1 · 審查').length).toBe(1)
-  const crowded = dispatchBlock(dispatch([{ ...base, RunKey: 'r', LineSlug: 'running-1', State: 'running', StartedUtc: '2026-11-16T11:00:00Z' }, pending, ...ended]), now)
-  expect(crowded.rows.slice(0, 2).map(item => item.name)).toEqual(['running-1 · 審查', 'pending-1 · 審查'])
+  const running: DispatchRun = { ...base, RunKey: 'r', LineSlug: 'running-1', State: 'running', StartedUtc: '2026-11-16T11:00:00Z' }
+  const board = buildBoard({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota: [], warnings: [], dispatch: dispatch([running, pending, ...ended]) } }, { ok: true, value: [] }, now)
+  expect(board.sections.running.rows.map(item => item.name)).toEqual(['running-1 · 審查', 'pending-1 · 審查'])
+  expect(board.sections.running.total).toBe(2)
+  expect(board.summary.runningDispatches).toBe(1)
 })
 test('Z2a parseDispatch accepts the process fields and an older script output without them', () => {
   const parsed = parseDispatch({ runs: [
@@ -736,4 +654,292 @@ test('Z2a parseDispatch accepts the process fields and an older script output wi
   ], accounts: [] })
   expect(parsed?.runs.map(run => run.RunKey)).toEqual(['old', 'new', 'nulls'])
   expect(parsed?.runs[1].ChildLiveness).toBe('alive')
+})
+
+const ended = (index: number, fields: Partial<DispatchHistoryItem> = {}): DispatchHistoryItem => ({ RunKey: `e${index}`, LineSlug: `line-${index % 20}`, State: 'ended', TaskType: 'review', Result: 'success', ExecutorPlatform: 'codex', Account: 'acct-a', EndedUtc: new Date(now.getTime() - (index + 1) * 60000).toISOString(), DurationSeconds: 60, ...fields })
+const historyOf = (count: number): DispatchHistoryItem[] => [
+  ...Array.from({ length: 100 }, (_, index) => ended(index)),
+  ...Array.from({ length: 8 }, (_, index) => ended(100 + index, { LineSlug: `failed-${index}`, Result: 'failed', FailureReason: 'timeout' })),
+  ...Array.from({ length: 4 }, (_, index) => ended(108 + index, { LineSlug: `rejected-${index}`, Result: 'rejected', RejectionKind: 'usage-limit' })),
+  ...Array.from({ length: 3 }, (_, index) => ended(112 + index, { LineSlug: `invalid-${index}`, State: 'invalid', Result: null, EndedUtc: null, RecordUpdatedUtc: new Date(now.getTime() - 60000).toISOString() }))
+].slice(0, count)
+test('Z4 ended runs merge successes per line and type, keep failures and rejections as their own rows and page by ten', () => {
+  const view = endedView(dispatch([], { history: historyOf(115), totalCount: 115 }), now)
+  expect(view.totalRuns).toBe(115)
+  expect(view.abnormalRuns).toBe(11)
+  expect(view.items.length).toBe(20 + 8 + 4 + 3)
+  expect(view.note).toBe(null)
+  expect(view.items.filter(item => item.abnormal).length).toBe(11)
+  const merged = view.items.find(item => item.row.name === 'line-0 · 審查')
+  expect(merged?.runCount).toBe(5)
+  expect(segmentsText(merged?.row.detail)).toBe('acct-a · 完成 5 次 · 平均耗時 1 分鐘')
+  expect(merged?.row.tag).toBe('Codex')
+  const failed = view.items.find(item => item.row.name === 'failed-0 · 審查')
+  expect(segmentsText(failed?.row.detail)).toBe('acct-a · 失敗（超過時限）')
+  expect(failed?.row.dot).toBe('error')
+  const rejected = view.items.find(item => item.row.name === 'rejected-0 · 審查')
+  expect(segmentsText(rejected?.row.detail)).toBe('acct-a · 被拒絕（額度用完）')
+  expect(rejected?.row.dot).toBe('warning')
+  const invalid = view.items.find(item => item.row.name === 'invalid-0 · 審查')
+  expect(segmentsText(invalid?.row.detail)).toBe('acct-a · 紀錄無法讀取')
+  expect(invalid?.row.right).toBe('1 分鐘前')
+  const first = pageEnded(view, 'all', 1)
+  expect(DISPATCH_PAGE_SIZE).toBe(10)
+  expect([first.items.length, first.page, first.pageCount, first.rowCount, first.runCount]).toEqual([10, 1, 4, 35, 115])
+  expect(pageEnded(view, 'all', 4).items.length).toBe(5)
+  expect(pageEnded(view, 'all', 99).page).toBe(4)
+  expect(pageEnded(view, 'all', 0).page).toBe(1)
+  expect(pageEnded(view, 'all', Number.NaN).page).toBe(1)
+  const abnormal = pageEnded(view, 'abnormal', 1)
+  expect(abnormal.items.every(item => item.abnormal)).toBe(true)
+  expect([abnormal.items.length, abnormal.pageCount, abnormal.rowCount, abnormal.runCount]).toEqual([10, 2, 11, 11])
+  expect(pageEnded(view, 'abnormal', 2).items.length).toBe(1)
+  expect(pageEnded(endedView(dispatch([]), now), 'all', 1)).toEqual({ items: [], page: 1, pageCount: 1, rowCount: 0, runCount: 0 })
+})
+test('Z4 ended rows are ordered by their latest end time with missing times last, and records without a task type merge under one key', () => {
+  const groups = mergeEndedRuns([
+    ended(0, { LineSlug: 'a', TaskType: null, EndedUtc: '2026-11-16T10:00:00Z' }),
+    ended(1, { LineSlug: 'a', TaskType: null, EndedUtc: '2026-11-16T11:00:00Z' }),
+    ended(2, { LineSlug: 'b', EndedUtc: '2026-11-16T11:30:00Z' }),
+    ended(3, { LineSlug: 'c', EndedUtc: null, RecordUpdatedUtc: null }),
+    ended(4, { LineSlug: 'd', Result: 'failed', EndedUtc: '2026-11-16T09:00:00Z' })
+  ])
+  expect(groups.map(group => [group.lineSlug, group.kind, group.count])).toEqual([['b', 'success', 1], ['a', 'success', 2], ['d', 'failed', 1], ['c', 'success', 1]])
+  expect(groups[1].latest.RunKey).toBe('e1')
+  expect(dispatchTaskLabel({ TaskType: null })).toBe('派工')
+  expect(mergeEndedRuns([ended(0, { Result: null }), ended(1, { Result: 'something-new' })]).map(group => group.kind)).toEqual(['failed', 'failed'])
+})
+test('Z4 ended time falls back to the record time and the single-run text omits the count', () => {
+  const view = endedView(dispatch([], { history: [ended(0, { EndedUtc: null, RecordUpdatedUtc: '2026-11-16T11:00:00Z', DurationSeconds: null })], totalCount: 1 }), now)
+  expect(view.items[0].row.right).toBe('1 小時前')
+  expect(segmentsText(view.items[0].row.detail)).toBe('acct-a · 完成')
+})
+test('Z4 history is optional in the parsed section and falls back to the ended runs', () => {
+  expect(parseDispatch({ runs: [], accounts: [] })?.history).toBe(undefined)
+  const parsed = parseDispatch({ runs: [], accounts: [], history: [{ RunKey: 'h1', LineSlug: 'a', State: 'ended', Result: 'success' }, { RunKey: 5, LineSlug: 'a', State: 'ended' }, { RunKey: 'h3', LineSlug: 'a', State: 'ended', DurationSeconds: 'x' }] })
+  expect(parsed?.history?.map(item => item.RunKey)).toEqual(['h1'])
+  expect(parseDispatch({ runs: [], accounts: [], history: 'x' })?.history).toBe(undefined)
+  const runs: DispatchRun[] = [{ ...base, RunKey: 'run-e', State: 'ended', Result: 'success', EndedUtc: '2026-11-16T11:00:00Z' }, { ...base, RunKey: 'run-o', State: 'running' }, { ...base, RunKey: 'run-i', State: 'invalid' }]
+  expect(endedSource(dispatch(runs)).map(item => item.RunKey)).toEqual(['run-e', 'run-i'])
+  expect(endedSource(dispatch(runs, { history: [] })).map(item => item.RunKey)).toEqual(['run-e', 'run-i'])
+  expect(endedSource(dispatch(runs, { history: [ended(1)] })).map(item => item.RunKey)).toEqual(['e1'])
+  expect(endedSource(null)).toEqual([])
+  expect(endedView(dispatch(runs, { totalCount: 40 }), now).note).toBe('僅列出最近 2 筆（共 39 筆紀錄）')
+})
+test('Z4 line dispatch badge follows its five priorities', () => {
+  const at = (ms: number) => new Date(now.getTime() - ms).toISOString()
+  const mine = (fields: Partial<DispatchRun>): DispatchRun => ({ ...base, LineSlug: 'line-a', RunKey: `k-${Math.random()}`, ...fields })
+  const open = [mine({ State: 'pending', StartedUtc: at(1000) }), mine({ State: 'overdue', StartedUtc: at(2000) }), mine({ State: 'running', StartedUtc: at(3000) })]
+  expect(lineDispatchBadge('line-a', dispatch(open), now)).toEqual({ text: '待判定', tone: 'warning' })
+  expect(lineDispatchBadge('line-a', dispatch(open.slice(1)), now)).toEqual({ text: '逾時 · 審查', tone: 'error' })
+  expect(lineDispatchBadge('line-a', dispatch(open.slice(2)), now)).toEqual({ text: '派工中 · 審查', tone: 'success' })
+  const endedAt = (result: string, ms: number, extra: Partial<DispatchRun> = {}) => mine({ State: 'ended', Result: result, EndedUtc: at(ms), ...extra })
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('success', 3600000)]), now)).toBe(null)
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('failed', 3600000, { TaskType: 'edit' })]), now)).toEqual({ text: '實作失敗', tone: 'error' })
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('rejected', 3600000, { TaskType: 'survey' })]), now)).toEqual({ text: '取證被拒絕', tone: 'warning' })
+  // 只看最近一筆已結束紀錄，且超過三天不顯示；成功的結果不顯示徽章。
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('success', 7200000), endedAt('failed', 3600000)]), now)).toEqual({ text: '審查失敗', tone: 'error' })
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('success', 4 * 86400000)]), now)).toBe(null)
+  // history 內的已結束紀錄也算；其他線的紀錄與空資料沒有徽章。
+  expect(lineDispatchBadge('line-a', dispatch([], { history: [ended(0, { LineSlug: 'line-a' })] }), now)).toBe(null)
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('success', 3600000, { LineSlug: 'line-b' })]), now)).toBe(null)
+  expect(lineDispatchBadge('line-a', dispatch([]), now)).toBe(null)
+  expect(lineDispatchBadge('line-a', null, now)).toBe(null)
+})
+test('Z4 task labels include design, edit and survey and keep unknown types as dispatch', () => {
+  expect(['design', 'edit', 'survey', 'review', 'test', 'factcheck', 'image', 'other', 'constructor'].map(type => dispatchTaskLabel({ TaskType: type }))).toEqual(['設計', '實作', '取證', '審查', '測試', '事實查核', '影像', '派工', '派工'])
+})
+test('Z4 executor rows show only the current state: expired login has no extra and a reached limit starts with the recovery time', () => {
+  const accounts = [
+    { Name: 'expired', LastResult: 'rejected', LastRejectionKind: 'usage-limit', LastEndedUtc: '2026-11-16T11:00:00Z', UsageLimitUntilUtc: '2026-11-16T15:00:00Z', UsageLimitBasis: 'server-reset', Unsupported: [{ Model: 'model-x' }] },
+    { Name: 'limited', LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z', LastRejectionKind: 'usage-limit', LastLimitResetLocal: '2099-11-22T17:21:00', Unsupported: [{ Model: 'model-x' }] }
+  ]
+  const value = dispatch([], { accounts: accounts as Dispatch['accounts'], totalCount: 0 })
+  const expired = codexQuotaRow({ Name: 'expired', State: 'unknown', ErrorKind: 'auth-expired', CodexHome: 'C:\\home' }, value, now)
+  expect(expired.extra ?? null).toBe(null)
+  expect([expired.right, expired.tag, expired.wrap, expired.login?.account]).toEqual(['登入失效', 'Codex', true, 'expired'])
+  expect(segmentsText(expired.detail)).toBe('需重新登入才可派工')
+  const limited = codexQuotaRow({ Name: 'limited', State: 'unknown', ErrorKind: 'limit-reached' }, value, now)
+  expect(limited.right).toBe('已達上限')
+  expect(limited.extra?.[0].text).toMatch(/^重設 11\/22 17:21/)
+  expect(limited.extra?.[0].tone).toBe('warning')
+  expect(segmentsText(limited.extra)).toMatch(/ · 上次派工完成 · 1 小時前 · 不支援 model-x$/)
+  expect(limited.wrap).toBe(true)
+  // accountExtra 片段順序：恢復時間、上次派工、不支援的 model。
+  const order = accountExtra({ Name: 'x', LastResult: 'failed', LastFailureReason: 'timeout', LastEndedUtc: '2026-11-16T11:00:00Z', UsageLimitUntilUtc: '2026-11-16T15:00:00Z', UsageLimitBasis: 'default', Unsupported: [{ Model: 'm' }] }, now)
+  expect(order?.filter(item => item.text !== ' · ').map(item => item.text.split(' ')[0])).toEqual(['額度用完', '上次派工失敗（超過時限）', '不支援'])
+})
+test('Z4 executor rows list Codex accounts first and mark an Antigravity permission mismatch on the right', () => {
+  const agy = { Name: 'agy', Platform: 'antigravity', Unsupported: [], PermissionStatus: 'mismatch', LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' }
+  const value = dispatch([], { accounts: [agy] as Dispatch['accounts'] })
+  const rows = executorRows([{ Name: 'a', State: 'ok', PrimaryRemaining: 40 }], value, now)
+  expect(rows.map(item => [item.name, item.right, item.wrap])).toEqual([['a', '剩 40%', true], ['Antigravity', '權限不符', true]])
+  expect(rows[1].tone).toBe('normal')
+  expect(rows[1].rightTone).toBe('error')
+  expect(rows[1].dot).toBe('error')
+  expect(segmentsText(rows[1].extra)).toBe('上次派工完成 · 1 小時前')
+  expect(executorRows([], dispatch([], { accounts: [{ ...agy, PermissionStatus: 'ok' }] as Dispatch['accounts'] }), now)[0].right).toBe('可用')
+  expect(executorRows([], null, now)).toEqual([])
+})
+test('Z4 executor summary counts usable Codex accounts and Antigravity, and ignores accounts whose query failed', () => {
+  const accounts = [{ Name: 'c', UsageLimitUntilUtc: '2026-11-16T15:00:00Z', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', Unsupported: [], PermissionStatus: 'mismatch' }]
+  const value = dispatch([], { accounts: accounts as Dispatch['accounts'] })
+  const quota = [{ Name: 'a', State: 'ok' }, { Name: 'b', State: 'unknown', ErrorKind: 'auth-expired' }, { Name: 'c', State: 'ok' }, { Name: 'd', State: 'unknown', ErrorKind: 'limit-reached' }, { Name: 'e', State: 'unknown', ErrorKind: 'other' }]
+  expect(executorSummary(quota, value, now)).toEqual({ usable: 2, total: 6, codexAllDown: false, recoveryMs: null })
+  expect(executorSummary([{ Name: 'a', State: 'ok' }], dispatch([]), now)).toEqual({ usable: 1, total: 1, codexAllDown: false, recoveryMs: null })
+  expect(executorSummary([], dispatch([], { accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [] }] as Dispatch['accounts'] }), now)).toEqual({ usable: 1, total: 1, codexAllDown: false, recoveryMs: null })
+  expect(executorSummary([], null, now)).toBe(null)
+})
+test('Z7-e rejected runs merge by line, type and rejection kind and do not count as failures', () => {
+  const rejected = (index: number, fields: Partial<DispatchHistoryItem> = {}) => ended(index, { LineSlug: 'line-r', Result: 'rejected', RejectionKind: 'usage-limit', ...fields })
+  const view = endedView(dispatch([], { history: [
+    rejected(0), rejected(1), rejected(2),
+    rejected(3, { RejectionKind: 'unauthorized' }),
+    rejected(4, { TaskType: 'edit' }),
+    rejected(5, { LineSlug: 'line-s', RejectionKind: undefined }), rejected(6, { LineSlug: 'line-s', RejectionKind: null }),
+    ended(7, { LineSlug: 'line-f', Result: 'failed', FailureReason: 'timeout' }),
+    ended(8, { LineSlug: 'line-i', State: 'invalid', Result: null, EndedUtc: null, RecordUpdatedUtc: '2026-11-16T11:00:00Z' })
+  ], totalCount: 9 }), now)
+  const byName = (name: string, text?: string) => view.items.filter(item => item.row.name === name && (text === undefined || segmentsText(item.row.detail).endsWith(text)))
+  const merged = byName('line-r · 審查', '被拒絕 3 次（額度用完）')
+  expect(merged.length).toBe(1)
+  expect([merged[0].runCount, merged[0].abnormal]).toEqual([3, false])
+  expect(byName('line-r · 審查', '被拒絕（登入失效）').length).toBe(1)
+  expect(byName('line-r · 實作').length).toBe(1)
+  const unknownKind = byName('line-s · 審查')
+  expect(unknownKind.length).toBe(1)
+  expect(unknownKind[0].runCount).toBe(2)
+  expect(view.items.filter(item => item.abnormal).map(item => item.row.name).sort()).toEqual(['line-f · 審查', 'line-i · 審查'])
+  expect(view.totalRuns).toBe(9)
+  expect(view.abnormalRuns).toBe(2)
+  const onlyFailed = pageEnded(view, 'abnormal', 1)
+  expect(onlyFailed.items.map(item => item.row.name).sort()).toEqual(['line-f · 審查', 'line-i · 審查'])
+  expect([onlyFailed.rowCount, onlyFailed.runCount]).toEqual([2, 2])
+})
+test('Z7-f ended rows use short executor tags, put the Codex account in the detail and colour the result by outcome', () => {
+  const item = (fields: Partial<DispatchHistoryItem>) => endedView(dispatch([], { history: [ended(0, { LineSlug: 'x', ...fields })], totalCount: 1 }), now).items[0].row
+  const codex = item({ ExecutorPlatform: 'codex', Account: 'acct-a' })
+  const agy = item({ ExecutorPlatform: 'antigravity', Account: 'agy' })
+  const claude = item({ ExecutorPlatform: 'claude', Account: null })
+  expect([codex.tag, agy.tag, claude.tag]).toEqual(['Codex', 'Antigravity', 'Claude'])
+  expect(codex.detail?.[0]).toEqual({ text: 'acct-a', tone: 'normal' })
+  expect(segmentsText(agy.detail)).not.toMatch(/agy/)
+  expect(segmentsText(claude.detail)).toBe('完成 · 耗時 1 分鐘')
+  const success = item({})
+  expect(success.detail?.map(part => part.tone)).toEqual(['normal', 'normal', 'normal'])
+  expect([success.dot, success.detail?.[2].text]).toEqual(['inactive', '完成 · 耗時 1 分鐘'])
+  const failed = item({ Result: 'failed', FailureReason: 'timeout' })
+  expect([failed.dot, failed.detail?.[2].tone]).toEqual(['error', 'error'])
+  const rejected = item({ Result: 'rejected', RejectionKind: 'usage-limit' })
+  expect([rejected.dot, rejected.detail?.[2].tone]).toEqual(['warning', 'warning'])
+  const invalid = item({ State: 'invalid', Result: null, EndedUtc: null, RecordUpdatedUtc: '2026-11-16T11:00:00Z' })
+  expect([invalid.dot, invalid.detail?.[2].tone]).toEqual(['error', 'error'])
+})
+test('Z7-f ended rows with a missing or unknown result are red failures with a red dot', () => {
+  const item = (fields: Partial<DispatchHistoryItem>) => endedView(dispatch([], { history: [ended(0, { LineSlug: 'x', ...fields })], totalCount: 1 }), now).items[0]
+  for (const fields of [{ Result: null }, { Result: 'unknown-result' }] as Partial<DispatchHistoryItem>[]) {
+    const view = item(fields)
+    expect([view.abnormal, view.row.dot, view.row.detail?.at(-1)?.tone]).toEqual([true, 'error', 'error'])
+  }
+})
+test('Z7-g line dispatch badge shows only recent failures and rejections and keeps the open-run priorities', () => {
+  const at = (ms: number) => new Date(now.getTime() - ms).toISOString()
+  const mine = (fields: Partial<DispatchRun>): DispatchRun => ({ ...base, LineSlug: 'line-a', RunKey: `k-${Math.random()}`, ...fields })
+  const endedAt = (result: string, ms: number, extra: Partial<DispatchRun> = {}) => mine({ State: 'ended', Result: result, EndedUtc: at(ms), ...extra })
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('success', 60000)]), now)).toBe(null)
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('failed', 7200000, { TaskType: 'edit' }), endedAt('success', 3600000)]), now)).toBe(null)
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('failed', 3600000)]), now)).toEqual({ text: '審查失敗', tone: 'error' })
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('rejected', 3600000, { TaskType: 'survey' })]), now)).toEqual({ text: '取證被拒絕', tone: 'warning' })
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('failed', 3 * 86400000 - 60000)]), now)).toEqual({ text: '審查失敗', tone: 'error' })
+  expect(lineDispatchBadge('line-a', dispatch([endedAt('failed', 3 * 86400000 + 60000)]), now)).toBe(null)
+  const open = [mine({ State: 'pending', StartedUtc: at(1000) }), mine({ State: 'overdue', StartedUtc: at(2000) }), mine({ State: 'running', StartedUtc: at(3000) })]
+  expect(lineDispatchBadge('line-a', dispatch(open), now)).toEqual({ text: '待判定', tone: 'warning' })
+  expect(lineDispatchBadge('line-a', dispatch(open.slice(1)), now)).toEqual({ text: '逾時 · 審查', tone: 'error' })
+  expect(lineDispatchBadge('line-a', dispatch(open.slice(2)), now)).toEqual({ text: '派工中 · 審查', tone: 'success' })
+})
+test('Z7-h executor rows put usable executors first and order the unusable ones by recovery time', () => {
+  const hours = (count: number) => new Date(now.getTime() + count * 3600000).toISOString()
+  const value = dispatch([], { accounts: [
+    { Name: 'late', UsageLimitUntilUtc: hours(5), UsageLimitBasis: 'server-reset', Unsupported: [] },
+    { Name: 'soon', UsageLimitUntilUtc: hours(2), UsageLimitBasis: 'server-reset', Unsupported: [] },
+    { Name: 'agy', Platform: 'antigravity', Unsupported: [] }
+  ] as Dispatch['accounts'] })
+  const quota = [
+    { Name: 'late', State: 'unknown', ErrorKind: 'limit-reached' },
+    { Name: 'login', State: 'unknown', ErrorKind: 'auth-expired', CodexHome: 'C:\\h' },
+    { Name: 'fine', State: 'ok', PrimaryRemaining: 60 },
+    { Name: 'soon', State: 'unknown', ErrorKind: 'limit-reached' }
+  ]
+  expect(executorRows(quota, value, now).map(item => item.name)).toEqual(['fine', 'Antigravity', 'soon', 'late', 'login'])
+  // 不可用的 Antigravity 排在可用的 Codex 之後。
+  const mismatch = dispatch([], { accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [], PermissionStatus: 'mismatch' }] as Dispatch['accounts'] })
+  expect(executorRows([{ Name: 'fine', State: 'ok', PrimaryRemaining: 60 }], mismatch, now).map(item => item.name)).toEqual(['fine', 'Antigravity'])
+})
+test('Z7-i Codex rows carry the recovery time first and keep the abnormal state on the right', () => {
+  const accounts = [
+    { Name: 'cut', LastResult: 'rejected', LastRejectionKind: 'usage-limit', LastEndedUtc: '2026-11-16T11:00:00Z', LastLimitResetLocal: '2099-11-22T17:21:00', Unsupported: [] },
+    { Name: 'broke', LastResult: 'failed', LastFailureReason: 'timeout', LastEndedUtc: '2026-11-16T11:00:00Z', UsageLimitUntilUtc: '2026-11-16T15:00:00Z', UsageLimitBasis: 'server-reset', Unsupported: [] },
+    { Name: 'okay', UsageLimitUntilUtc: '2026-11-16T15:00:00Z', UsageLimitBasis: 'server-reset', Unsupported: [{ Model: 'model-x' }] },
+    { Name: 'gone', LastResult: 'success', Unsupported: [] }
+  ]
+  const value = dispatch([], { accounts: accounts as Dispatch['accounts'] })
+  const reached = (name: string) => codexQuotaRow({ Name: name, State: 'unknown', ErrorKind: 'limit-reached' }, value, now)
+  const cut = reached('cut')
+  expect(cut.extra?.[0].text).toMatch(/^重設 /)
+  expect(segmentsText(cut.extra)).not.toMatch(/額度用完/)
+  expect(segmentsText(cut.extra)).not.toMatch(/上次派工/)
+  const broke = reached('broke')
+  expect(broke.extra?.[0].text).toMatch(/^恢復 /)
+  expect(segmentsText(broke.extra)).not.toMatch(/額度用完/)
+  expect(broke.extra?.filter(item => item.text.startsWith('上次派工')).map(item => [item.text, item.tone])).toEqual([['上次派工失敗（超過時限） · 1 小時前', 'normal']])
+  const okay = codexQuotaRow({ Name: 'okay', State: 'ok', PrimaryRemaining: 60 }, value, now)
+  expect(okay.extra?.[0].text).toMatch(/^額度用完 · 恢復 /)
+  expect(okay.extra?.[okay.extra.length - 1]).toEqual({ text: '不支援 model-x', tone: 'warning' })
+  const expired = codexQuotaRow({ Name: 'gone', State: 'unknown', ErrorKind: 'auth-expired', CodexHome: 'C:\\h' }, value, now)
+  expect([expired.tone, expired.rightTone, expired.right]).toEqual(['normal', 'error', '登入失效'])
+})
+test('Z7-j Antigravity row shows availability on the right and the recovery time without the limit prefix', () => {
+  const rowOf = (fields: Record<string, unknown> = {}) => antigravityRow({ Name: 'agy', Platform: 'antigravity', Unsupported: [], ...fields } as Dispatch['accounts'][number], now)
+  const usable = rowOf()
+  expect([usable.right, usable.rightTone ?? null, usable.tone]).toEqual(['可用', null, 'normal'])
+  const mismatch = rowOf({ PermissionStatus: 'mismatch' })
+  expect([mismatch.right, mismatch.rightTone, mismatch.tone]).toEqual(['權限不符', 'error', 'normal'])
+  const limited = rowOf({ UsageLimitUntilUtc: new Date(now.getTime() + 3600000).toISOString(), UsageLimitBasis: 'server-reset' })
+  expect([limited.right, limited.rightTone, limited.tone]).toEqual(['已達上限', 'error', 'normal'])
+  expect(limited.extra?.[0].text).toMatch(/^恢復 /)
+  expect(segmentsText(limited.extra)).not.toMatch(/額度用完/)
+  // 權限不符與額度用完同時成立：靠右為「權限不符」，說明保留「額度用完 · 」前綴。
+  const both = rowOf({ PermissionStatus: 'mismatch', UsageLimitUntilUtc: new Date(now.getTime() + 3600000).toISOString(), UsageLimitBasis: 'server-reset' })
+  expect([both.right, both.rightTone, both.dot]).toEqual(['權限不符', 'error', 'error'])
+  expect(both.extra?.[0].text).toMatch(/^額度用完 · 恢復 /)
+})
+test('Z7-k executor summary reports a paused Codex side and the earliest recovery time', () => {
+  const hours = (count: number) => new Date(now.getTime() + count * 3600000).toISOString()
+  const limited = [{ Name: 'a', State: 'unknown', ErrorKind: 'limit-reached' }, { Name: 'b', State: 'unknown', ErrorKind: 'limit-reached' }]
+  const accounts = (agy: Record<string, unknown>) => dispatch([], { accounts: [
+    { Name: 'a', UsageLimitUntilUtc: hours(3), Unsupported: [] },
+    { Name: 'b', UsageLimitUntilUtc: hours(1), Unsupported: [] },
+    { Name: 'agy', Platform: 'antigravity', Unsupported: [], ...agy }
+  ] as Dispatch['accounts'] })
+  // Codex 全部不可用但 Antigravity 可用：usable 大於 0，恢復時間取 Codex 最早者。
+  expect(executorSummary(limited, accounts({}), now)).toEqual({ usable: 1, total: 3, codexAllDown: true, recoveryMs: now.getTime() + 3600000 })
+  // 全部不可用：恢復時間取全部最早者。
+  expect(executorSummary(limited, accounts({ UsageLimitUntilUtc: hours(0.5) }), now)).toEqual({ usable: 0, total: 3, codexAllDown: true, recoveryMs: now.getTime() + 1800000 })
+  // 全部不可用且都沒有恢復時間：recoveryMs 為 null。
+  expect(executorSummary([{ Name: 'x', State: 'unknown', ErrorKind: 'auth-expired' }], dispatch([]), now)).toEqual({ usable: 0, total: 1, codexAllDown: true, recoveryMs: null })
+  expect(executorSummary([], dispatch([]), now)).toBe(null)
+  expect(executorSummary([], null, now)).toBe(null)
+})
+test('Z7-x Antigravity dot stays grey and the right side says available when the last dispatch failed or was rejected', () => {
+  const rowOf = (fields: Record<string, unknown>) => antigravityRow({ Name: 'agy', Platform: 'antigravity', Unsupported: [], ...fields } as Dispatch['accounts'][number], now)
+  const failed = rowOf({ LastResult: 'failed', LastFailureReason: 'timeout', LastEndedUtc: '2026-11-16T11:00:00Z' })
+  expect([failed.dot, failed.right, failed.rightTone ?? null]).toEqual(['inactive', '可用', null])
+  expect(segmentsText(failed.extra)).toBe('上次派工失敗（超過時限） · 1 小時前')
+  expect(failed.extra?.[0].tone).toBe('normal')
+  const rejected = rowOf({ LastResult: 'rejected', LastRejectionKind: 'rate-limited', LastEndedUtc: '2026-11-16T11:00:00Z' })
+  expect([rejected.dot, rejected.right]).toEqual(['inactive', '可用'])
+  expect(segmentsText(rejected.extra)).toBe('上次派工被拒絕（請求過於頻繁） · 1 小時前')
+  // 只有權限不符或額度用完時圓點才是紅色。
+  expect(rowOf({ LastResult: 'failed', PermissionStatus: 'mismatch' }).dot).toBe('error')
+  expect(rowOf({ LastResult: 'failed', UsageLimitUntilUtc: new Date(now.getTime() + 3600000).toISOString() }).dot).toBe('error')
 })

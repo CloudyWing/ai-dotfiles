@@ -132,7 +132,70 @@ try {
     Test-Case K02 { (Get-CheckpointSummary -Path $kParen).Type -ceq 'developer-collected（Phase 1 至 3 已回收）' }
     Test-Case K03 { $null -eq (Get-CheckpointSummary -Path (Join-Path $kDirectory 'missing.md')) }
 
-    $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    # 線訊號：CreatedUtc、HasRequirementSummary、HasDesign、ReportUpdatedUtc。
+    $nRoot = Join-Path $tempRoot 'line-signals'
+    function New-SignalLine {
+        param([string]$Slug, [string]$LineJson, [string[]]$HandoffFiles = @(), [hashtable]$ReportFiles = @{}, [hashtable]$RunFiles = @{}, [Nullable[DateTime]]$LineFileUtc)
+        $handoffDirectory = Join-Path $nRoot ".local\ai-sessions\handoff\$Slug"
+        $reportDirectory = Join-Path $nRoot ".local\ai-sessions\report\$Slug"
+        New-Item -ItemType Directory -Force -Path $handoffDirectory | Out-Null
+        $lineFile = Join-Path $handoffDirectory 'line.json'
+        [IO.File]::WriteAllText($lineFile, $LineJson, $kNoBom)
+        if ($null -ne $LineFileUtc) { [IO.File]::SetLastWriteTimeUtc($lineFile, $LineFileUtc) }
+        foreach ($name in $HandoffFiles) { [IO.File]::WriteAllText((Join-Path $handoffDirectory $name), 'x', $kNoBom) }
+        if ($ReportFiles.Count -gt 0 -or $RunFiles.Count -gt 0) { New-Item -ItemType Directory -Force -Path $reportDirectory | Out-Null }
+        foreach ($name in $ReportFiles.Keys) {
+            $path = Join-Path $reportDirectory $name
+            [IO.File]::WriteAllText($path, 'x', $kNoBom)
+            [IO.File]::SetLastWriteTimeUtc($path, $ReportFiles[$name])
+        }
+        if ($RunFiles.Count -gt 0) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $reportDirectory 'runs') | Out-Null
+            foreach ($name in $RunFiles.Keys) {
+                $path = Join-Path $reportDirectory ('runs\' + $name)
+                [IO.File]::WriteAllText($path, 'x', $kNoBom)
+                [IO.File]::SetLastWriteTimeUtc($path, $RunFiles[$name])
+            }
+        }
+        return Get-LineRecord -Root $nRoot -LineFile (Get-Item -LiteralPath $lineFile)
+    }
+    $nFull = New-SignalLine -Slug 'n-full' -LineJson '{"line-slug":"n-full","created-at-utc":"2026-11-01T01:02:03.4567890Z"}' -HandoffFiles @('requirement-summary.md', 'design.md') -ReportFiles @{ 'a.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc); 'b.md' = [DateTime]::new(2026, 11, 3, 4, 5, 6, [DateTimeKind]::Utc) } -RunFiles @{ 'x.record.json' = [DateTime]::new(2026, 11, 9, 0, 0, 0, [DateTimeKind]::Utc) }
+    $nSummaryOnly = New-SignalLine -Slug 'n-summary' -LineJson '{"line-slug":"n-summary","created-at-utc":"2026-11-01T01:02:03Z"}' -HandoffFiles @('requirement-summary.md')
+    $nFileTime = [DateTime]::new(2026, 10, 20, 8, 9, 10, [DateTimeKind]::Utc)
+    $nBare = New-SignalLine -Slug 'n-bare' -LineJson '{"line-slug":"n-bare"}' -LineFileUtc $nFileTime
+    $nBadDate = New-SignalLine -Slug 'n-baddate' -LineJson '{"line-slug":"n-baddate","created-at-utc":"not-a-date"}' -LineFileUtc $nFileTime
+    $nBroken = New-SignalLine -Slug 'n-broken' -LineJson '{ not json' -HandoffFiles @('requirement-summary.md', 'design.md') -ReportFiles @{ 'a.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
+    $nIntent = New-SignalLine -Slug 'n-intent' -LineJson '{"line-slug":"n-intent"}' -ReportFiles @{ 'intent-acceptance.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
+    $nClosure = New-SignalLine -Slug 'n-closure' -LineJson '{"line-slug":"n-closure"}' -ReportFiles @{ 'closure-report.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
+    $nImplementOnly = New-SignalLine -Slug 'n-implement' -LineJson '{"line-slug":"n-implement"}' -ReportFiles @{ 'implement-closure-report.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
+    $nRunsOnly = New-SignalLine -Slug 'n-runsonly' -LineJson '{"line-slug":"n-runsonly"}' -RunFiles @{ 'closure-report.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
+    $nBrokenClosure = New-SignalLine -Slug 'n-brokenclosure' -LineJson '{ not json' -ReportFiles @{ 'closure-report.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
+    $nRaw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $nRoot -SkipQuota -AsJson
+    $nJson = ($nRaw -join "`n") | ConvertFrom-Json
+    $nJsonFull = @($nJson.lines | Where-Object { $_.LineSlug -eq 'n-full' })
+    Test-Case N01 {
+        $nFull.HasRequirementSummary -eq $true -and $nFull.HasDesign -eq $true -and $nSummaryOnly.HasRequirementSummary -eq $true -and $nSummaryOnly.HasDesign -eq $false -and $nBare.HasRequirementSummary -eq $false -and $nBare.HasDesign -eq $false -and
+        $nFull.HasRequirementSummary -is [bool] -and $nBare.HasDesign -is [bool] -and
+        $nJsonFull.Count -eq 1 -and (($nJsonFull[0].PSObject.Properties.Name -join ',') -eq 'LineSlug,Kind,SemanticLabel,WorkRoot,CheckpointType,NextStop,NextStepSummary,CheckpointUpdatedUtc,CreatedUtc,HasRequirementSummary,HasDesign,ReportUpdatedUtc,HasClosureReport,Error') -and $nJsonFull[0].HasDesign -eq $true
+    }
+    Test-Case N02 { $nFull.ReportUpdatedUtc -ceq '2026-11-03T04:05:06Z' -and ([DateTime]$nJsonFull[0].ReportUpdatedUtc).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') -ceq '2026-11-03T04:05:06Z' }
+    Test-Case N03 { $null -eq $nBare.ReportUpdatedUtc -and $null -eq $nSummaryOnly.ReportUpdatedUtc }
+    Test-Case N04 { $nFull.CreatedUtc -ceq '2026-11-01T01:02:03Z' -and $nSummaryOnly.CreatedUtc -ceq '2026-11-01T01:02:03Z' }
+    Test-Case N05 { $nBare.CreatedUtc -ceq '2026-10-20T08:09:10Z' -and $nBadDate.CreatedUtc -ceq '2026-10-20T08:09:10Z' -and $null -eq $nBare.Error -and $null -eq $nBadDate.Error }
+    Test-Case N06 { $nBroken.Error -match '^line\.json 解析失敗' -and $null -eq $nBroken.CreatedUtc -and $nBroken.HasRequirementSummary -eq $false -and $nBroken.HasDesign -eq $false -and $null -eq $nBroken.ReportUpdatedUtc }
+    Test-Case N07 { $nIntent.HasClosureReport -eq $true -and $nClosure.HasClosureReport -eq $true }
+    Test-Case N08 { $nImplementOnly.HasClosureReport -eq $false -and $nBare.HasClosureReport -eq $false -and $nRunsOnly.HasClosureReport -eq $false -and $nFull.HasClosureReport -is [bool] }
+    Test-Case N09 { $nBrokenClosure.Error -match '^line\.json 解析失敗' -and $nBrokenClosure.HasClosureReport -eq $false }
+    Test-Case N10 {
+        $nJsonLines = @{}
+        foreach ($item in @($nJson.lines)) { $nJsonLines[[string]$item.LineSlug] = $item }
+        $nTextRaw = (& $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $nRoot -SkipQuota) -join "`n"
+        $nJsonLines['n-intent'].HasClosureReport -is [bool] -and $nJsonLines['n-intent'].HasClosureReport -eq $true -and $nJsonLines['n-closure'].HasClosureReport -eq $true -and
+        $nJsonLines['n-implement'].HasClosureReport -eq $false -and $nJsonLines['n-runsonly'].HasClosureReport -eq $false -and $nJsonLines['n-bare'].HasClosureReport -eq $false -and
+        $nTextRaw -notmatch 'HasClosureReport'
+    }
+
+    $repo =(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
     $top = [IO.Path]::GetFullPath((& git -C $repo rev-parse --show-toplevel).Trim())
     if ($LASTEXITCODE -ne 0) { throw '無法取得 Git 工作樹' }
     $common = (& git -C $repo rev-parse --git-common-dir).Trim()
@@ -545,7 +608,7 @@ exit 0
     $byKey = @{}
     foreach ($item in @($summary.runs)) { $byKey[$item.RunKey] = $item }
     $order = @($summary.runs | ForEach-Object { $_.RunKey }) -join ','
-    Test-Case D02 { $summary.totalCount -eq 18 -and $null -eq $summary.error -and $order -eq 'run-tree,run-own-limit,run-gap,run-grace0,run-only-silent,run-only-timeout,run-overdue,run-own-long,run-long-alive,run-dup,run-timeout,run-rejected,run-ok,run-corrupt,run-sparse,run-minimal,run-badtypes' }
+    Test-Case D02 { $summary.totalCount -eq 17 -and $null -eq $summary.error -and $order -eq 'run-tree,run-own-limit,run-gap,run-grace0,run-only-silent,run-only-timeout,run-overdue,run-own-long,run-long-alive,run-dup,run-timeout,run-rejected,run-ok,run-corrupt,run-sparse,run-minimal,run-badtypes' }
     Test-Case D03 { $byKey['run-tree'].State -eq 'running' -and $byKey['run-tree'].LastEventUtc -eq '2026-11-16T11:59:50Z' -and $byKey['run-tree'].StartedUtc -eq '2026-11-16T11:50:00Z' -and $byKey['run-tree'].Account -eq 'acct-a' -and $byKey['run-tree'].Model -eq 'model-x' -and $byKey['run-tree'].TaskType -eq 'review' -and $null -eq $byKey['run-tree'].Result -and $byKey['run-tree'].LimitSource -eq 'default' -and -not ($byKey['run-tree'].PSObject.Properties.Name -contains 'IsQuiet') }
     Test-Case D04 { $byKey['run-gap'].State -eq 'running' -and $byKey['run-gap'].LastEventUtc -eq '2026-11-16T11:56:40Z' -and $byKey['run-long-alive'].State -eq 'running' -and $byKey['run-own-long'].State -eq 'running' -and $byKey['run-own-long'].LimitSource -eq 'record' }
     Test-Case D05 { $byKey['run-ok'].State -eq 'ended' -and $byKey['run-ok'].Result -eq 'success' -and $byKey['run-ok'].DurationSeconds -eq 600 -and $byKey['run-ok'].EndedUtc -eq '2026-11-16T11:10:00Z' -and $byKey['run-ok'].ItemEventCount -eq 12 -and $byKey['run-ok'].ReportExists -eq $true -and $byKey['run-ok'].ReviewReportValid -eq $true -and $null -eq $byKey['run-ok'].LastEventUtc }
@@ -604,10 +667,24 @@ exit 0
     $raw = $uninstalled.Text -split "`r?`n"
     $code = $uninstalled.Code
     $dispatchJson = ($raw -join "`n") | ConvertFrom-Json
-    Test-Case D15 { $code -eq 0 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and $dispatchJson.dispatch.totalCount -eq 18 -and $dispatchJson.dispatch.timeoutSeconds -eq 1800 -and @($dispatchJson.dispatch.accounts).Count -eq 1 -and $dispatchJson.dispatch.accounts[0].Name -eq 'acct-a' -and @($dispatchJson.dispatch.accounts[0].Unsupported).Count -eq 0 -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitUntilUtc') -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitBasis') -and $null -eq $dispatchJson.dispatch.accounts[0].UsageLimitUntilUtc -and $null -eq $dispatchJson.dispatch.error -and @($dispatchJson.lines).Count -eq 0 }
+    Test-Case D15 { $code -eq 0 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and $dispatchJson.dispatch.totalCount -eq 8 -and $dispatchJson.dispatch.timeoutSeconds -eq 1800 -and @($dispatchJson.dispatch.accounts).Count -eq 1 -and $dispatchJson.dispatch.accounts[0].Name -eq 'acct-a' -and @($dispatchJson.dispatch.accounts[0].Unsupported).Count -eq 0 -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitUntilUtc') -and (@($dispatchJson.dispatch.accounts[0].PSObject.Properties.Name) -contains 'UsageLimitBasis') -and $null -eq $dispatchJson.dispatch.accounts[0].UsageLimitUntilUtc -and $null -eq $dispatchJson.dispatch.error -and @($dispatchJson.lines).Count -eq 0 }
     $rawText = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot "$dispatchMain;$dispatchTree" -MachineConfigPath $dispatchMachine -SkipQuota
     $textCode = $LASTEXITCODE
-    Test-Case D16 { $textCode -eq 0 -and ($rawText -join "`n") -match '== Dispatch \(18\)' -and ($rawText -join "`n") -match 'line-main' }
+    Test-Case D16 { $textCode -eq 0 -and ($rawText -join "`n") -match '== Dispatch \(8\)' -and ($rawText -join "`n") -match 'line-main' }
+    # 歷史派工（history）：已結束與無法讀取的紀錄，精簡欄位，依「EndedUtc 缺值回退 RecordUpdatedUtc」降冪。
+    $historyKeys = 'RunKey,LineSlug,TaskType,ExecutorPlatform,Account,State,Result,FailureReason,RejectionKind,EndedUtc,RecordUpdatedUtc,DurationSeconds'
+    $historyOrder = @($summary.history | ForEach-Object { $_.RunKey }) -join ','
+    $historyLimited = Get-DispatchSummary -Roots @($dispatchTree, $dispatchMain) -AccountNames @() -HealthPath $healthMissing -RunScriptPath $runScript -NowUtc $dispatchNow -HistoryLimit 3 -EndedLimit 3
+    Test-Case Y01 { @($summary.history).Count -eq 8 -and @($summary.history | Where-Object { $_.State -ne 'ended' -and $_.State -ne 'invalid' }).Count -eq 0 -and @($historyLimited.history).Count -eq 3 -and @($dispatchJson.dispatch.history).Count -eq 8 -and @($none.history).Count -eq 0 }
+    Test-Case Y02 { @($summary.history | Where-Object { ($_.PSObject.Properties.Name -join ',') -ne $historyKeys }).Count -eq 0 -and $summary.history[0].RunKey -eq 'run-dup' -and $summary.history[0].EndedUtc -eq '2026-11-16T11:57:00Z' -and $summary.history[0].Result -eq 'success' -and $null -ne $summary.history[0].RecordUpdatedUtc }
+    Test-Case Y03 { $historyOrder -eq 'run-dup,run-timeout,run-rejected,run-ok,run-corrupt,run-sparse,run-minimal,run-badtypes' }
+    $runsClosedLimited = @($historyLimited.runs | Where-Object { $_.State -eq 'ended' -or $_.State -eq 'invalid' } | ForEach-Object { $_.RunKey }) -join ','
+    Test-Case Y04 { @($summary.runs).Count -eq 17 -and (@($summary.runs | Select-Object -Last 8 | ForEach-Object { $_.RunKey }) -join ',') -eq $historyOrder -and $runsClosedLimited -eq 'run-dup,run-timeout,run-rejected' -and @($historyLimited.runs).Count -eq 12 -and -not (@($summary.runs[0].PSObject.Properties.Name) -contains 'history') -and @($summary.runs[0].PSObject.Properties.Name).Count -eq 30 }
+    Test-Case Y05 {
+        $dispatchJson.dispatch.PSObject.Properties.Name -contains 'history' -and
+        $text -match '(?s)catch \{\s*\$dispatchSummary = \[pscustomobject\]\[ordered\]@\{.*?runs\s+= @\(\)\s+history\s+= @\(\)\s+accounts' -and
+        ($rawText -join "`n") -notmatch 'history' -and ($rawText -join "`n") -match '== Dispatch \(8\)'
+    }
     $afterFiles = @(Get-ChildItem -LiteralPath $fixtureRoots -Recurse -File | ForEach-Object { $_.FullName + '|' + $_.Length + '|' + $_.LastWriteTimeUtc.Ticks }) -join "`n"
     Test-Case D17 { $beforeFiles -eq $afterFiles -and @(Get-ChildItem -LiteralPath $fixtureRoots -Recurse -File).Count -eq $fixtureFileCount }
     Test-Case D18 {

@@ -1,23 +1,29 @@
 import { atom, read, update } from 'claude-code'
 import type { Engine, Register, RenderSurface } from 'claude-code'
-import type { BlockId, BoardBlock, BoardLogin, BoardRow, BoardSnapshot, CleanupItem, CleanupView, ExpandId } from '../types'
-import { buildSnapshot, errorSnapshot, parseScriptOutput, parseSessions, REFRESH_MS, STORE_KEY, HOVER_BG, BAR_WIDTH, BAR_HEIGHT, normalizeCollapsed, toggleBlock, quotaBarSvg, quotaBarText, BLOCK_ORDER, blockTitleText, iconSvg, ICON_ALT, ICON_SIZE, DIVIDER_SVG, DIVIDER_MODE, dividerText, NAME_SHRINK, NOTE_SHRINK, CURRENT_BG } from './lib'
-import type { Document, Result, Session } from './lib'
-import { GIT_TIMEOUT_MS, SCRIPT_BUDGET_MS, parseWorktreeList, resolveCurrentRepo, buildWorkRootArgument, buildForceWorkRootArgument, remainingBudgetMs } from './lib'
-import type { CurrentRepo, GitProbe } from './lib'
-import { EXPAND_KEY, normalizeExpanded, toggleExpanded, stalledToggleText, canShowNote, parseFeatureBranches } from './lib'
-import { LOGIN_COMMAND_MODE, loginDisplayMode, lowestPrimary, scopedSessions, statusText } from './lib'
-import { finishedSessions, finishedToastText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY } from './lib'
-import { SELF_SESSION_TIMEOUT_MS, SESSION_OPEN_MODE, sessionOpenTarget, windowLabel } from './lib'
-import { CLEANUP_DELETE_TIMEOUT_MS, CLEANUP_LIST_TIMEOUT_MS, cleanupItemDetail, cleanupItemName, formatBytes, groupCleanupItems, parseCleanupOutput } from './lib'
-import { closableCleanupLines, closedLineArgument, normalizeClosedLines, toggleClosedLine } from './lib'
-import { REFRESH_MS as CACHE_MAX_AGE_MS, SCRIPT_CACHE_KEY, WAITING_PREFIX, isWaitingExpired, newWaiting, parseSelfSession, parseSelfSessionId, parseWaiting, pickPermissionCall, prunableWaitingKeys, reusableScriptOutput, scopedWaiting, scriptSignature, waitingKey, waitingKindForTool, waitingSessionPrefix, waitingToastText } from './lib'
-import type { PendingCall, WaitingEntry, WaitingKind } from './lib'
+import type { Board, BoardAttentionItem, BoardBadge, BoardLogin, BoardRow, BoardSection, BoardSummary, CleanupItem, CleanupView, DetailSegment, DispatchView, DotTone, IconId, SectionId, SectionState } from '../types'
+import { ATTENTION_TITLE, DIVIDER_MODE, DIVIDER_SVG, ICON_ALT, KPI_CAPTION_MIN_COLUMNS, LIGHT_DIVIDER_SVG, SECTION_ICONS, SECTION_KEY, buildBoard, dividerText, errorBoard, iconSvg, isCollapsed, kpiText, normalizeSectionState, sectionTitleParts, toggleSection } from './board/board'
+import { CLEANUP_DELETE_TIMEOUT_MS, CLEANUP_LIST_TIMEOUT_MS, cleanupItemDetail, cleanupItemName, formatBytes, groupCleanupItems, parseCleanupOutput, closableCleanupLines, closedLineArgument, normalizeClosedLines, toggleClosedLine } from './board/cleanup'
+import { BADGE_BG, BAR_HEIGHT, BAR_WIDTH, CURRENT_BG, DISABLED_TEXT, HOVER_BG, ICON_SIZE, NAME_SHRINK, NEUTRAL_BADGE_BG, NOTE_SHRINK, REFRESH_MS, TONE_BG, canShowNote, REFRESH_MS as CACHE_MAX_AGE_MS } from './board/common'
+import type { Result } from './board/common'
+import { pageEnded } from './board/dispatch'
+import type { EndedFilter } from './board/dispatch'
+import { parseFeatureBranches } from './board/lines'
+import { quotaBarSvg, quotaBarText, LOGIN_COMMAND_MODE, loginDisplayMode, lowestPrimary, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY, windowLabel } from './board/quota'
+import { parseScriptOutput, SCRIPT_BUDGET_MS, SCRIPT_CACHE_KEY, reusableScriptOutput, scriptSignature } from './board/script'
+import type { Document } from './board/script'
+import { parseSessions, scopedSessions, finishedSessions, finishedToastText, SELF_SESSION_TIMEOUT_MS, SESSION_OPEN_MODE, sessionOpenTarget, parseSelfSession, parseSelfSessionId } from './board/sessions'
+import type { Session } from './board/sessions'
+import { WAITING_PREFIX, isWaitingExpired, newWaiting, parseWaiting, pickPermissionCall, prunableWaitingKeys, scopedWaiting, waitingKey, waitingKindForTool, waitingSessionPrefix, waitingToastText } from './board/waiting'
+import type { PendingCall, WaitingEntry, WaitingKind } from './board/waiting'
+import { GIT_TIMEOUT_MS, parseWorktreeList, resolveCurrentRepo, buildWorkRootArgument, buildForceWorkRootArgument, remainingBudgetMs, currentLabel } from './board/workroots'
+import type { CurrentRepo, GitProbe } from './board/workroots'
 
 const PANE = 'line-status-board'
-const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as BoardSnapshot | null, { shape: 'snapshot-7' })
-const collapsed = atom({ plugin: 'line-status-board', key: 'collapsed' } as const, null as BlockId[] | null, { shape: 'collapsed-1' })
-const expanded = atom({ plugin: 'line-status-board', key: 'expanded' } as const, null as ExpandId[] | null, { shape: 'expanded-1' })
+const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as Board | null, { shape: 'snapshot-9' })
+const collapsed = atom({ plugin: 'line-status-board', key: 'collapsed' } as const, null as SectionState | null, { shape: 'collapsed-2' })
+// 已結束派工的篩選與頁碼只存在於面板 Session，不寫入 store。
+const initialDispatchView: DispatchView = { filter: 'all', page: 1 }
+const dispatchView = atom({ plugin: 'line-status-board', key: 'dispatchView' } as const, initialDispatchView, { shape: 'dispatchView-1' })
 const loginShown = atom({ plugin: 'line-status-board', key: 'loginShown' } as const, [] as string[], { shape: 'loginShown-1' })
 const initialCleanup: CleanupView = { phase: 'idle', plan: null, message: null }
 const cleanup = atom({ plugin: 'line-status-board', key: 'cleanup' } as const, initialCleanup, { shape: 'cleanup-1' })
@@ -41,27 +47,30 @@ let lastWaiting: Set<string> | null = null
 
 type BoardOptions = { workRoots?: string; scriptPath?: string; notifySessionDone?: boolean }
 
+const EMPTY_TEXT: Record<SectionId, string> = {
+  running: '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
+  lines: '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。',
+  executors: '沒有 Codex 帳號資料，請確認派工帳號已登記。',
+  endedDispatch: '還沒有已結束的派工，派工完成後會列在這裡。',
+  closedLines: '最近 30 天內沒有已結束或停擺的線。',
+  workRoots: '沒有可掃描的工作目錄，請確認「掃描位置」設定。'
+}
+const SCOPE_UNKNOWN_TEXT = '因狀態查詢失敗而無法判定掃描範圍，恢復後重新整理將自動補齊。'
+
 const message = (error: unknown): string => String(error instanceof Error ? error.message : error).split(/\r?\n/)[0].slice(0, 120)
 
-async function loadStored($: Engine): Promise<BlockId[]> {
-  try { return normalizeCollapsed(await $.store.get(STORE_KEY)) } catch { return [] }
+async function loadStored($: Engine): Promise<SectionState> {
+  try { return normalizeSectionState(await $.store.get(SECTION_KEY)) } catch { return {} }
 }
-async function toggle($: Engine, id: BlockId): Promise<void> {
+async function toggle($: Engine, id: SectionId): Promise<void> {
   const stored = await loadStored($)
   try {
-    const next = await update($, collapsed, previous => toggleBlock(previous ?? stored, id))
-    await $.store.set(STORE_KEY, next)
+    const next = await update($, collapsed, previous => toggleSection(previous ?? stored, id))
+    await $.store.set(SECTION_KEY, next)
   } catch { /* 狀態更新或儲存失敗時保留原有狀態 */ }
 }
-async function loadStoredExpanded($: Engine): Promise<ExpandId[]> {
-  try { return normalizeExpanded(await $.store.get(EXPAND_KEY)) } catch { return [] }
-}
-async function toggleStalled($: Engine): Promise<void> {
-  const stored = await loadStoredExpanded($)
-  try {
-    const next = await update($, expanded, previous => toggleExpanded(previous ?? stored, 'stalledLines'))
-    await $.store.set(EXPAND_KEY, next)
-  } catch { /* 狀態更新或儲存失敗時保留原有狀態 */ }
+async function setDispatchView($: Engine, patch: Partial<DispatchView>): Promise<void> {
+  try { await update($, dispatchView, previous => ({ ...previous, ...patch })) } catch { /* 更新失敗時保留原有狀態 */ }
 }
 async function copyLogin($: Engine, login: BoardLogin, surface: RenderSurface): Promise<void> {
   if (login.command === null) return
@@ -278,11 +287,11 @@ async function readWaiting($: Engine): Promise<WaitingEntry[]> {
     return entries
   } catch { return [] }
 }
-async function copyDispatchDetail($: Engine, text: string | null, surface: RenderSurface): Promise<void> {
+async function copyDispatchDetail($: Engine, text: string | null, surface: RenderSurface, successText = '已複製派工明細'): Promise<void> {
   if (text === null) return
   try {
     const result = await $.ui.copy({ text, surface })
-    $.ui.toast(result.isCopied ? '已複製派工明細' : `無法複製（${result.reason}）`)
+    $.ui.toast(result.isCopied ? successText : `無法複製（${result.reason}）`)
   } catch (error) { $.ui.toast(`無法複製（${message(error)}）`) }
 }
 
@@ -427,9 +436,9 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     if (located.dataAt !== null) await update($, refreshedAt, () => new Date(located.dataAt as number).toISOString())
     const waiting = await readWaiting($)
     void pruneWaiting($, waiting, sessions)
-    let next: BoardSnapshot
-    try { next = buildSnapshot(script, sessions, new Date(), located.current, located.branches, waiting, self) }
-    catch (error) { next = errorSnapshot(message(error)) }
+    let next: Board
+    try { next = buildBoard(script, sessions, new Date(), located.current, located.branches, waiting, self) }
+    catch (error) { next = errorBoard(message(error), currentLabel(located.current)) }
     await update($, snapshot, () => next)
     await notify($, options, script, sessions, waiting, located.current)
     try {
@@ -451,11 +460,11 @@ type PublishedInput = { script: Result<Document>; sessions: Result<Session[]>; w
 function sameSelf(a: Session | null, b: Session | null): boolean {
   return a === b || (a !== null && b !== null && a.sessionId === b.sessionId && a.isRunning === b.isRunning && a.lastActivityAt === b.lastActivityAt && a.title === b.title && a.name === b.name)
 }
-// 發佈之後才取得的自己：與發佈時用的不同就用同一批資料重建快照，不重跑腳本、不發提醒；期間已有新的更新時不覆寫。
+// 發佈之後才取得的自己：與發佈時用的不同就用同一批資料重建面板資料，不重跑腳本、不發提醒；期間已有新的更新時不覆寫。
 async function lateSelf($: Engine, generation: number, late: Session | null, used: Session | null, input: PublishedInput): Promise<void> {
   try {
     if (late === null || generation !== refreshSeq || sameSelf(late, used)) return
-    const next = buildSnapshot(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, late)
+    const next = buildBoard(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, late)
     await update($, snapshot, () => next)
     const scoped = scopedSessions(input.script, input.sessions, input.current, late)
     const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
@@ -529,11 +538,11 @@ export const register: Register = (on, pluginOptions = {}) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Link } = $.ui.resolve(e)
     const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : undefined
-    const current = await read($, snapshot)
+    const board = await read($, snapshot)
     const updated = await read($, refreshedAt)
     const busy = await read($, isRefreshing)
-    const closed = await read($, collapsed) ?? await loadStored($)
-    const openStalled = (await read($, expanded) ?? await loadStoredExpanded($)).includes('stalledLines')
+    const sectionState = await read($, collapsed) ?? await loadStored($)
+    const view = await read($, dispatchView)
     const shownLogins = await read($, loginShown)
     const storedCleanup = await read($, cleanup)
     const cleanupView = !cleanupBusy && (storedCleanup.phase === 'listing' || storedCleanup.phase === 'deleting') ? initialCleanup : storedCleanup
@@ -549,9 +558,15 @@ export const register: Register = (on, pluginOptions = {}) => {
         {(mode === 'text' || mode === 'copy-and-text') && <Text mono>{login.command}</Text>}
       </Box>
     }
-    const renderRow = (keyPrefix: string, iconId: BlockId, item: BoardRow, index: number) => {
+    // 工作線徽章：底色依 tone；只承載需要注意或進行中的派工狀態。
+    const renderBadge = (badge: BoardBadge) => <Box flexShrink={0} paddingX="xs" backgroundColor={BADGE_BG[badge.tone]}><Text size="caption" color={badge.tone}>{badge.text}</Text></Box>
+    // 「需要你處理」卡內徽章：中性灰底加 dimColor，只承載原因分類，嚴重度由圓點與卡片底色表達。
+    const renderNeutralBadge = (text: string) => <Box flexShrink={0} paddingX="xs" backgroundColor={NEUTRAL_BADGE_BG}><Text size="caption" dimColor>{text}</Text></Box>
+    const renderSegments = (segments: DetailSegment[], wrap: boolean) => <Text size="caption" wrap={wrap ? undefined : 'truncate-end'}>{segments.map((segment, i) => <Text key={String(i)} color={segment.tone === 'warning' ? 'warning' : segment.tone === 'error' ? 'error' : undefined} dimColor={segment.tone === 'normal'}>{segment.text}</Text>)}</Text>
+    const renderRow = (sectionId: SectionId, item: BoardRow, index: number) => {
+      const iconId: IconId = item.icon ?? SECTION_ICONS[sectionId]
       const target = Svg && iconId === 'sessions' ? sessionOpenTarget(SESSION_OPEN_MODE, item.link) : null
-      return <Box key={`row-${keyPrefix}-${index}`} flexDirection="row" gap="xs" paddingX="xs" backgroundColor={item.isCurrent ? CURRENT_BG : undefined} hover={{ backgroundColor: HOVER_BG }}>
+      return <Box key={`row-${sectionId}-${index}`} flexDirection="row" gap="xs" paddingX="xs" backgroundColor={item.isCurrent ? CURRENT_BG : undefined} hover={{ backgroundColor: HOVER_BG }}>
         <Box flexDirection="row" flexShrink={0} height={1} alignSelf="flex-start" alignItems="center" gap="xs">
           {Svg && <Svg source={iconSvg(iconId)} alt={ICON_ALT[iconId]} width={ICON_SIZE} height={ICON_SIZE} />}
           <Text color={item.dot}>●</Text>
@@ -566,36 +581,118 @@ export const register: Register = (on, pluginOptions = {}) => {
               </Box>
               {canShowNote(columns, item.name, item.tag, item.right) && <Box flexShrink={NOTE_SHRINK} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{item.tag}</Text></Box>}
             </Box>
-            {(item.right || item.bar) && <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} flexShrink={item.rightShrink ? NOTE_SHRINK : 0}>
-              <Text size="footnote" dimColor wrap="truncate-end">{item.right}</Text>
+            {(item.badge || item.right || item.bar) && <Box flexDirection="row" alignItems="center" gap="xs" minWidth={0} flexShrink={item.rightShrink ? NOTE_SHRINK : 0}>
+              {item.badge && renderBadge(item.badge)}
+              {item.right && <Text size="footnote" color={item.rightTone ?? (item.tone === 'error' ? 'error' : undefined)} dimColor={item.rightTone === undefined && item.tone !== 'error'} wrap="truncate-end">{item.right}</Text>}
               {item.bar && (Svg ? <Svg source={quotaBarSvg(item.bar.percent, item.bar.tone)} alt={`${item.bar.window ?? windowLabel(null)}${item.bar.percent === null ? '剩餘量未知' : `剩餘 ${item.bar.percent}%`}`} width={BAR_WIDTH} height={BAR_HEIGHT} /> : <Text color={item.bar.tone}>{quotaBarText(item.bar.percent)}</Text>)}
             </Box>}
           </Box>
-          {item.detail && <Text size="caption" wrap="truncate-end">{item.detail.map((segment, i) => <Text key={String(i)} color={segment.tone === 'attention' ? 'warning' : undefined} dimColor={segment.tone === 'normal'}>{segment.text}</Text>)}</Text>}
-          {item.extra && <Text size="caption" wrap="truncate-end">{item.extra.map((segment, i) => <Text key={String(i)} color={segment.tone === 'attention' ? 'warning' : undefined} dimColor={segment.tone === 'normal'}>{segment.text}</Text>)}</Text>}
+          {item.detail && renderSegments(item.detail, item.wrap === true)}
+          {item.extra && renderSegments(item.extra, item.wrap === true)}
           {item.login && renderLogin(item.login)}
         </Box>
       </Box>
     }
-    const empty: Record<BlockId, string> = { sessions: '（沒有符合的 Session）', dispatch: '（沒有派工紀錄，派工開始後會列在這裡）', quota: '（沒有 Codex 帳號資料）', lines: '（沒有工作線）', workRoots: '（沒有工作目錄）' }
-    const renderBlock = (id: BlockId, value: BoardBlock | undefined) => {
-      const title = blockTitleText(id, value, closed.includes(id), id === 'lines' && openStalled)
-      return <Box flexDirection="column" paddingY="xs">
-        <Button key={`toggle-${id}`} label={title} plain dimColor onPress={() => void toggle($, id)}><Text size="footnote" weight="medium" dimColor>{title}</Text></Button>
-        {!closed.includes(id) && <Box flexDirection="column" paddingLeft={2}>
-          {value?.errorMessage && <Text color="error">{value.errorMessage}</Text>}
-          {value && !value.errorMessage && value.rows.length === 0 && value.stalledRows.length === 0 && <Text dimColor>{empty[id]}{value.warning ? ' ' + value.warning : ''}</Text>}
-          {value?.rows.map((item, index) => renderRow(id, id, item, index))}
-          {id === 'lines' && value && value.stalledRows.length > 0 && <>
-            <Button key="toggle-stalledLines" label={stalledToggleText(value.stalledRows.length, openStalled)} plain dimColor onPress={() => void toggleStalled($)}><Text size="footnote" dimColor>{stalledToggleText(value.stalledRows.length, openStalled)}</Text></Button>
-            {openStalled && value.stalledRows.map((item, index) => renderRow('stalledLines', 'lines', item, index))}
-          </>}
-          {value && value.rows.length > 0 && value.warning && <Text dimColor>{value.warning}</Text>}
-          {value && value.hiddenCount > 0 && <Text dimColor>另 {value.hiddenCount} 項未顯示</Text>}
-          {id === 'dispatch' && current?.dispatchDetail && <Button key="copy-dispatch" label="複製診斷明細" plain dimColor onPress={press => copyDispatchDetail($, current.dispatchDetail, press.surface)} />}
-        </Box>}
+    const renderSection = (id: SectionId, counts: { shown: number; total: number; active?: number } | null, content: unknown) => {
+      const isClosed = isCollapsed(sectionState, id)
+      const parts = sectionTitleParts(id, counts, isClosed)
+      return <Box key={`section-${id}`} flexDirection="column" paddingY="xs">
+        <Button key={`toggle-${id}`} label={parts.name + parts.suffix} plain onPress={() => void toggle($, id)}><Text size="footnote" weight="medium">{parts.name}<Text dimColor>{parts.suffix}</Text></Text></Button>
+        {!isClosed && <Box flexDirection="column" paddingLeft="xs">{content}</Box>}
       </Box>
     }
+    const renderEmpty = (text: string) => <Text size="caption" dimColor>{text}</Text>
+    const renderRows = (id: Exclude<SectionId, 'endedDispatch'>, section: BoardSection, forcedMessage: string | null = null) => <>
+      {(forcedMessage ?? section.errorMessage) && <Text size="caption" color="error">{forcedMessage ?? section.errorMessage}</Text>}
+      {!section.errorMessage && !forcedMessage && section.rows.length === 0 && renderEmpty(EMPTY_TEXT[id] + (section.warning ? ' ' + section.warning : ''))}
+      {!forcedMessage && section.rows.map((item, index) => renderRow(id, item, index))}
+      {!forcedMessage && section.rows.length > 0 && section.warning && <Box paddingX="xs"><Text size="caption" dimColor>{section.warning}</Text></Box>}
+      {!forcedMessage && section.note && <Box paddingX="xs"><Text size="caption" dimColor>{section.note}</Text></Box>}
+    </>
+    // 可點擊的分頁按鈕為一般色；停用的以 DISABLED_TEXT 與可點擊者區分，靜態頁碼維持 dimColor。
+    const renderPageButton = (key: string, label: string, enabled: boolean, onPress: () => void) => enabled
+      ? <Button key={key} label={label} plain onPress={onPress}><Text size="caption">{label}</Text></Button>
+      : <Text key={key} size="caption" color={DISABLED_TEXT}>{label}</Text>
+    const renderEnded = (data: Board) => {
+      const ended = data.ended
+      if (ended.errorMessage) return <Text size="caption" color="error">{ended.errorMessage}</Text>
+      if (ended.items.length === 0) return renderEmpty(EMPTY_TEXT.endedDispatch)
+      const page = pageEnded(ended, view.filter, view.page)
+      const tab = (key: string, label: string, active: boolean, filter: EndedFilter) => <Button key={key} label={label} plain dimColor={!active} onPress={() => void setDispatchView($, { filter, page: 1 })}><Text size="caption" weight={active ? 'semibold' : undefined} dimColor={!active}>{label}</Text></Button>
+      return <>
+        <Box flexDirection="row" gap="xs" paddingX="xs" paddingY="xs">
+          {tab('ended-filter-all', `全部（${ended.totalRuns} 筆）`, view.filter === 'all', 'all')}
+          {tab('ended-filter-abnormal', `僅失敗（${ended.abnormalRuns} 筆）`, view.filter === 'abnormal', 'abnormal')}
+        </Box>
+        {page.items.length === 0 && <Box paddingX="xs">{renderEmpty('沒有失敗的派工紀錄。')}</Box>}
+        {page.items.map((item, index) => renderRow('endedDispatch', item.row, index))}
+        {page.pageCount > 1 && <Box flexDirection="row" gap="xs" alignItems="center" paddingX="xs" paddingY="xs">
+          {renderPageButton('ended-page-first', '第一頁', page.page > 1, () => void setDispatchView($, { page: 1 }))}
+          {renderPageButton('ended-page-prev', '上一頁', page.page > 1, () => void setDispatchView($, { page: page.page - 1 }))}
+          <Text size="caption" dimColor>{`第 ${page.page} / ${page.pageCount} 頁`}</Text>
+          {renderPageButton('ended-page-next', '下一頁', page.page < page.pageCount, () => void setDispatchView($, { page: page.page + 1 }))}
+          {renderPageButton('ended-page-last', '最末頁', page.page < page.pageCount, () => void setDispatchView($, { page: page.pageCount }))}
+        </Box>}
+        {ended.note && <Box paddingX="xs"><Text size="caption" dimColor>{ended.note}</Text></Box>}
+      </>
+    }
+    const renderAttention = (item: BoardAttentionItem) => {
+      const target = Svg && item.link ? sessionOpenTarget(SESSION_OPEN_MODE, item.link) : null
+      return <Box key={`attention-${item.id}`} flexDirection="row" gap="xs">
+        <Text color={item.tone}>●</Text>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Box flexDirection="row" gap="xs">
+            <Box flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{item.title}</Text></Box>
+            {renderNeutralBadge(item.badge)}
+            {item.when && <Text size="footnote" dimColor wrap="truncate-end">{item.when}</Text>}
+          </Box>
+          <Text size="caption" dimColor>{item.detail}</Text>
+          {target?.kind === 'process' && <Button key={`attention-open-${item.id}`} label="前往 Session" plain dimColor onPress={() => openSession($, target.argv)} />}
+          {target?.kind === 'link' && <Text size="caption"><Link href={target.href}>前往 Session</Link></Text>}
+          {item.login && renderLogin(item.login)}
+        </Box>
+      </Box>
+    }
+    const renderAttentionCard = (items: BoardAttentionItem[]) => {
+      const worst: DotTone = items.some(item => item.tone === 'error') ? 'error' : 'warning'
+      return <Box key="attention" flexDirection="column" gap="xs" paddingX="xs" paddingY="xs" backgroundColor={TONE_BG[worst]}>
+        <Box flexDirection="row" gap="xs" alignItems="center">
+          {Svg && <Svg source={iconSvg('attention', worst)} alt={ICON_ALT.attention} width={ICON_SIZE} height={ICON_SIZE} />}
+          <Text size="footnote" weight="medium" color={worst}>{`${ATTENTION_TITLE} ${items.length} 項`}</Text>
+        </Box>
+        {items.map(renderAttention)}
+      </Box>
+    }
+    const renderKpi = (summary: BoardSummary) => {
+      const { cells } = kpiText(summary)
+      const showCaption = columns === undefined || !Number.isFinite(columns) || columns >= KPI_CAPTION_MIN_COLUMNS
+      return <Box key="kpi" flexDirection="row" gap="xs">
+        {cells.map(cell => <Box key={`kpi-${cell.label}`} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} paddingX="xs" paddingY="xs" backgroundColor={CURRENT_BG}>
+          <Text size="footnote" dimColor wrap="truncate-end">{cell.label}</Text>
+          <Text size="heading" color={cell.muted || cell.tone === null ? undefined : cell.tone} dimColor={cell.muted} wrap="truncate-end">{cell.value}</Text>
+          {showCaption && <Text size="caption" dimColor>{cell.caption}</Text>}
+        </Box>)}
+      </Box>
+    }
+    const renderDivider = () => Svg && DIVIDER_MODE === 'svg' ? <Svg key="divider" source={DIVIDER_SVG} alt="分隔線" height={1} /> : <Text key="divider" dimColor wrap="truncate-end">{dividerText(columns)}</Text>
+    // 預設展開的區塊之間的淡分隔線，只在桌面（有 Svg）渲染。
+    const renderLightDivider = (key: string) => Svg && DIVIDER_MODE === 'svg' ? <Svg key={key} source={LIGHT_DIVIDER_SVG} alt="分隔線" height={1} /> : null
+    const renderLoading = () => <Box key="loading" flexDirection="column" gap="xs" paddingX="xs" paddingY="xs" backgroundColor={CURRENT_BG}>
+      <Text weight="medium">正在取得工作總覽資料…</Text>
+      {Svg ? <Svg source={quotaBarSvg(null, 'inactive')} alt="載入中" width={BAR_WIDTH} height={BAR_HEIGHT} /> : <Text dimColor>{quotaBarText(null)}</Text>}
+      <Text size="caption" dimColor>正在掃描執行中的 Session、工作線、派工紀錄與執行者額度。</Text>
+    </Box>
+    const renderError = (data: Board) => <Box key="error" flexDirection="column" gap="xs" paddingX="xs" paddingY="xs" backgroundColor={TONE_BG.error}>
+      <Box flexDirection="row" gap="xs" alignItems="center">
+        {Svg && <Svg source={iconSvg('attention', 'error')} alt={ICON_ALT.attention} width={ICON_SIZE} height={ICON_SIZE} />}
+        <Text weight="medium" color="error">無法取得工作總覽資料</Text>
+      </Box>
+      <Text size="caption" dimColor>狀態查詢未能完成，目前無法顯示工作線、派工與執行者額度。請按「重新整理」再試一次；若持續失敗，可複製診斷明細檢查本機腳本路徑與 PowerShell 7 環境。</Text>
+      <Box flexDirection="row" gap="xs">
+        <Button key="refresh" label={busy ? '重新查詢中…' : '重新整理'} onPress={() => void refresh($, options)} />
+        <Button key="copy-diagnostic" label="複製診斷明細" plain dimColor onPress={press => copyDispatchDetail($, JSON.stringify({ error: data.errorMessage }, null, 2), press.surface, '已複製診斷明細')} />
+      </Box>
+    </Box>
     const renderCleanupRow = (item: CleanupItem, index: number) => <Box key={`cleanup-${item.status}-${index}`} flexDirection="row" gap="xs" paddingX="xs">
       <Text color={item.status === 'needs-review' ? 'warning' : 'inactive'}>●</Text>
       <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
@@ -614,16 +711,16 @@ export const register: Register = (on, pluginOptions = {}) => {
       const closable = plan ? closableCleanupLines(plan.items, pendingClosed) : { shown: [], hidden: 0 }
       return <Box flexDirection="column" paddingY="xs">
         <Text size="footnote" weight="medium" dimColor>清理</Text>
-        {cleanupView.phase === 'listing' && <Text dimColor>正在列出清理清單…</Text>}
-        {cleanupView.phase === 'deleting' && <Text dimColor>正在清理…</Text>}
-        {cleanupView.phase === 'listed' && plan && summary && groups && <Box flexDirection="column" paddingLeft={2}>
+        {cleanupView.phase === 'listing' && <Text size="caption" dimColor>正在列出清理清單…</Text>}
+        {cleanupView.phase === 'deleting' && <Text size="caption" dimColor>正在清理…</Text>}
+        {cleanupView.phase === 'listed' && plan && summary && groups && <Box flexDirection="column" paddingLeft="xs">
           <Text>可清理 {summary.cleanableCount} 項（{formatBytes(summary.cleanableBytes)}）· 待確認 {summary.needsReviewCount} 項 · 保留 {summary.protectedCount} 項</Text>
-          {summary.cleanableCount === 0 && <Text dimColor>沒有可清理項目</Text>}
+          {summary.cleanableCount === 0 && <Text size="caption" dimColor>沒有可清理項目</Text>}
           {groups.cleanable.map(renderCleanupRow)}
-          {groups.cleanableHidden > 0 && <Text dimColor>另 {groups.cleanableHidden} 項未顯示</Text>}
+          {groups.cleanableHidden > 0 && <Text size="caption" dimColor>另 {groups.cleanableHidden} 項未顯示</Text>}
           {groups.review.map(renderCleanupRow)}
-          {groups.reviewHidden > 0 && <Text dimColor>另 {groups.reviewHidden} 項待確認未顯示</Text>}
-          {groups.protected.length > 0 && <Text dimColor>保留 {summary.protectedCount} 項：{groups.protected.map(item => `${item.reason} ${item.count} 項`).join('、')}</Text>}
+          {groups.reviewHidden > 0 && <Text size="caption" dimColor>另 {groups.reviewHidden} 項待確認未顯示</Text>}
+          {groups.protected.length > 0 && <Text size="caption" dimColor>保留 {summary.protectedCount} 項：{groups.protected.map(item => `${item.reason} ${item.count} 項`).join('、')}</Text>}
           {plan.warnings.map((warning, index) => <Text key={`cleanup-warning-${index}`} color="warning">{warning}</Text>)}
           {(pendingClosed.length > 0 || closable.shown.length > 0) && <Box flexDirection="column" paddingY="xs">
             <Text size="footnote" weight="medium" dimColor>手動指定已結案的線（僅影響這次清理）</Text>
@@ -637,7 +734,7 @@ export const register: Register = (on, pluginOptions = {}) => {
               <Text size="caption" dimColor wrap="truncate-end">{line.reason}</Text>
               <Button key={`cleanup-mark-${line.slug}`} label="指定已結案" plain dimColor onPress={() => toggleClosedLineSelection($, line.slug)} />
             </Box>)}
-            {closable.hidden > 0 && <Text dimColor>另 {closable.hidden} 條線未顯示</Text>}
+            {closable.hidden > 0 && <Text size="caption" dimColor>另 {closable.hidden} 條線未顯示</Text>}
           </Box>}
           <Box flexDirection="row" gap="xs">
             {summary.cleanableCount > 0 && !closedChanged && <Button key="cleanup-confirm" label={`確認刪除 ${summary.cleanableCount} 項（${formatBytes(summary.cleanableBytes)}）`} variant="primary" onPress={() => runCleanup($, options, true)} />}
@@ -645,11 +742,11 @@ export const register: Register = (on, pluginOptions = {}) => {
             <Button key="cleanup-cancel" label="取消" onPress={() => closeCleanup($)} />
           </Box>
         </Box>}
-        {cleanupView.phase === 'done' && plan?.result && <Box flexDirection="column" paddingLeft={2}>
+        {cleanupView.phase === 'done' && plan?.result && <Box flexDirection="column" paddingLeft="xs">
           <Text>已刪除 {plan.result.deleted.length} 項，釋出 {formatBytes(plan.result.freedBytes)}；失敗 {plan.result.failed.length} 項</Text>
           <Button key="cleanup-close" label="關閉" onPress={() => closeCleanup($)} />
         </Box>}
-        {cleanupView.phase === 'error' && <Box flexDirection="column" paddingLeft={2}>
+        {cleanupView.phase === 'error' && <Box flexDirection="column" paddingLeft="xs">
           <Text color="error">{cleanupView.message}</Text>
           <Box flexDirection="row" gap="xs">
             {cleanupView.message === '清單已變更，請重新列出' && <Button key="cleanup-retry" label="重新列出" onPress={() => runCleanup($, options, false)} />}
@@ -658,21 +755,48 @@ export const register: Register = (on, pluginOptions = {}) => {
         </Box>}
       </Box>
     }
+    const canCleanup = board !== null && board.errorMessage === null && board.scannedRoots.length > 0
+    const body = () => {
+      if (board === null) return renderLoading()
+      if (board.errorMessage) return <>
+        {renderError(board)}
+        {renderSection('running', null, renderRows('running', board.sections.running, SCOPE_UNKNOWN_TEXT))}
+        {renderSection('workRoots', null, renderRows('workRoots', board.sections.workRoots, SCOPE_UNKNOWN_TEXT))}
+      </>
+      const sections = board.sections
+      const counts = (section: BoardSection) => section.errorMessage ? null : { shown: section.rows.length, total: section.total, active: section.active }
+      return <>
+        {renderKpi(board.summary)}
+        {board.attention.length > 0 && renderAttentionCard(board.attention)}
+        {renderSection('running', counts(sections.running), renderRows('running', sections.running))}
+        {renderLightDivider('divider-running')}
+        {renderSection('lines', counts(sections.lines), renderRows('lines', sections.lines))}
+        {renderLightDivider('divider-lines')}
+        {renderSection('executors', counts(sections.executors), renderRows('executors', sections.executors))}
+        {renderDivider()}
+        {renderSection('endedDispatch', board.ended.errorMessage ? null : { shown: board.ended.totalRuns, total: board.ended.totalRuns }, renderEnded(board))}
+        {renderSection('closedLines', counts(sections.closedLines), renderRows('closedLines', sections.closedLines))}
+        {renderSection('workRoots', counts(sections.workRoots), renderRows('workRoots', sections.workRoots))}
+      </>
+    }
     return (
-      <Box flexDirection="column">
-        {current?.currentLabel && <Text size="footnote" dimColor wrap="truncate-end">{current.currentLabel}</Text>}
-        {BLOCK_ORDER.map((id, index) => <Box key={id} flexDirection="column">
-          {index > 0 && (Svg && DIVIDER_MODE === 'svg' ? <Svg source={DIVIDER_SVG} alt="分隔線" height={1} /> : <Text dimColor wrap="truncate-end">{dividerText(e.props.bodyColumns)}</Text>)}
-          {renderBlock(id, current?.[id])}
-        </Box>)}
+      <Box flexDirection="column" gap="sm">
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="xs">
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>{board?.currentLabel && <Text size="footnote" dimColor wrap="truncate-end">{board.currentLabel}</Text>}</Box>
+        </Box>
+        {body()}
         {renderCleanup()}
         <Box flexDirection="row" justifyContent="space-between" paddingTop="xs">
-          <Text dimColor>最後更新 {updated ? new Date(updated).toLocaleTimeString('zh-TW', { hour12: false }) : '-'}{busy ? ' 更新中…' : ''}</Text>
+          <Text size="caption" dimColor>最後更新 {updated ? new Date(updated).toLocaleTimeString('zh-TW', { hour12: false }) : '-'}{busy ? ' 更新中…' : ''}</Text>
           <Box flexDirection="row" gap="xs">
-            {cleanupView.phase === 'idle' && <Button key="cleanup-open" label="清理…" plain dimColor onPress={() => runCleanup($, options, false, true)} />}
-            <Button key="refresh" label={busy ? '更新中…' : '重新整理'} onPress={() => void refresh($, options)} />
+            {board !== null && board.errorMessage === null && board.dispatchDetail !== null && <Button key="copy-dispatch" label="複製派工診斷" plain dimColor onPress={press => copyDispatchDetail($, board.dispatchDetail, press.surface)}><Text size="caption" dimColor>複製派工診斷</Text></Button>}
+            {cleanupView.phase === 'idle' && (canCleanup
+              ? <Button key="cleanup-open" label="清理…" plain dimColor onPress={() => runCleanup($, options, false, true)}><Text size="caption" dimColor>清理…</Text></Button>
+              : <Text size="caption" dimColor>清理…</Text>)}
+            {!(board !== null && board.errorMessage) && <Button key="refresh" label={busy ? '更新中…' : '重新整理'} onPress={() => void refresh($, options)} />}
           </Box>
         </Box>
+        {cleanupView.phase === 'idle' && !canCleanup && <Text size="caption" dimColor>尚未取得掃描範圍，暫不可清理</Text>}
       </Box>
     )
   })

@@ -1,40 +1,58 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { BoardSnapshot, CleanupItem, CleanupPlan } from '../types'
+import type { Board, BoardAttentionItem, BoardRow, CleanupItem, CleanupPlan, SectionState } from '../types'
 import type { Engine, On } from 'claude-code'
-import { SELF_SESSION_TIMEOUT_MS, antigravityRow, buildSnapshot } from '../hooks/lib'
+import { DIVIDER_SVG, LIGHT_DIVIDER_SVG, KPI_CAPTION_MIN_COLUMNS, buildBoard } from '../hooks/board/board'
+import { BADGE_BG, DISABLED_TEXT, NEUTRAL_BADGE_BG, TONE_BG } from '../hooks/board/common'
+import { antigravityRow } from '../hooks/board/quota'
+import { SELF_SESSION_TIMEOUT_MS } from '../hooks/board/sessions'
 import { notify } from '../hooks/register'
 
 const PANE = {
   plugin: 'line-status-board', component: 'Pane', requestId: 'line-status-board',
   props: { title: '工作總覽', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} }
 } as const
-const row = { name: 'item', tag: '', right: '', rightShrink: false, dot: 'inactive', detail: null, bar: null, tone: 'normal', isCurrent: false, link: null, login: null } as const
-const block = { rows: [{ ...row }], stalledRows: [], hiddenCount: 0, errorMessage: null }
-const snapshot: BoardSnapshot = {
-  sessions: { ...block, rows: [{ ...row, dot: 'success', tag: 'line-one', right: '剛剛' }] },
-  dispatch: { ...block, rows: [{ ...row, name: 'dispatch-row' }] },
-  quota: { ...block, rows: [{ ...row, dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '週 ', tone: 'normal' }, { text: '28%', tone: 'attention' }] }] },
-  lines: { ...block, rows: [{ ...row }] },
-  workRoots: { ...block, rows: [{ ...row, dot: 'warning', right: 'main', rightShrink: true, isCurrent: true, detail: [{ text: '3', tone: 'attention' }, { text: ' 未 commit', tone: 'normal' }] }] },
+const row: BoardRow = { name: 'item', tag: '', right: '', rightShrink: false, dot: 'inactive', detail: null, bar: null, tone: 'normal', isCurrent: false, link: null, login: null }
+const section = (rows: BoardRow[] = [{ ...row }]) => ({ rows, total: rows.length, errorMessage: null })
+const endedItem = (name: string, abnormal = false, runCount = 1) => ({ row: { ...row, name }, abnormal, runCount })
+const endedOf = (items = [endedItem('ended-row', false, 3)]) => ({ items, totalRuns: items.reduce((sum, item) => sum + item.runCount, 0), abnormalRuns: items.filter(item => item.abnormal).reduce((sum, item) => sum + item.runCount, 0), note: null, errorMessage: null })
+const snapshot: Board = {
+  summary: { attention: 0, attentionTone: null, runningSessions: 1, runningDispatches: 0, executors: { usable: 1, total: 1, codexAllDown: false, recoveryMs: null } },
+  attention: [],
+  sections: {
+    running: section([{ ...row, dot: 'success', tag: 'line-one', right: '剛剛' }]),
+    lines: section(),
+    executors: section([{ ...row, dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '週 ', tone: 'normal' }, { text: '28%', tone: 'warning' }] }]),
+    closedLines: section([{ ...row, name: 'closed-row' }]),
+    workRoots: section([{ ...row, dot: 'warning', right: 'main', rightShrink: true, isCurrent: true, detail: [{ text: '3', tone: 'warning' }, { text: ' 未 commit', tone: 'normal' }] }])
+  },
+  ended: endedOf(),
   currentLabel: null,
-  scannedRoots: [],
+  scannedRoots: ['C:\\repo'],
   waitingCount: 0,
-  dispatchDetail: null
+  dispatchDetail: null,
+  errorMessage: null
 }
-const snapshotAnswer = (value: BoardSnapshot) => ({ value: { value: { shape: 'snapshot-7', value }, version: 1 } })
+const snapshotAnswer = (value: Board | null, shape = 'snapshot-9') => ({ value: { value: { shape, value }, version: 1 } })
+const sectionKey = 'section-state'
+const expandAll: Record<string, SectionState> = { [sectionKey]: { endedDispatch: false, closedLines: false, workRoots: false } }
+const keysOf = async (ui: { findAll: (query: { type: string }) => Promise<{ key?: string | null }[]> }, type: string) => (await ui.findAll({ type })).map(item => item.key)
 
 const loginText = '$env:CODEX_HOME = "C:\\Users\\X\\.codex-a"; codex login; Remove-Item Env:CODEX_HOME'
-const loginSnapshot: BoardSnapshot = { ...snapshot, quota: { ...snapshot.quota, rows: [{ ...row, name: 'account · 登入失效', dot: 'error', tone: 'error', login: { account: 'account', command: loginText } }] } }
+const loginRow: BoardRow = { ...row, name: 'account', tag: 'Codex', right: '登入失效', dot: 'error', tone: 'error', login: { account: 'account', command: loginText } }
+const loginSnapshot: Board = { ...snapshot, sections: { ...snapshot.sections, executors: section([loginRow]) } }
 
 test('P7 phase 4 opens only Desktop Session rows through process fallback', async ($, on) => {
-  mock.store(on)
+  mock.store(on, expandAll)
   const link = 'claude://claude.ai/epitaxy/local_123'
-  const linked: BoardSnapshot = {
+  const linked: Board = {
     ...snapshot,
-    sessions: { ...block, rows: [{ ...row, name: 'linked session', link }, { ...row, name: 'plain session' }] },
-    quota: { ...block, rows: [{ ...row, name: 'quota row', link }] },
-    lines: { ...block, rows: [{ ...row, name: 'line row', link }] },
-    workRoots: { ...block, rows: [{ ...row, name: 'root row', link }] }
+    sections: {
+      ...snapshot.sections,
+      running: section([{ ...row, name: 'linked session', link }, { ...row, name: 'plain session' }]),
+      executors: section([{ ...row, name: 'quota row', link }]),
+      lines: section([{ ...row, name: 'line row', link }]),
+      workRoots: section([{ ...row, name: 'root row', link }])
+    }
   }
   const calls: string[][] = []
   const toasts: string[] = []
@@ -60,7 +78,7 @@ test('P7 phase 4 opens only Desktop Session rows through process fallback', asyn
 })
 test('P7 phase 4 process rejection shows a toast', async ($, on) => {
   mock.store(on)
-  const linked: BoardSnapshot = { ...snapshot, sessions: { ...block, rows: [{ ...row, link: 'claude://claude.ai/epitaxy/local_123' }] } }
+  const linked: Board = { ...snapshot, sections: { ...snapshot.sections, running: section([{ ...row, link: 'claude://claude.ai/epitaxy/local_123' }]) } }
   const toasts: string[] = []
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(linked) : next(e))
   on('process.run', () => { throw new Error('process failed') })
@@ -103,7 +121,7 @@ for (const failure of ['no-clipboard', 'reject'] as const) test(`P7 phase 2 copy
 })
 test('P7 phase 2 invalid login path displays guidance without copy', async ($, on) => {
   mock.store(on)
-  const invalid: BoardSnapshot = { ...loginSnapshot, quota: { ...loginSnapshot.quota, rows: [{ ...row, login: { account: 'account', command: null } }] } }
+  const invalid: Board = { ...loginSnapshot, sections: { ...loginSnapshot.sections, executors: section([{ ...row, login: { account: 'account', command: null } }]) } }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(invalid) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: 'CodexHome 路徑含特殊字元，請手動登入' })).not.toBe(undefined)
@@ -112,17 +130,18 @@ test('P7 phase 2 invalid login path displays guidance without copy', async ($, o
 })
 test('P7 phase 2 previous snapshot shape is treated as absent', async ($, on) => {
   mock.store(on)
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? { value: { value: { shape: 'snapshot-' + '5', value: snapshot }, version: 1 } } : next(e))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot, 'snapshot-' + '7') : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Box', key: 'row-sessions-0' })).toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-running-0' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).not.toBe(undefined)
   await ui.unmount()
 })
 
 test('R1 desktop components and refresh', async ($, on) => {
-  mock.store(on)
+  mock.store(on, expandAll)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  for (const id of ['sessions', 'lines', 'workRoots', 'quota']) {
+  for (const id of ['running', 'lines', 'executors', 'endedDispatch', 'closedLines', 'workRoots']) {
     expect(await ui.find({ type: 'Button', key: `toggle-${id}` })).not.toBe(undefined)
     expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
   }
@@ -138,28 +157,45 @@ test('R2 toggle persists and restores', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'toggle-lines' })
   expect(await ui.find({ type: 'Box', key: 'row-lines-0' })).toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: /^工作線 .*▸$/ })).not.toBe(undefined)
-  expect(stored).toEqual(['lines'])
+  expect(await ui.find({ type: 'Text', text: /^進行中的工作線 .*▸$/ })).not.toBe(undefined)
+  expect(stored).toEqual({ lines: true })
   await ui.press({ key: 'toggle-lines' })
   expect(await ui.find({ type: 'Box', key: 'row-lines-0' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: /^工作線 .*▾$/ })).not.toBe(undefined)
-  expect(stored).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /^進行中的工作線 .*▾$/ })).not.toBe(undefined)
+  expect(stored).toEqual({ lines: false })
+  await ui.unmount()
+})
+test('R2b opening a default-collapsed section writes an explicit false and keeps the other stored values', async ($, on) => {
+  let stored: unknown = { executors: true }
+  on('store.get', () => ({ value: stored }))
+  on('store.set', ($, e) => { stored = e.value; return { value: undefined } })
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).toBe(undefined)
+  await ui.press({ key: 'toggle-workRoots' })
+  expect(stored).toEqual({ executors: true, workRoots: false })
+  expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).not.toBe(undefined)
+  await ui.press({ key: 'toggle-closedLines' })
+  expect(stored).toEqual({ executors: true, workRoots: false, closedLines: false })
   await ui.unmount()
 })
 test('R3 stored collapse on new session', async ($, on) => {
-  mock.store(on, { 'collapsed-blocks': ['quota'] })
+  mock.store(on, { [sectionKey]: { executors: true, workRoots: false } })
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Box', key: 'row-quota-0' })).toBe(undefined)
-  for (const id of ['sessions', 'lines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-executors-0' })).toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).not.toBe(undefined)
+  for (const id of ['running', 'lines']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
+  for (const id of ['endedDispatch', 'closedLines']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
   await ui.unmount()
 })
-for (const [label, value] of [['missing', undefined], ['string', 'x'], ['object', {}], ['unknown', ['bogus']]] as const) {
-  test(`R4 invalid store ${label}`, async ($, on) => {
-    mock.store(on, value === undefined ? {} : { 'collapsed-blocks': value })
+for (const [label, value] of [['missing', undefined], ['string', 'x'], ['array', ['bogus']], ['object', {}], ['unknown keys', { bogus: true }], ['non boolean', { running: 'yes', workRoots: 1 }]] as const) {
+  test(`R4 invalid store ${label} falls back to the default collapsed set`, async ($, on) => {
+    mock.store(on, value === undefined ? {} : { [sectionKey]: value })
     on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-    for (const id of ['sessions', 'lines', 'workRoots', 'quota']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
+    for (const id of ['running', 'lines', 'executors']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
+    for (const id of ['endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
     await ui.unmount()
   })
 }
@@ -170,7 +206,7 @@ test('R5 non desktop uses text bars', async ($, on) => {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Svg' })).toBe(undefined)
     expect(await ui.find({ type: 'Text', text: /[█░]/ })).not.toBe(undefined)
-    expect((await ui.findAll({ type: 'Text', text: /^─+$/ })).length).toBe(4)
+    expect((await ui.findAll({ type: 'Text', text: /^─+$/ })).length).toBe(1)
     await ui.unmount()
   }
 })
@@ -180,60 +216,81 @@ test('R6 no old header or extra buttons', async ($, on) => {
   for (const surface of ['desktop', 'terminal', 'mobile', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: /Session（|● 執行中/ })).toBe(undefined)
-    expect((await ui.findAll({ type: 'Button' })).length).toBe(7)
+    expect((await ui.findAll({ type: 'Button' })).length).toBe(8)
     await ui.unmount()
   }
 })
-test('R10 R11 block order and titles', async ($, on) => {
+test('R10 R11 section order, default collapse and titles', async ($, on) => {
   mock.store(on)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Button' })).map(x => x.key)).toEqual(['toggle-sessions', 'toggle-dispatch', 'toggle-quota', 'toggle-lines', 'toggle-workRoots', 'cleanup-open', 'refresh'])
-  for (const title of ['Session 顯示 1 個，共 1 個 ▾', '派工 顯示 1 筆，共 1 筆 ▾', '額度 顯示 1 個帳號，共 1 個帳號 ▾', '工作線 顯示 1 條，共 1 條 ▾', '工作目錄 顯示 1 個，共 1 個 ▾']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
-  for (const id of ['sessions', 'dispatch', 'quota', 'lines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
+  expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'toggle-endedDispatch', 'toggle-closedLines', 'toggle-workRoots', 'cleanup-open', 'refresh'])
+  for (const title of ['Session 與派工 1 項 ▾', '進行中的工作線 1 條 ▾', '執行者狀態 1 個 ▾', '已結束派工 3 筆 ▸', '已結束或停擺的線 1 條 ▸', '工作目錄 1 個 ▸']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
+  for (const id of ['running', 'lines', 'executors']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
+  for (const id of ['endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
   await ui.unmount()
 })
-test('R11b empty states use section names', async ($, on) => {
-  const emptyBlock = { ...block, rows: [] }
+test('R10b section titles show both numbers when only part of the rows is listed', async ($, on) => {
   mock.store(on)
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, quota: emptyBlock, lines: emptyBlock, workRoots: emptyBlock }) : next(e))
+  const partial: Board = { ...snapshot, sections: { ...snapshot.sections, running: { ...section(), total: 4 } } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(partial) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  for (const text of ['（沒有 Codex 帳號資料）', '（沒有工作線）', '（沒有工作目錄）']) expect(await ui.find({ type: 'Text', text })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'Session 與派工 顯示 1 項，共 4 項 ▾' })).not.toBe(undefined)
   await ui.unmount()
 })
-test('R11c quota block with only the Antigravity row does not show the empty Codex state', async ($, on) => {
+test('R11b empty states say why and what to do next', async ($, on) => {
+  const none = { rows: [], total: 0, errorMessage: null }
+  mock.store(on, expandAll)
+  const empty: Board = { ...snapshot, summary: { ...snapshot.summary, runningSessions: 0, executors: null }, sections: { running: none, lines: none, executors: none, closedLines: none, workRoots: none }, ended: endedOf([]) }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(empty) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const text of [
+    '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
+    '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。',
+    '沒有 Codex 帳號資料，請確認派工帳號已登記。',
+    '還沒有已結束的派工，派工完成後會列在這裡。',
+    '最近 30 天內沒有已結束或停擺的線。',
+    '沒有可掃描的工作目錄，請確認「掃描位置」設定。'
+  ]) {
+    const found = await ui.find({ type: 'Text', text })
+    expect(found).not.toBe(undefined)
+    expect(found?.props.size).toBe('caption')
+  }
+  expect(await ui.find({ type: 'Button', key: 'ended-filter-all' })).toBe(undefined)
+  await ui.unmount()
+})
+test('R11c executors section with only the Antigravity row does not show the empty Codex state', async ($, on) => {
   const idleRow = antigravityRow({ Name: 'agy', Platform: 'antigravity', Unsupported: [] }, new Date('2026-11-16T12:00:00Z'))
   mock.store(on)
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, quota: { ...block, rows: [idleRow] } }) : next(e))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, sections: { ...snapshot.sections, executors: section([idleRow]) } }) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: '（沒有 Codex 帳號資料）' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '沒有 Codex 帳號資料，請確認派工帳號已登記。' })).toBe(undefined)
   expect(await ui.find({ type: 'Text', text: 'Antigravity' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '尚未派工' })).not.toBe(undefined)
   await ui.unmount()
 })
 test('R12 R13 dot and number colours', async ($, on) => {
-  mock.store(on)
+  mock.store(on, expandAll)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Text', text: '●' })).map(x => x.props.color)).toEqual(['success', 'inactive', 'warning', 'inactive', 'warning'])
+  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['success', 'inactive', 'warning', 'inactive', 'inactive', 'warning'])
   expect((await ui.findAll({ type: 'Text' })).some(x => x.text === '3' && x.props.color === 'warning')).toBe(true)
   expect((await ui.findAll({ type: 'Text' })).some(x => x.text === '28%' && x.props.color === 'warning')).toBe(true)
   expect((await ui.findAll({ type: 'Text' })).some(x => x.text === ' 未 commit' && x.props.dimColor === true)).toBe(true)
-  expect((await ui.findAll({ type: 'Text' })).filter(x => x.text !== '●' && (x.props.color === 'success' || x.props.color === 'error')).length).toBe(0)
   await ui.unmount()
 })
 test('R14 R15 dividers and icons', async ($, on) => {
-  mock.store(on)
+  mock.store(on, expandAll)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const svg = await ui.findAll({ type: 'Svg' })
   expect(svg[0].props.alt).toBe('Session 圖示')
   const dividers = svg.filter(x => x.props.alt === '分隔線')
-  expect(dividers.length).toBe(4)
+  expect(dividers.length).toBe(3)
   expect(dividers.every(x => x.props.height === 1 && x.props.width === undefined)).toBe(true)
-  for (const alt of ['Session 圖示', '派工圖示', '額度圖示', '工作線圖示', '工作目錄圖示']) {
+  for (const [alt, count] of [['Session 圖示', 1], ['派工圖示', 1], ['額度圖示', 1], ['工作線圖示', 2], ['工作目錄圖示', 1]] as const) {
     const icons = svg.filter(x => x.props.alt === alt)
-    expect(icons.length).toBe(1)
+    expect(icons.length).toBe(count)
     expect(icons[0].props.width).toBe(14)
     expect(icons[0].props.height).toBe(14)
   }
@@ -241,61 +298,54 @@ test('R14 R15 dividers and icons', async ($, on) => {
   for (const surface of ['terminal', 'mobile'] as const) {
     const other = await $.ui.mount({ ...PANE, surface })
     expect((await other.findAll({ type: 'Svg' })).length).toBe(0)
-    expect((await other.findAll({ type: 'Text', text: /^─+$/ })).map(x => x.text?.length)).toEqual([40, 40, 40, 40])
+    expect((await other.findAll({ type: 'Text', text: /^─+$/ })).map(x => x.text?.length)).toEqual([40])
     await other.unmount()
   }
 })
-test('R16 layout shrink and current background', async ($, on) => {
+test('R16 layout shrink, padding and current background', async ($, on) => {
   mock.store(on)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const boxes = await ui.findAll({ type: 'Box' })
   expect(boxes.find(x => x.text === '剛剛')?.props.flexShrink).toBe(0)
-  expect(boxes.filter(x => x.props.flexShrink === 8).length).toBe(2)
+  expect(boxes.filter(x => x.props.flexShrink === 8).length).toBe(1)
   expect(boxes.some(x => x.props.flexShrink === 1)).toBe(true)
-  expect(boxes.filter(x => x.props.paddingLeft === 2).length).toBe(5)
-  expect((await ui.find({ type: 'Box', key: 'row-workRoots-0' }))?.props.backgroundColor).toBe('#80808014')
-  expect((await ui.find({ type: 'Box', key: 'row-sessions-0' }))?.props.backgroundColor).toBe(undefined)
+  expect(boxes.filter(x => x.props.paddingLeft === 'xs').length).toBe(3)
+  expect(boxes.filter(x => x.props.paddingLeft === 2).length).toBe(0)
+  expect((await ui.find({ type: 'Box', key: 'row-running-0' }))?.props.backgroundColor).toBe(undefined)
   await ui.unmount()
+  const open = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await open.press({ key: 'toggle-workRoots' })
+  expect((await open.find({ type: 'Box', key: 'row-workRoots-0' }))?.props.backgroundColor).toBe('#80808014')
+  await open.unmount()
 })
-const withStalled: BoardSnapshot = { ...snapshot, lines: { ...snapshot.lines, stalledRows: [{ ...row, name: 'old-a' }, { ...row, name: 'old-b' }] } }
-test('R17 stalled toggle persists independently', async ($, on) => {
-  let expandedValue: unknown
-  let collapsedValue: unknown = ['quota']
-  on('store.get', (_, e) => ({ value: e.key === 'expanded-sections' ? expandedValue : collapsedValue }))
-  on('store.set', (_, e) => { if (e.key === 'expanded-sections') expandedValue = e.value; else collapsedValue = e.value; return { value: undefined } })
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(withStalled) : next(e))
+test('R17 closed lines toggle persists independently and keeps the other sections', async ($, on) => {
+  let stored: unknown = { running: true }
+  on('store.get', () => ({ value: stored }))
+  on('store.set', ($, e) => { stored = e.value; return { value: undefined } })
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: '工作線 顯示 1 條，共 3 條 ▾' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '已結束／停擺 2 條 ▸' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).toBe(undefined)
-  await ui.press({ key: 'toggle-stalledLines' })
-  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-1' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '工作線 顯示 3 條，共 3 條 ▾' })).not.toBe(undefined)
-  expect(expandedValue).toEqual(['stalledLines'])
-  expect(collapsedValue).toEqual(['quota'])
-  await ui.press({ key: 'toggle-stalledLines' })
-  expect(expandedValue).toEqual([])
+  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▸' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).toBe(undefined)
+  await ui.press({ key: 'toggle-closedLines' })
+  expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '超過 30 天沒有活動的線不列出' })).toBe(undefined)
+  expect(stored).toEqual({ running: true, closedLines: false })
+  await ui.press({ key: 'toggle-closedLines' })
+  expect(stored).toEqual({ running: true, closedLines: true })
   await ui.unmount()
 })
-test('R18 stored expanded state and invalid values', async ($, on) => {
-  let value: unknown = ['stalledLines']
-  on('store.get', (_, e) => ({ value: e.key === 'expanded-sections' ? value : ['quota'] }))
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(withStalled) : next(e))
-  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Box', key: 'row-quota-0' })).toBe(undefined)
+test('R17b the closed lines note shows under the rows', async ($, on) => {
+  mock.store(on, expandAll)
+  const noted: Board = { ...snapshot, sections: { ...snapshot.sections, closedLines: { ...snapshot.sections.closedLines, note: '超過 30 天沒有活動的線不列出' } } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(noted) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: '超過 30 天沒有活動的線不列出' }))?.props.size).toBe('caption')
   await ui.unmount()
-  for (value of [undefined, 'x', {}, ['bogus']]) {
-    ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-    expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).toBe(undefined)
-    await ui.unmount()
-  }
 })
 test('R19 line name dim tone', async ($, on) => {
   mock.store(on)
-  const value: BoardSnapshot = { ...snapshot, lines: { ...snapshot.lines, rows: [{ ...row, name: 'dim-line', tone: 'dim' }, { ...row, name: 'normal-line' }] } }
+  const value: Board = { ...snapshot, sections: { ...snapshot.sections, lines: section([{ ...row, name: 'dim-line', tone: 'dim' }, { ...row, name: 'normal-line' }]) } }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(value) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: 'dim-line' }))?.props.dimColor).toBe(true)
@@ -314,33 +364,34 @@ test('R20 note responds to body columns', async ($, on) => {
     await ui.unmount()
   }
 })
-test('R21 line label in right column without detail', async ($, on) => {
+test('R21 stage label and subtitles use the agreed text sizes', async ($, on) => {
   mock.store(on)
-  const value: BoardSnapshot = { ...snapshot, quota: { ...snapshot.quota, rows: [] }, workRoots: { ...snapshot.workRoots, rows: [] }, lines: { ...snapshot.lines, rows: [{ ...row, name: 'line', right: '設計驗收 · 1 天前' }] } }
+  const value: Board = { ...snapshot, sections: { ...snapshot.sections, executors: section([]), lines: section([{ ...row, name: 'line', right: '開發中 · 1 天前', detail: [{ text: '第二階段', tone: 'normal' }] }]) } }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(value) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: '設計驗收 · 1 天前' })).not.toBe(undefined)
-  expect((await ui.findAll({ type: 'Text', text: '設計驗收 · 1 天前' }))[0].props.size).toBe('footnote')
-  expect((await ui.findAll({ type: 'Text' })).some(item => item.props.size === 'caption')).toBe(false)
+  expect((await ui.findAll({ type: 'Text', text: '開發中 · 1 天前' }))[0].props.size).toBe('footnote')
+  expect((await ui.find({ type: 'Text', text: /^進行中的工作線/ }))?.props.size).toBe('footnote')
+  expect((await ui.find({ type: 'Text', text: '沒有 Codex 帳號資料，請確認派工帳號已登記。' }))?.props.size).toBe('caption')
+  expect((await ui.findAll({ type: 'Text' })).some(item => item.props.size === 'caption' && item.text === '第二階段')).toBe(true)
   await ui.unmount()
 })
-test('R22 quota and folded label', async ($, on) => {
+test('R22 quota text and the folded label', async ($, on) => {
   mock.store(on)
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(withStalled) : next(e))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: '剩 40%' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '已結束／停擺 2 條 ▸' })).not.toBe(undefined)
-  await ui.press({ key: 'toggle-stalledLines' })
-  expect(await ui.find({ type: 'Text', text: '已結束／停擺 2 條 ▾' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▸' })).not.toBe(undefined)
+  await ui.press({ key: 'toggle-closedLines' })
+  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▾' })).not.toBe(undefined)
   await ui.unmount()
 })
 
 test('R23 quota row without a weekly window', async ($, on) => {
   mock.store(on)
-  const noWeekly: BoardSnapshot = { ...snapshot, quota: { ...snapshot.quota, rows: [{ ...row, dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '無週視窗', tone: 'normal' }] }] } }
+  const noWeekly: Board = { ...snapshot, sections: { ...snapshot.sections, executors: section([{ ...row, dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '無週視窗', tone: 'normal' }] }]) } }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(noWeekly) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Box', key: 'row-quota-0' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-executors-0' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '無週視窗' })).not.toBe(undefined)
   await ui.unmount()
 })
@@ -353,11 +404,193 @@ test('R24 quota bar alt text follows the account window length', async ($, on) =
     { Name: 'legacy', State: 'ok', PrimaryRemaining: 40 },
     { Name: 'unknown-level', State: 'ok', PrimaryWindowMinutes: 43200 }
   ]
-  const built = buildSnapshot({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota, warnings: [] } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z'), null)
+  const built = buildBoard({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota, warnings: [] } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z'), null)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(built) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const alts = (await ui.findAll({ type: 'Svg' })).map(item => String(item.props.alt)).filter(alt => /剩餘/.test(alt))
   expect(alts).toEqual(['30 天剩餘 40%', '5 小時剩餘 40%', '5 小時剩餘 40%', '30 天剩餘量未知'])
+  await ui.unmount()
+})
+
+const attentionItems: BoardAttentionItem[] = [
+  { id: 'session:local_1', category: 'Session', tone: 'warning', title: '等待中的 Session', badge: '等你同意', when: '2 分鐘前', detail: '工作線 line-one · 需要你同意工具使用', link: 'claude://claude.ai/epitaxy/local_1', login: null },
+  { id: 'dispatch:k1', category: '派工', tone: 'error', title: 'line-a · 審查', badge: '逾時', when: '3 小時前開始', detail: '派工已超過時限', link: null, login: null },
+  { id: 'account:account', category: '帳號', tone: 'error', title: 'account · 登入失效', badge: '需登入', when: '', detail: '登入憑證已失效，需重新登入才可派工', link: null, login: { account: 'account', command: loginText } },
+  { id: 'permission:antigravity', category: '權限', tone: 'error', title: 'Antigravity · 權限設定不符', badge: '派工會被拒', when: '', detail: '全域允許規則不符規定，請移除不符規則後重新整理', link: null, login: null },
+  { id: 'directory:c:\\repo', category: '目錄', tone: 'warning', title: 'repo', badge: '未提交改動', when: '', detail: '3 未 commit', link: null, login: null }
+]
+const withAttention: Board = { ...snapshot, summary: { ...snapshot.summary, attention: attentionItems.length }, attention: attentionItems }
+test('Z5 the attention card follows the summary bar and lists one entry per category', async ($, on) => {
+  mock.store(on)
+  const calls: string[][] = []
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(withAttention) : next(e))
+  on('process.run', (_, e) => { calls.push([...e.argv]); return { value: result('', 0) } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const order = (await keysOf(ui, 'Box')).filter(key => key === 'kpi' || key === 'attention' || key === 'section-running')
+  expect(order).toEqual(['kpi', 'attention', 'section-running'])
+  for (const item of attentionItems) expect(await ui.find({ type: 'Box', key: `attention-${item.id}` })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '需要你處理 5 項' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'copy-login-account' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'attention-open-dispatch:k1' })).toBe(undefined)
+  await ui.press({ key: 'attention-open-session:local_1' })
+  expect(calls).toEqual([['explorer.exe', 'claude://claude.ai/epitaxy/local_1']])
+  await ui.unmount()
+  const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await terminal.find({ type: 'Box', key: 'attention-session:local_1' })).not.toBe(undefined)
+  expect(await terminal.find({ type: 'Button', key: 'attention-open-session:local_1' })).toBe(undefined)
+  await terminal.unmount()
+})
+test('Z5 without attention items the card is absent and the running section follows the summary bar', async ($, on) => {
+  mock.store(on)
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await keysOf(ui, 'Box')).filter(key => key === 'kpi' || key === 'attention' || key === 'section-running')).toEqual(['kpi', 'section-running'])
+  await ui.unmount()
+})
+test('Z5 the summary bar hides its caption row below the narrow-pane threshold', async ($, on) => {
+  mock.store(on)
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
+  for (const [columns, shown] of [[KPI_CAPTION_MIN_COLUMNS - 1, false], [KPI_CAPTION_MIN_COLUMNS, true], [undefined, true]] as const) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: columns }, surface: 'desktop' })
+    expect(!!(await ui.find({ type: 'Text', text: '沒有待處理' }))).toBe(shown)
+    expect(await ui.find({ type: 'Text', text: '待處理' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: '1 / 1' })).not.toBe(undefined)
+    await ui.unmount()
+  }
+})
+test('Z5 the loading card shows while the board is absent and cleanup is disabled', async ($, on) => {
+  mock.store(on)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: '正在掃描執行中的 Session、工作線、派工紀錄與執行者額度。' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: '清理…' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: '尚未取得掃描範圍，暫不可清理' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'refresh' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'toggle-running' })).toBe(undefined)
+    expect((await ui.findAll({ type: 'Svg' })).length).toBe(surface === 'desktop' ? 1 : 0)
+    await ui.unmount()
+  }
+})
+test('Z5 the error card keeps the raw error off the screen and copies diagnostics', async ($, on) => {
+  mock.store(on)
+  const failed: Board = buildBoard({ ok: false, error: 'boom at C:\\secret\\Get-LineStatus.ps1' }, { ok: true, value: [] }, new Date())
+  const copied: string[] = []
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(failed) : next(e))
+  const toasts: string[] = []
+  on('ui.copy', (_, e) => { copied.push(e.text); return { value: { isCopied: true } } })
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '無法取得工作總覽資料' })).not.toBe(undefined)
+  expect((await ui.findAll({ type: 'Text' })).some(item => /boom|secret/.test(String(item.text)))).toBe(false)
+  expect(await keysOf(ui, 'Button')).toEqual(['refresh', 'copy-diagnostic', 'toggle-running', 'toggle-workRoots'])
+  expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '因狀態查詢失敗而無法判定掃描範圍，恢復後重新整理將自動補齊。' })).not.toBe(undefined)
+  await ui.press({ key: 'copy-diagnostic' })
+  expect(toasts).toEqual(['已複製診斷明細'])
+  expect(JSON.parse(copied[0])).toEqual({ error: 'boom at C:\\secret\\Get-LineStatus.ps1' })
+  await ui.unmount()
+})
+test('Z5 the ended dispatch section pages and filters the merged rows', async ($, on) => {
+  mock.store(on, expandAll)
+  const items = Array.from({ length: 25 }, (_, index) => endedItem(`ended-${String(index).padStart(2, '0')}`, index % 5 === 0))
+  const many: Board = { ...snapshot, ended: endedOf(items) }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(many) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const rows = async () => (await keysOf(ui, 'Box')).filter(key => /^row-endedDispatch-/.test(String(key))).length
+  expect(await ui.find({ type: 'Text', text: '已結束派工 25 筆 ▾' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'ended-filter-all' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'ended-filter-abnormal' })).not.toBe(undefined)
+  expect((await ui.find({ type: 'Text', text: '全部（25 筆）' }))?.props.weight).toBe('semibold')
+  expect((await ui.find({ type: 'Text', text: '全部（25 筆）' }))?.props.dimColor).toBe(false)
+  expect((await ui.find({ type: 'Text', text: '僅失敗（5 筆）' }))?.props.dimColor).toBe(true)
+  expect(await rows()).toBe(10)
+  expect(await ui.find({ type: 'Text', text: '第 1 / 3 頁' })).not.toBe(undefined)
+  for (const key of ['ended-page-first', 'ended-page-prev']) {
+    expect(await ui.find({ type: 'Button', key })).toBe(undefined)
+    expect((await ui.find({ type: 'Text', text: key === 'ended-page-first' ? '第一頁' : '上一頁' }))?.props.color).toBe(DISABLED_TEXT)
+  }
+  for (const key of ['ended-page-next', 'ended-page-last']) expect(await ui.find({ type: 'Button', key })).not.toBe(undefined)
+  await ui.press({ key: 'ended-page-next' })
+  expect(await ui.find({ type: 'Text', text: '第 2 / 3 頁' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'ended-10' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'ended-page-prev' })).not.toBe(undefined)
+  await ui.press({ key: 'ended-page-last' })
+  expect(await ui.find({ type: 'Text', text: '第 3 / 3 頁' })).not.toBe(undefined)
+  expect(await rows()).toBe(5)
+  expect(await ui.find({ type: 'Button', key: 'ended-page-next' })).toBe(undefined)
+  expect(await ui.find({ type: 'Button', key: 'ended-page-last' })).toBe(undefined)
+  await ui.press({ key: 'ended-filter-abnormal' })
+  expect(await rows()).toBe(5)
+  expect(await ui.find({ type: 'Text', text: /^第 \d+ \/ \d+ 頁$/ })).toBe(undefined)
+  expect((await ui.find({ type: 'Text', text: '僅失敗（5 筆）' }))?.props.weight).toBe('semibold')
+  await ui.press({ key: 'ended-filter-all' })
+  expect(await ui.find({ type: 'Text', text: '第 1 / 3 頁' })).not.toBe(undefined)
+  await ui.unmount()
+})
+test('Z5 the ended dispatch filter says so when there is no failed record, and the section shows its error', async ($, on) => {
+  mock.store(on, expandAll)
+  let current: Board = { ...snapshot, ended: endedOf([endedItem('only-success', false, 2)]) }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(current) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'ended-filter-abnormal' })
+  expect(await ui.find({ type: 'Text', text: '沒有失敗的派工紀錄。' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-endedDispatch-0' })).toBe(undefined)
+  await ui.unmount()
+  current = { ...snapshot, ended: { items: [], totalRuns: 0, abnormalRuns: 0, note: null, errorMessage: '派工紀錄無法彙整，請按「重新整理」再試一次' } }
+  const failed = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await failed.find({ type: 'Text', text: '派工紀錄無法彙整，請按「重新整理」再試一次' })).not.toBe(undefined)
+  expect(await failed.find({ type: 'Button', key: 'ended-filter-all' })).toBe(undefined)
+  await failed.unmount()
+})
+test('Z5 the lines section lists every active line without a cut-off', async ($, on) => {
+  mock.store(on)
+  const lines = Array.from({ length: 24 }, (_, index) => ({ ...row, name: `line-${String(index).padStart(2, '0')}` }))
+  const many: Board = { ...snapshot, sections: { ...snapshot.sections, lines: section(lines) } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(many) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const keys = (await keysOf(ui, 'Box')).filter(key => /^row-lines-/.test(String(key)))
+  expect(keys.length).toBe(24)
+  expect(keys[23]).toBe('row-lines-23')
+  expect(await ui.find({ type: 'Text', text: '進行中的工作線 24 條 ▾' })).not.toBe(undefined)
+  expect((await ui.findAll({ type: 'Text' })).some(item => /未顯示/.test(String(item.text)))).toBe(false)
+  await ui.unmount()
+})
+test('Z5 only the executors section lets the detail lines wrap', async ($, on) => {
+  mock.store(on)
+  const detail = [{ text: '額度用完 · 恢復 12/04 17:21（約 3 小時後）', tone: 'warning' as const }]
+  const value: Board = { ...snapshot, sections: { ...snapshot.sections, executors: section([{ ...row, name: 'acct', wrap: true, detail, extra: detail }]), lines: section([{ ...row, name: 'line', detail: [{ text: '一般說明', tone: 'normal' }] }]) } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(value) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const recovery = (await ui.findAll({ type: 'Text' })).filter(item => item.props.size === 'caption' && String(item.text).startsWith('額度用完'))
+  expect(recovery.length).toBe(2)
+  const wrapped = (await ui.findAll({ type: 'Text' })).filter(item => item.props.size === 'caption' && item.props.wrap === undefined && item.props.dimColor === undefined)
+  expect(wrapped.some(item => String(item.text).startsWith('額度用完'))).toBe(true)
+  const truncated = (await ui.findAll({ type: 'Text' })).filter(item => item.props.size === 'caption' && item.props.wrap === 'truncate-end')
+  expect(truncated.some(item => String(item.text) === '一般說明')).toBe(true)
+  expect(truncated.some(item => String(item.text).startsWith('額度用完'))).toBe(false)
+  await ui.unmount()
+})
+test('Z5 status badges and the dispatch badge render beside the right column', async ($, on) => {
+  mock.store(on)
+  const value: Board = { ...snapshot, sections: { ...snapshot.sections, lines: section([{ ...row, name: 'line', right: '開發中 · 1 天前', badge: { text: '審查被拒絕', tone: 'warning' } }]) } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(value) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: '審查被拒絕' }))?.props.size).toBe('caption')
+  expect(await ui.find({ type: 'Text', text: '開發中 · 1 天前' })).not.toBe(undefined)
+  await ui.unmount()
+})
+test('Z5 the dispatch view lives only in the pane and is not written to the store', async ($, on) => {
+  const writes: string[] = []
+  on('store.get', (_, e) => ({ value: e.key === sectionKey ? expandAll[sectionKey] : undefined }))
+  on('store.set', (_, e) => { writes.push(e.key); return { value: undefined } })
+  const items = Array.from({ length: 12 }, (_, index) => endedItem(`ended-${index}`, true))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, ended: endedOf(items) }) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'ended-page-next' })
+  await ui.press({ key: 'ended-filter-abnormal' })
+  expect(writes).toEqual([])
   await ui.unmount()
 })
 
@@ -547,7 +780,7 @@ test('P7 phase 2 status failure does not prevent snapshot update', options, asyn
   await finish(state)
   expect(attempted).toBe(true)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: 'a · 已達上限' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已達上限' })).not.toBe(undefined)
   await ui.unmount()
 })
 test('H0 opens the work overview pane', async ($, on) => {
@@ -665,10 +898,16 @@ test('H8 readonly git', options, async ($, on) => {
 test('H9 old script error', options, async ($, on) => {
   const state = setup(on)
   state.failure = 'old'
+  const copied: string[] = []
+  on('ui.copy', (_, e) => { copied.push(e.text); return { value: { isCopied: true } } })
+  on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Text', text: /ForceWorkRoot/ })).length).toBe(4)
+  expect(await ui.find({ type: 'Text', text: '無法取得工作總覽資料' })).not.toBe(undefined)
+  expect((await ui.findAll({ type: 'Text', text: /ForceWorkRoot/ })).length).toBe(0)
+  await ui.press({ key: 'copy-diagnostic' })
+  expect(copied[0]).toMatch(/ForceWorkRoot/)
   expect(scripts(state).length).toBe(1)
   await ui.unmount()
 })
@@ -692,7 +931,7 @@ test('H12 landed line is folded', options, async ($, on) => {
   await finish(state)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Box', key: 'row-lines-0' })).toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '已結束／停擺 1 條 ▸' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▸' })).not.toBe(undefined)
   await ui.unmount()
 })
 for (const failure of ['exit', 'reject'] as const) test(`H13 branch ${failure}`, options, async ($, on) => {
@@ -703,7 +942,7 @@ for (const failure of ['exit', 'reject'] as const) test(`H13 branch ${failure}`,
   await finish(state)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Box', key: 'row-lines-0' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Button', key: 'toggle-stalledLines' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: /^已結束或停擺的線 0 條/ })).not.toBe(undefined)
   expect(scripts(state).length).toBe(1)
   await ui.unmount()
 })
@@ -757,7 +996,8 @@ test('R9 current repo and sessions', options, async ($, on) => {
   await finish(state)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: '目前：Other' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Box', key: 'row-sessions-0' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-running-0' })).not.toBe(undefined)
+  await ui.press({ key: 'toggle-workRoots' })
   expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).not.toBe(undefined)
   const text = (await ui.findAll({ type: 'Text' })).map(item => item.text)
   expect(text.indexOf('Other') >= 0 && text.indexOf('Other') < text.indexOf('Unrelated')).toBe(true)
@@ -877,10 +1117,9 @@ test('P7 phase 6 handles changed plans, retry, and Session failure', options, as
 test('P7 phase 6 rejects missing roots and missing script before running cleanup', options, async ($, on) => {
   const state = setupCleanup(on, [])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'cleanup-open' })
+  expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '尚未取得掃描範圍，暫不可清理' })).not.toBe(undefined)
   expect(state.calls.length).toBe(0)
-  expect(await ui.find({ type: 'Text', text: '尚未取得掃描範圍，請先重新整理' })).not.toBe(undefined)
-  await ui.press({ key: 'cleanup-close' })
   await ui.unmount()
 })
 
@@ -1192,4 +1431,200 @@ test('board-session-scope the next refresh shows the panel session from the prev
   expect(await texts()).toContain('Other renamed')
   expect(await texts()).toContain('本 Session · This one')
   await ui.unmount()
+})
+
+type Feed = { value: Board | null; shape: string }
+const boardFeed = (on: On): Feed => {
+  const feed: Feed = { value: null, shape: 'snapshot-9' }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(feed.value, feed.shape) : next(e))
+  return feed
+}
+const withMountedBoard = async ($: Engine, feed: Feed, value: Board | null, surface: 'desktop' | 'terminal', body: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<void>, shape = 'snapshot-9') => {
+  feed.value = value
+  feed.shape = shape
+  const ui = await $.ui.mount({ ...PANE, surface })
+  try { await body(ui) } finally { await ui.unmount() }
+}
+test('Z7-m the page shows no status badge on either surface and the header holds only the current location', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const failed = buildBoard({ ok: false, error: 'boom' }, { ok: true, value: [] }, new Date())
+  const located: Board = { ...withAttention, currentLabel: 'repo · main' }
+  for (const surface of ['desktop', 'terminal'] as const) {
+    for (const value of [snapshot, located, failed]) {
+      await withMountedBoard($, feed, value, surface, async ui => {
+        const texts = (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
+        expect(texts.some(text => text.startsWith('● '))).toBe(false)
+      })
+    }
+    await withMountedBoard($, feed, located, surface, async ui => {
+      expect(await ui.find({ type: 'Text', text: 'repo · main' })).not.toBe(undefined)
+      const header = (await ui.findAll({ type: 'Box' })).find(item => item.props.justifyContent === 'space-between' && String(item.text) === 'repo · main')
+      expect(header).not.toBe(undefined)
+    })
+  }
+})
+test('Z7-n the summary bar colours its numbers by state and keeps the caption row untruncated', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const base = snapshot.summary
+  const cases: [Board['summary'], string, string, string | undefined][] = [
+    [{ ...base, attention: 2, attentionTone: 'error', executors: { usable: 1, total: 2, codexAllDown: true, recoveryMs: null } }, '2', 'error', 'Codex 暫停'],
+    [{ ...base, attention: 1, attentionTone: 'warning', executors: { usable: 1, total: 2, codexAllDown: false, recoveryMs: null } }, '1', 'warning', '部分可用'],
+    [{ ...base, attention: 0, attentionTone: null, executors: { usable: 2, total: 2, codexAllDown: false, recoveryMs: null } }, '0', undefined, '全部可用']
+  ]
+  for (const [summary, count, color, caption] of cases) {
+    await withMountedBoard($, feed, { ...snapshot, summary }, 'desktop', async ui => {
+      const texts = await ui.findAll({ type: 'Text' })
+      const number = texts.find(item => item.props.size === 'heading' && item.text === count)
+      expect(number?.props.color).toBe(color)
+      expect(number?.props.dimColor === true).toBe(count === '0')
+      const captionText = texts.find(item => item.text === caption)
+      expect(captionText).not.toBe(undefined)
+      expect(captionText?.props.wrap).toBe(undefined)
+      expect(captionText?.props.size).toBe('caption')
+      const executors = texts.find(item => item.props.size === 'heading' && item.text === `${summary.executors?.usable} / ${summary.executors?.total}`)
+      expect(executors?.props.color).toBe(caption === 'Codex 暫停' ? 'error' : caption === '部分可用' ? 'warning' : undefined)
+    })
+  }
+  const paused: Board = { ...snapshot, summary: { ...base, executors: { usable: 0, total: 2, codexAllDown: true, recoveryMs: Date.UTC(2026, 11, 4, 9, 21) } } }
+  await withMountedBoard($, feed, paused, 'desktop', async ui => {
+    expect((await ui.findAll({ type: 'Text' })).some(item => /^派工暫停 · 恢復 \d\d\/\d\d \d\d:\d\d$/.test(String(item.text)))).toBe(true)
+  })
+})
+test('Z7-o section titles split into a name and a dimmed suffix and the dividers keep their roles', async ($, on) => {
+  mock.store(on, expandAll)
+  const feed = boardFeed(on)
+  await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
+    const toggle = await ui.find({ type: 'Button', key: 'toggle-running' })
+    expect(toggle).not.toBe(undefined)
+    const title = await ui.find({ type: 'Text', text: 'Session 與派工 1 項 ▾' })
+    expect(title?.props.dimColor).toBe(undefined)
+    expect(title?.props.weight).toBe('medium')
+    const suffixes = (await ui.findAll({ type: 'Text' })).filter(item => String(item.text).trim() === '1 項 ▾')
+    expect(suffixes.map(item => item.props.dimColor)).toContain(true)
+    const dividers = (await ui.findAll({ type: 'Svg' })).filter(item => item.props.alt === '分隔線')
+    expect(dividers.filter(item => item.props.source === LIGHT_DIVIDER_SVG).length).toBe(2)
+    expect(dividers.filter(item => item.props.source === DIVIDER_SVG).length).toBe(1)
+    expect(dividers.length).toBe(3)
+  })
+  await withMountedBoard($, feed, snapshot, 'terminal', async ui => {
+    expect((await ui.findAll({ type: 'Svg' })).length).toBe(0)
+    expect((await ui.findAll({ type: 'Text', text: /^─+$/ })).length).toBe(1)
+  })
+})
+test('Z7-p line badges use their tone background and the attention card badge is neutral grey', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const badges: BoardRow = { ...row, name: 'line', badge: { text: '審查失敗', tone: 'error' } }
+  const value: Board = { ...withAttention, sections: { ...withAttention.sections, lines: section([badges, { ...row, name: 'other', badge: { text: '派工中 · 審查', tone: 'success' } }]) } }
+  await withMountedBoard($, feed, value, 'desktop', async ui => {
+    const boxes = await ui.findAll({ type: 'Box' })
+    expect(boxes.filter(item => item.text === '審查失敗').map(item => item.props.backgroundColor)).toContain(BADGE_BG.error)
+    expect(boxes.filter(item => item.text === '派工中 · 審查').map(item => item.props.backgroundColor)).toContain(BADGE_BG.success)
+    expect(boxes.filter(item => item.text === '等你同意').map(item => item.props.backgroundColor)).toContain(NEUTRAL_BADGE_BG)
+    expect((await ui.findAll({ type: 'Text', text: '等你同意' })).map(item => item.props.dimColor)).toContain(true)
+    expect(boxes.find(item => item.key === 'attention')?.props.backgroundColor).toBe(TONE_BG.error)
+  })
+  const onlyWarning: Board = { ...withAttention, attention: [attentionItems[0]] }
+  await withMountedBoard($, feed, onlyWarning, 'desktop', async ui => {
+    expect((await ui.findAll({ type: 'Box' })).find(item => item.key === 'attention')?.props.backgroundColor).toBe(TONE_BG.warning)
+  })
+})
+test('Z7-q the ended dispatch filter, page controls and hint use the new labels and spacing', async ($, on) => {
+  mock.store(on, expandAll)
+  const feed = boardFeed(on)
+  const items = Array.from({ length: 25 }, (_, index) => endedItem(`ended-${String(index).padStart(2, '0')}`, index % 5 === 0))
+  const value: Board = { ...snapshot, ended: { ...endedOf(items), note: '僅列出最近 25 筆（共 40 筆紀錄）' } }
+  await withMountedBoard($, feed, value, 'desktop', async ui => {
+    expect(await ui.find({ type: 'Text', text: '全部（25 筆）' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: '僅失敗（5 筆）' })).not.toBe(undefined)
+    const boxes = await ui.findAll({ type: 'Box' })
+    const spaced = (text: string) => boxes.find(item => String(item.text).includes(text) && item.props.paddingX === 'xs' && item.props.paddingY === 'xs')
+    expect(spaced('全部（25 筆）')).not.toBe(undefined)
+    expect(spaced('第 1 / 3 頁')).not.toBe(undefined)
+    expect(boxes.find(item => item.text === '僅列出最近 25 筆（共 40 筆紀錄）')?.props.paddingX).toBe('xs')
+    expect((await ui.find({ type: 'Text', text: '下一頁' }))?.props.dimColor).toBe(undefined)
+    expect((await ui.find({ type: 'Text', text: '上一頁' }))?.props.color).toBe(DISABLED_TEXT)
+    expect((await ui.find({ type: 'Text', text: '第 1 / 3 頁' }))?.props.dimColor).toBe(true)
+    await ui.press({ key: 'ended-page-last' })
+    expect((await ui.find({ type: 'Text', text: '最末頁' }))?.props.color).toBe(DISABLED_TEXT)
+    await ui.press({ key: 'ended-filter-abnormal' })
+    expect(await ui.find({ type: 'Text', text: '僅失敗（5 筆）' })).not.toBe(undefined)
+  })
+  const clean: Board = { ...snapshot, ended: endedOf([endedItem('only-success', false, 2)]) }
+  await withMountedBoard($, feed, clean, 'desktop', async ui => {
+    await ui.press({ key: 'ended-filter-abnormal' })
+    const empty = await ui.find({ type: 'Text', text: '沒有失敗的派工紀錄。' })
+    expect(empty).not.toBe(undefined)
+    expect(empty?.props.size).toBe('caption')
+    expect((await ui.findAll({ type: 'Box' })).some(item => item.text === '沒有失敗的派工紀錄。' && item.props.paddingX === 'xs')).toBe(true)
+  })
+})
+test('Z7-r the footer holds the dispatch diagnostics copy button and the page body has no diagnostics copy button', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const value: Board = { ...snapshot, dispatchDetail: '{"runs":[]}' }
+  for (const surface of ['desktop', 'terminal'] as const) {
+    await withMountedBoard($, feed, value, surface, async ui => {
+      const keys = (await keysOf(ui, 'Button')).map(String)
+      expect(keys.slice(-3)).toEqual(['copy-dispatch', 'cleanup-open', 'refresh'])
+      expect(keys.indexOf('toggle-workRoots')).toBeLessThan(keys.indexOf('copy-dispatch'))
+      const label = await ui.find({ type: 'Text', text: '複製派工診斷' })
+      expect([label?.props.size, label?.props.dimColor]).toEqual(['caption', true])
+      expect(await ui.find({ type: 'Text', text: '複製診斷明細' })).toBe(undefined)
+      expect(await ui.find({ type: 'Button', key: 'copy-diagnostic' })).toBe(undefined)
+    })
+  }
+  const failed = buildBoard({ ok: false, error: 'boom' }, { ok: true, value: [] }, new Date())
+  await withMountedBoard($, feed, failed, 'desktop', async ui => {
+    expect(await ui.find({ type: 'Button', key: 'copy-diagnostic' })).not.toBe(undefined)
+    expect((await ui.findAll({ type: 'Text' })).some(item => /複製診斷明細/.test(String(item.text)))).toBe(true)
+    expect(await ui.find({ type: 'Button', key: 'copy-dispatch' })).toBe(undefined)
+  })
+})
+test('Z7-s abnormal states are red on the right while names stay plain, and ended results are coloured by outcome', async ($, on) => {
+  mock.store(on, expandAll)
+  const feed = boardFeed(on)
+  const executor: BoardRow = { ...row, name: 'acct-limit', tag: 'Codex', right: '已達上限', rightTone: 'error', dot: 'error', wrap: true, extra: [{ text: '恢復 12/04 17:21（約 3 小時後）', tone: 'warning' }, { text: ' · ', tone: 'normal' }, { text: '上次派工完成 · 1 小時前', tone: 'normal' }] }
+  const detached: BoardRow = { ...row, name: 'detached-root', right: '未在分支上', rightTone: 'warning', dot: 'warning' }
+  const segment = (text: string, tone: 'normal' | 'warning' | 'error') => ({ text, tone })
+  const failed: BoardRow = { ...row, name: 'failed-run', detail: [segment('失敗（超過時限）', 'error')] }
+  const rejected: BoardRow = { ...row, name: 'rejected-run', detail: [segment('被拒絕（額度用完）', 'warning')] }
+  const value: Board = { ...snapshot, sections: { ...snapshot.sections, executors: section([executor]), workRoots: section([detached]) }, ended: endedOf([{ row: failed, abnormal: true, runCount: 1 }, { row: rejected, abnormal: false, runCount: 1 }]) }
+  await withMountedBoard($, feed, value, 'desktop', async ui => {
+    const texts = await ui.findAll({ type: 'Text' })
+    const named = (text: string) => texts.filter(item => item.text === text)
+    const colours = (text: string) => named(text).map(item => item.props.color)
+    expect(colours('acct-limit')).not.toContain('error')
+    expect(colours('已達上限')).toContain('error')
+    expect(colours('恢復 12/04 17:21（約 3 小時後）')).toContain('warning')
+    expect(colours('上次派工完成 · 1 小時前')).not.toContain('warning')
+    expect(named('上次派工完成 · 1 小時前').map(item => item.props.dimColor)).toContain(true)
+    expect(colours('未在分支上')).toContain('warning')
+    expect(colours('失敗（超過時限）')).toContain('error')
+    expect(colours('被拒絕（額度用完）')).toContain('warning')
+  })
+})
+test('Z7-t a snapshot with the previous shape is treated as absent and the current shape renders', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
+    expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).toBe(undefined)
+    expect(await ui.find({ type: 'Box', key: 'row-running-0' })).not.toBe(undefined)
+  }, 'snapshot-9')
+  await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
+    expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Box', key: 'row-running-0' })).toBe(undefined)
+  }, 'snapshot-' + '8')
+})
+test('Z7-w the empty lines section names the 24 hour window', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const value: Board = { ...snapshot, sections: { ...snapshot.sections, lines: { rows: [], total: 0, errorMessage: null } } }
+  await withMountedBoard($, feed, value, 'desktop', async ui => {
+    const text = await ui.find({ type: 'Text', text: '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。' })
+    expect(text?.props.size).toBe('caption')
+    expect((await ui.findAll({ type: 'Text' })).some(item => String(item.text).includes('3 天'))).toBe(false)
+  })
 })

@@ -1,7 +1,7 @@
 {
   "name": "line-status-board",
-  "version": "0.7.0",
-  "description": "在 Desktop 顯示 Session、派工、工作線、工作目錄與 Codex 額度狀態。",
+  "version": "0.8.0",
+  "description": "在 Desktop 顯示需處理事項、Session 與派工、進行中的工作線、執行者狀態、已結束派工、已結束或停擺的線與工作目錄。",
   "types": "./types/index.d.ts",
   "userConfig": {
     "workRoots": {
