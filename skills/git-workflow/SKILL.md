@@ -131,7 +131,7 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 
 線的這一段工作符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時執行，不需授權。線還有後續工作（例如審查尚未完成）時可留在線分支繼續，待該段完成再落地；落地後的修正直接在整合分支進行，同樣適用落地條件。
 
-1. 對 `<整合分支>..feature/<lineSlug>` 依 `references/history-rewrite.md`「依主題重整」整理，並通過「commit 粒度檢查」。範圍已符合時不整理，只產生主題表。是否需要授權依「整理流程」第 1 步的判定，線分支範圍全部尚未推送時不需授權。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。本步須在第 2 步的 rebase 之前完成。
+1. 對 `<整合分支>..feature/<lineSlug>` 依 `references/history-rewrite.md`「依主題重整」整理，並通過「commit 粒度檢查」。範圍已符合時不整理，只產生主題表與主題對比對。是否需要授權依「整理流程」第 1 步的判定，線分支範圍全部尚未推送時不需授權。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。本步須在第 2 步的 rebase 之前完成。
 2. `git merge-base --is-ancestor <整合分支> feature/<lineSlug>` 的 exit code 為 `0` 時，線分支已包含整合分支，略過本步，直接執行第 3 步。exit code 不是 `0` 時，從整理後的線分支建立整理分支，在整理分支執行 `git -c rebase.updateRefs=false rebase <整合分支>`，以 `references/history-rewrite.md` 第一層「整合上游變更」路徑驗證，通過後依該檔第一層「更新來源分支指標」更新線分支，再依「刪除重整建立的分支」刪除本步建立的分支。發生衝突時依該檔第一層「解衝突路徑」處理。
 3. 在主 checkout 先確認 `git branch --show-current` 是整合分支，不是時停止回報，不切換分支，此時主 checkout 可能有進行中的整理。確認後執行 `git merge --ff-only feature/<lineSlug>`。整合分支已前進而被拒時，重做第 2 步一次；仍被拒時停止回報。主 checkout 含其他線未 commit 的改動時不 stash、不還原，git 因檔案重疊拒絕時停止回報。
 4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\`、`.local\ai-sessions\report\<lineSlug>\` 與 `.local\ai-sessions\history\<lineSlug>\` 複製回主 checkout 同路徑，`.local\ai-sessions\backups\` 下的各時間戳目錄複製到主 checkout 的 `backups\` 下（存在者才複製）。這些目錄屬保留性質，第 5 步移除 worktree 時會一併刪除。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`；`backups\` 下已有同名時間戳目錄時停止回報，不覆蓋。複製後逐檔比對 SHA-256。檢查點 ref 為 repo 共用，不需歸還。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
@@ -186,10 +186,11 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 
 ## commit 粒度檢查
 
-本節檢查一段歷史的分組是否符合 `generate-commit` skill「Commit 粒度」，產出主題表。零差異 gate 回答內容有沒有遺失，本檢查回答分組是否正確，兩者各自必須通過。
+本節檢查一段歷史的分組是否符合 `generate-commit` skill「Commit 粒度」，產出主題表與主題對比對。零差異 gate 回答內容有沒有遺失，本檢查回答分組是否正確，兩者各自必須通過。
 
 | 時點 | 範圍 |
 | --- | --- |
+| `references/history-rewrite.md`「整理流程」第 1 步（判定範圍是否已符合） | `<參照>..<S>`，參照依該檔 `rangeBase` 對照表 |
 | `references/history-rewrite.md`「整理流程」第 6 步（任何依主題重整之後） | `<rangeBase>..<afterSha>` |
 | 「落地程序」第 1 步（線分支落地前） | `<整合分支>..feature/<lineSlug>` |
 | 提出 push 授權請求前（各模式，含 `release-flow` 合併後推送 `main`） | 每個待推送分支的 `<遠端追蹤分支>..<分支>`；遠端沒有對應分支時為該分支將推送的全部 commit |
@@ -205,21 +206,24 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
     | 欄位 | 寫法 |
     | --- | --- |
     | 短 SHA、標題 | 取自步驟 1 |
-    | 主題 | 一句話，寫功能、修正或重構的對象。一句話寫不出單一主題時判為含多個主題 |
+    | 主題 | 一句話，寫這筆要達成的結果，即功能、修正、重構或整理的目的。commit 標題描述做法時不照抄標題，依 diff 寫出目的。一句話寫不出單一主題時判為含多個主題 |
     | 來源線或 Session | `lineSlug` 或 Session 識別，無法確認時寫「無法確認」 |
     | 對應需求項 | 來源線同線 `requirement-summary.md` 的項目編號，沒有需求摘要時寫「無」 |
     | 與較早 commit 的關係 | 步驟 2 的配對與步驟 3 的共用檔案，各寫一句為何屬不同主題，沒有時寫「無」 |
     | 收完依據 | 僅 push 與發佈時點填寫：審查報告路徑與結論、需求意圖驗收位置（有需求摘要者）；依 Reviewer 必發清單不需審查者寫不發理由；使用者當輪講明接受先推送或發佈的未收完主題寫「使用者接受」並附原話。另寫外部審查一項，取下列之一：`外部審查：未命中`、`外部審查：已審（E<編號>，<審查者>，<報告路徑與結論>）`、`外部審查：略過（選派 omitted：<原因>）`；已審的主題再附 `外部審查再評估：` 一行，格式見 `rules/claude/40-workflow.md`「外部審查再評估」 |
 
+    主題表之後列出主題對比對，範圍內每兩筆 commit 都列一對，不依 type 或檔案篩選。每一對寫一行 `<短 SHA> 與 <短 SHA>：<依「Commit 粒度」屬不同主題的理由>`。理由依 `generate-commit` skill「Commit 粒度」的歸屬判定寫出：修正寫兩個缺陷為何不同根因，功能寫兩項功能各自的結果，整理寫兩筆的目的為何無法寫成同一句，ADR 與功能寫 ADR 建立時點早於該功能的實作回收，其他組合寫兩筆各自屬於「Commit 粒度」主題清單的哪一項，以及兩者為何不是同一個主題。只寫改了不同檔案、不同位置或不同做法不算理由。寫不出理由的一對判為主題相同。範圍只有一筆時寫「無」。目的是讓沒有共用檔案、標題措辭或 type 不同的同主題 commit 被逐對比出來。
+
 5. 判定。任一項成立即不通過。
     - 兩筆以上的主題相同。
+    - 主題對比對缺少範圍內的某一對，或某對的理由只寫了不同檔案、不同位置或不同做法。
     - 兩筆的對應需求項有交集，而「與較早 commit 的關係」欄沒有寫出兩筆為何屬不同主題，例如在實作回收前已建立的 ADR 與它記錄的功能。
     - 一筆含兩個以上主題。已依「Commit 粒度」標註「例外合併」並附該例外要求的證據者，以及依 `generate-commit` skill「初始 commit」產生的初始 commit 不在此列。
     - 步驟 2 的配對或步驟 3 的共用檔案沒有寫出屬不同主題的說明，或說明沒有指出被改寫的行為何與較早 commit 的主題無關。
     - 僅 push 與發佈時點：某主題的收完依據缺少（含外部審查項與已審主題的再評估行），或最後一輪審查有未閉合的 `Critical` 或 `Major`。使用者已依 `rules/claude/20-coordination.md`「授權分類」的 push 條或 `references/release-flow.md`「合併前流程」第 1 步當輪講明接受的主題與 finding 不在此列。
-6. 不通過時不提出推送，落地前時點不落地。範圍內全部是尚未推送的 commit 時，依 `references/history-rewrite.md`「依主題重整」處理後重做本檢查；範圍含已推送的 commit 時依「改寫與 force push 邊界」。`main` 的首次推送（`origin/main` 不存在）在 `references/history-rewrite.md` 的 `rangeBase` 對照表沒有可用的基準，不重整，停止並回報主題表，由使用者決定；其他分支依對照表的 `rangeBase` 重整。通過後把主題表原樣放入 push 授權請求或發佈授權請求。
+6. 不通過時不提出推送，落地前時點不落地。範圍內全部是尚未推送的 commit 時，依 `references/history-rewrite.md`「依主題重整」處理後重做本檢查；範圍含已推送的 commit 時依「改寫與 force push 邊界」。`main` 的首次推送（`origin/main` 不存在）在 `references/history-rewrite.md` 的 `rangeBase` 對照表沒有可用的基準，不重整，停止並回報主題表與主題對比對，由使用者決定；其他分支依對照表的 `rangeBase` 重整。通過後把主題表與主題對比對原樣放入 push 授權請求或發佈授權請求。
 
-步驟 1 至 3 的輸出由 git 計算。步驟 4 的主題與說明由 Agent 填寫，使用者在授權請求中直接核對。
+步驟 1 至 3 的輸出由 git 計算，步驟 4 須比對的主題對是範圍內的每兩筆。步驟 4 的主題、主題對比對與說明由 Agent 填寫，使用者在授權請求中直接核對。
 
 ## 整理流程
 
@@ -241,7 +245,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 ### push 授權請求
 
 - 每次 push 都取得使用者當輪直接授權，授權不跨輪、不跨分支。
-- 請求附變更摘要（待推送範圍的「commit 粒度檢查」主題表，每筆 commit 一列；一併推送標籤時另列每個標籤的名稱與 `git rev-parse --verify refs/tags/<標籤>` 取得的物件 ID）、審查結論（審查者、輪數、結論與報告路徑；依 Reviewer 必發清單不需審查時附不發理由；命中 `rules/claude/40-workflow.md`「外部審查條件」的主題另列條件編號、外部審查者與結論或略過原因，以及外部審查再評估一行）、驗證結果（建置與測試命令及其結果；專案沒有可執行的測試或驗證手段時明寫「無可執行測試」）、整理結果（各 commit 的去向；沒有整理時註明），以及未解事項（範圍與重複時的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條；沒有時寫「無」）。
+- 請求附變更摘要（待推送範圍的「commit 粒度檢查」主題表，每筆 commit 一列，下方附主題對比對；一併推送標籤時另列每個標籤的名稱與 `git rev-parse --verify refs/tags/<標籤>` 取得的物件 ID）、審查結論（審查者、輪數、結論與報告路徑；依 Reviewer 必發清單不需審查時附不發理由；命中 `rules/claude/40-workflow.md`「外部審查條件」的主題另列條件編號、外部審查者與結論或略過原因，以及外部審查再評估一行）、驗證結果（建置與測試命令及其結果；專案沒有可執行的測試或驗證手段時明寫「無可執行測試」）、整理結果（各 commit 的去向；沒有整理時註明），以及未解事項（範圍與重複時的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條；沒有時寫「無」）。
 - 「commit 粒度檢查」不通過時不提出請求，依該節第 6 步處置。主題收完才提出請求與推送後修正的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條。
 - 提出請求前須完成的審查與整理依模式檔。
 - 執行 push 前重新取得待推送範圍，與授權請求列出的內容逐筆相同才推送；不同時不推送，重新提出請求。

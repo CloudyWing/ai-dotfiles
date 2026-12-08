@@ -15,7 +15,7 @@
 
 上表的值是參照。流程實際使用的 `rangeBase` 是該參照與 S 的 merge-base，以 `git merge-base --all <參照> <S>` 取得。輸出恰為一行時，該行的完整 SHA 即 `rangeBase`，在第 1 步記錄後全程使用同一個值。`<rangeBase>..<S>` 的 commit 與 `<參照>..<S>` 相同。沒有輸出，或輸出多於一行時本流程不適用，不擇一使用。輸出多於一行表示參照與 S 之間有交叉合併，`<參照>..<S>` 含 merge commit。此時停止回報，附 `git merge-base --all <參照> <S>` 與 `git rev-list --merges <參照>..<S>` 的輸出，範圍內的 commit 維持原樣，Agent 不改寫含 merge commit 的範圍，後續由使用者決定。第 1 步的結束條件先以 `<參照>..<S>` 判定，不需整理時不取 merge-base。參照已前進時，第 4 步的命令仍以分岔點為基準，不納入參照上的新 commit。需要整合上游變更時，另以整理分支執行 rebase，依第一層「整合上游變更」路徑驗證。
 
-1. 確認前置條件：`git status --porcelain --untracked-files=all` 為空，本流程確認工作樹的命令都帶 `--untracked-files=all`，使結果不受 `status.showUntrackedFiles` 設定影響；內容修改（程式、文件、CHANGELOG、版號檔）已全部成為獨立 commit；記錄 `beforeSha` 與 `rangeBase`。範圍內的歷史已符合「依主題重整」的完成條件時結束，不建立備份分支，只產生 `../SKILL.md`「commit 粒度檢查」的主題表，並在回報註明已符合。需要整理時，先確認沒有其他分支或工作樹以範圍內的 commit 為基底，再判定是否需要授權。以 `git rev-list --reverse <rangeBase>..<S>` 的第一筆為範圍首筆，逐一檢查 S 以外的本機分支（`git for-each-ref --format='%(refname:short)' refs/heads`）與 `git worktree list --porcelain` 列出的各工作樹 `HEAD`。`git merge-base --is-ancestor <範圍首筆> <分支或 HEAD>` 以 `0` 結束，且 `git merge-base --is-ancestor <分支或 HEAD> <S>` 以非零結束時，該分支或工作樹含範圍外的後續 commit；回報這些分支與工作樹，由使用者決定是否仍整理。使用者決定不整理時停止，範圍維持原樣，「依主題重整」的觸發時點另依該節處置。同一次流程中使用者已對同一範圍首筆決定仍整理時，重做不再詢問已回報過的分支與工作樹，只就新出現者詢問。目的是避免整理改寫範圍內 commit 的 SHA 後，以它們為基底的分支 rebase 時重放已合併或拆分的內容而發生衝突。`git rev-list --count <rangeBase>..<S>` 與 `git rev-list --count <rangeBase>..<S> --not --remotes` 相等時，範圍內全部是尚未推送的 commit，整理不需授權；不相等時範圍含已推送的 commit，屬已推送分支的歷史改寫，先依 `../SKILL.md`「改寫與 force push 邊界」取得當輪授權。下列三項任一成立時本流程不適用，停止。環境變數 `GIT_SEQUENCE_EDITOR` 已設定，它優先於第 4 步以 `-c sequence.editor=...` 指定的編輯器，使第 4 步指定的 todo 檔失效。`git rev-parse --git-path rebase-merge` 或 `git rev-parse --git-path rebase-apply` 所指的目錄存在，表示已有進行中的 rebase。`git rev-list --merges --count <rangeBase>..<S>` 大於 `0`，表示範圍含 merge commit，rebase 會略過它並把歷史改成線性，Agent 不改寫含 merge commit 的範圍。
+1. 確認前置條件：`git status --porcelain --untracked-files=all` 為空，本流程確認工作樹的命令都帶 `--untracked-files=all`，使結果不受 `status.showUntrackedFiles` 設定影響；內容修改（程式、文件、CHANGELOG、版號檔）已全部成為獨立 commit；記錄 `beforeSha` 與 `rangeBase`。範圍內的歷史已符合「依主題重整」的完成條件時結束，不建立備份分支，並在回報註明已符合。判定已符合的依據是對 `<參照>..<S>` 執行 `../SKILL.md`「commit 粒度檢查」步驟 1 至 5 且判定通過，回報附該次的主題表與主題對比對；只併入第 5 步所列前綴的 commit 不構成已符合的依據。需要整理時，先確認沒有其他分支或工作樹以範圍內的 commit 為基底，再判定是否需要授權。以 `git rev-list --reverse <rangeBase>..<S>` 的第一筆為範圍首筆，逐一檢查 S 以外的本機分支（`git for-each-ref --format='%(refname:short)' refs/heads`）與 `git worktree list --porcelain` 列出的各工作樹 `HEAD`。`git merge-base --is-ancestor <範圍首筆> <分支或 HEAD>` 以 `0` 結束，且 `git merge-base --is-ancestor <分支或 HEAD> <S>` 以非零結束時，該分支或工作樹含範圍外的後續 commit；回報這些分支與工作樹，由使用者決定是否仍整理。使用者決定不整理時停止，範圍維持原樣，「依主題重整」的觸發時點另依該節處置。同一次流程中使用者已對同一範圍首筆決定仍整理時，重做不再詢問已回報過的分支與工作樹，只就新出現者詢問。目的是避免整理改寫範圍內 commit 的 SHA 後，以它們為基底的分支 rebase 時重放已合併或拆分的內容而發生衝突。`git rev-list --count <rangeBase>..<S>` 與 `git rev-list --count <rangeBase>..<S> --not --remotes` 相等時，範圍內全部是尚未推送的 commit，整理不需授權；不相等時範圍含已推送的 commit，屬已推送分支的歷史改寫，先依 `../SKILL.md`「改寫與 force push 邊界」取得當輪授權。下列三項任一成立時本流程不適用，停止。環境變數 `GIT_SEQUENCE_EDITOR` 已設定，它優先於第 4 步以 `-c sequence.editor=...` 指定的編輯器，使第 4 步指定的 todo 檔失效。`git rev-parse --git-path rebase-merge` 或 `git rev-parse --git-path rebase-apply` 所指的目錄存在，表示已有進行中的 rebase。`git rev-list --merges --count <rangeBase>..<S>` 大於 `0`，表示範圍含 merge commit，rebase 會略過它並把歷史改成線性，Agent 不改寫含 merge commit 的範圍。
 2. 建立備份：`git branch backup/<名稱> <beforeSha>`。同名分支已存在時停止，不覆蓋。
 3. 從 S 建立整理分支並切換過去：`git switch --no-track -c refactor/tidy-<名稱> <S>`。同名分支已存在時 git 拒絕建立，此時停止，不覆蓋，同一個 S 因此同一時間只有一個整理在進行。整理分支與備份分支只供建立它的這次整理使用，其他 Session 不簽出，也不在其上 commit。`--no-track` 使整理分支不繼承 upstream，第 8 步刪除時 git 才以 S 判定它有沒有獨有的 commit。切換後確認 `git status --porcelain --untracked-files=all` 為空，有輸出時（例如 checkout hook 改動了檔案）停止。
 4. 在整理分支依「依主題重整」的作法重整，一律加上 `-c rebase.updateRefs=false`，不使用互動編輯器。各 commit 的去向寫入回報。
@@ -46,7 +46,7 @@
 
 使用者指定的起點沒有 parent，或 `git merge-base --is-ancestor <起點> <S>` 以非零結束時，停止回報，不改用其他參照。S 為 `release/*`、`hotfix/*` 或 `feature/<lineSlug>` 時，`git merge-base --is-ancestor <起點> <表中的參照>` 以 `0` 結束表示起點已在整合分支上，範圍會含整合分支的 commit，同樣停止回報。
 
-使用者於第 1 步決定不整理（基底檢查），或範圍含已推送的 commit 而使用者不授權改寫時，不重整，範圍維持原樣。此時範圍未通過「commit 粒度檢查」，停止並回報主題表與未重整的原因，由使用者決定；落地前時點不落地，push 與發佈時點不提出授權請求。同一次流程中使用者已對同一範圍決定不整理或拒絕改寫時，重做時不再詢問，視為同一決定。
+使用者於第 1 步決定不整理（基底檢查），或範圍含已推送的 commit 而使用者不授權改寫時，不重整，範圍維持原樣。此時範圍未通過「commit 粒度檢查」，停止並回報主題表、主題對比對與未重整的原因，由使用者決定；落地前時點不落地，push 與發佈時點不提出授權請求。同一次流程中使用者已對同一範圍決定不整理或拒絕改寫時，重做時不再詢問，視為同一決定。
 
 完成條件如下。第 1 至 3 項成立才進入第 5 步，第 4 項由第 6 步檢查。範圍內的歷史已符合時依第 1 步結束。
 
@@ -62,7 +62,7 @@
 - 衝突：整理分支上的 rebase 發生衝突時，可執行 `git rebase --abort` 後改用其他作法，這次 abort 不屬停止，不適用「停止時的處置」。分組與作法由 Agent 決定，衝突屬作法的選擇。
 - 驗證失敗：作法完成時以整理分支的 `HEAD` 記錄 `afterSha`。第 5 步不通過時，回到整理分支以其他作法從 `beforeSha` 重做。第 6 步的逐筆建置或「commit 粒度檢查」不通過時，回到整理分支調整分組後重做。重做前先在整理分支執行 `git reset --hard <beforeSha>`，再確認 `git rev-parse HEAD` 等於 `beforeSha` 且 `git status --porcelain --untracked-files=all` 為空，不符時停止；整理分支上的改動都取自 `beforeSha`，還原不會遺失內容。重做後都從第 5 步重新執行並重新記錄 `afterSha`，合計重做三次仍不通過時停止，依「停止時的處置」。逐筆建置仍無法使每筆通過時，依「Commit 粒度」的不可分割例外把相依的主題合為一筆並標註。
 
-重整前後的完整 tree 相同，第 5 步偵測不到分組錯誤，分組由第 6 步的「commit 粒度檢查」與使用者核對。回報逐筆列出新 commit 的標題、內容來自哪些原 commit 與各原 commit 所屬的線或 Session（無法確認時寫「無法確認」，不推測），並把主題表放入 push 或發佈的授權請求。
+重整前後的完整 tree 相同，第 5 步偵測不到分組錯誤，分組由第 6 步的「commit 粒度檢查」與使用者核對。回報逐筆列出新 commit 的標題、內容來自哪些原 commit 與各原 commit 所屬的線或 Session（無法確認時寫「無法確認」，不推測），並把主題表與主題對比對放入 push 或發佈的授權請求。
 
 ### 停止時的處置
 

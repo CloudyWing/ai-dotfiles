@@ -48,7 +48,7 @@
 | 其他分支或 detached HEAD | 停止回報 | 停止回報 |
 
 - 開發期間 commit 的變更集含 `CHANGELOG.md` 時，處置與已有版本標籤時相同，CHANGELOG 在初次發佈流程才寫入。
-- 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」，push 授權請求附主題表。`origin/main` 不存在時本項不適用。
+- 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」，push 授權請求附主題表與主題對比對。`origin/main` 不存在時本項不適用。
 
 ### 遠端分支判定
 
@@ -106,9 +106,9 @@
 3. 更新版號檔。專案在檔案內宣告版號（例如 `<Version>`、`package.json`）時，更新後成為一筆獨立 commit；以 MinVer 或標籤推導版號的專案略過。無法判定版號宣告位置時詢問使用者。
 4. 寫入 CHANGELOG。在 release 分支加入最後一筆獨立 commit，只含 `CHANGELOG.md`，type 為 `docs`，主題記錄該版本的變更。
 5. 確認末筆。`git log -1 --name-only --format=` 只列出 `CHANGELOG.md`，且 `git diff --name-only <第 2 步的 afterSha，第 2 步沒有改寫時為當時的 HEAD> HEAD` 只含 `CHANGELOG.md` 與第 3 步的版號檔。第 4 步之後若出現修正，先把變更分成兩組，`CHANGELOG.md` 一組，其餘檔案一組，各自建立一般 commit（訊息依 `generate-commit` skill）。其餘檔案的修正所屬主題命中 `rules/claude/40-workflow.md`「外部審查條件」的 E1 至 E3，或曾做外部審查時，先依第 1 步對該主題完成外部審查判定與「外部審查再評估」，finding 列入第 1 步清單，再重做第 2 步；未命中時直接重做第 2 步。已完成「外部審查再評估」的主題不重做再評估，也不再做外部審查。分組後其餘檔案的修正與 CHANGELOG commit 沒有共同的檔案，排到它之前不會衝突。
-    - 其餘檔案的一組由第 2 步歸入所屬主題，CHANGELOG commit 維持在末筆，被越過的只有僅含 `CHANGELOG.md` 的 commit。範圍含已推送的 commit 而使用者不授權改寫，或使用者在整理流程第 1 步決定不整理時，依 `history-rewrite.md`「依主題重整」停止並回報主題表與未重整的原因，不提出發佈授權請求，由使用者決定。
+    - 其餘檔案的一組由第 2 步歸入所屬主題，CHANGELOG commit 維持在末筆，被越過的只有僅含 `CHANGELOG.md` 的 commit。範圍含已推送的 commit 而使用者不授權改寫，或使用者在整理流程第 1 步決定不整理時，依 `history-rewrite.md`「依主題重整」停止並回報主題表、主題對比對與未重整的原因，不提出發佈授權請求，由使用者決定。
     - `CHANGELOG.md` 一組由第 2 步併入 CHANGELOG commit。範圍含已推送的 commit 而使用者不授權改寫，或使用者在整理流程第 1 步決定不整理時，處置同上一項。
-6. 取得使用者當輪直接授權。這是發佈授權，不可轉述，涵蓋第 7 步的合併與第 8 步的打標籤。請求附第 1 步的清單、變更摘要、審查結論（含第 1 步的外部審查結果與再評估行）、驗證結果與第 2 步的整理結果（本體「commit 粒度檢查」的主題表與各 commit 的去向；範圍已符合完成條件而未改寫時註明）。清單各筆皆為已修；使用者依第 1 步主動指示接受的未修項目逐筆列出並附使用者的原話，同一內容寫入該次發佈的結案報告。
+6. 取得使用者當輪直接授權。這是發佈授權，不可轉述，涵蓋第 7 步的合併與第 8 步的打標籤。請求附第 1 步的清單、變更摘要、審查結論（含第 1 步的外部審查結果與再評估行）、驗證結果與第 2 步的整理結果（本體「commit 粒度檢查」的主題表、主題對比對與各 commit 的去向；範圍已符合完成條件而未改寫時註明）。清單各筆皆為已修；使用者依第 1 步主動指示接受的未修項目逐筆列出並附使用者的原話，同一內容寫入該次發佈的結案報告。
 7. 合併：執行 `git switch main` 後，以 `git merge --no-ff -m "Merge branch '<分支>'" <分支>` 合併。`main` 已前進而分支尚未 rebase 時，先依「commit 落點與啟動 Workflow 檢查」的規則 rebase 再合併。
 8. 打標籤：`git tag -a vX.Y.Z -m "vX.Y.Z" <merge commit SHA>`，標籤只打在 merge commit。
 9. 推送 `main` 與標籤前，另依本體「push 授權請求」取得使用者當輪授權。
