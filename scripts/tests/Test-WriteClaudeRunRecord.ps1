@@ -51,7 +51,7 @@ $validReport = @'
 
 ## 總覽
 
-審查者: Sonnet subagent；同家族審查
+審查者: Sonnet subagent；輕審
 
 ## Finding manifest
 

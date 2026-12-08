@@ -178,17 +178,18 @@ try {
         Assert-Equal $false $noPrompt.Document.what_if
         Assert-Equal 0 (Get-HealthFileEntry -Environment $e).Count '-Confirm:$false 應直接清除'
     }
-    Test-Case 'CLEAR-THEN-SELECT 清除前選派入口略過 Codex 審查執行者，清除後恢復選到它；腳本沒有改動 machine.json 與帳號目錄' {
+    Test-Case 'CLEAR-THEN-SELECT 清除前選派入口略過 Codex 審查執行者（外部審查沒有其他可用者而為 omitted），清除後恢復選到它；腳本沒有改動 machine.json 與帳號目錄' {
         $e = New-ClearEnvironment -Name 'select'
         Write-ClearHealth -Environment $e -Entry @((New-ClearEntry -Environment $e -Account 'acct-a' -Reason 'usage-limit'), (New-ClearEntry -Environment $e -Account 'acct-b' -Reason 'usage-limit'))
         # agy 執行者排在 Codex 之前，本案例只驗證 Codex 帳號健康的清除，選派入口改讀不含 antigravity 節點的登錄表。
         $codexOnlyRegistry = New-CodexOnlyRegistry -Name 'clear-registry'
         $select = {
-            $output = & $hostPath -NoProfile -File $selectorScript -Type review -ImplementerFamily claude -RegistryPath $codexOnlyRegistry -MachineConfigPath $e.Machine 2>$null
+            $output = & $hostPath -NoProfile -File $selectorScript -Type review -Tags external-review -RegistryPath $codexOnlyRegistry -MachineConfigPath $e.Machine 2>$null
             return (@($output | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json
         }
         $before = & $select
-        Assert-True ($before.executor.platform -ceq 'claude') '清除前應略過 Codex 執行者'
+        Assert-Equal 'omitted' $before.status '清除前外部審查應略過（omitted）'
+        Assert-True ($null -eq $before.executor) '清除前不應改由 Claude 執行者補審'
         Assert-Equal 'account-health' @($before.skipped)[0].reason
         # 派工入口端：清除前兩個帳號都被略過（沒有候選），清除後兩個帳號都選回。
         $dispatchBefore = Get-RunAccountCandidate -Profile 'review' -MachineConfigPath $e.Machine

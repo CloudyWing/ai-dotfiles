@@ -140,8 +140,8 @@ function ConvertTo-ExecutorRegistryMcpServer {
 function ConvertTo-ExecutorRegistry {
     param($Raw)
 
-    # 回傳物件：HardTags、Constraint、Flags、CodexEfforts、AgyEfforts、RetiredProfiles、MaxIncomplete、IncompleteLimit、Types（依登錄表順序的 ordered 字典）、
-    # Executors（依 order 排序）、ById。Codex 執行者的 ProfileSettings 是含 model、effort、subagentModel、subagentEffort（字串）
+    # 回傳物件：HardTags、Flags、CodexEfforts、AgyEfforts、RetiredProfiles、MaxIncomplete、IncompleteLimit、Types（依登錄表順序的 ordered 字典）、
+    # Executors（依 order 排序，各節點的 OrderByType 為 ordered 字典，沒有宣告時為空）、ById。Codex 執行者的 ProfileSettings 是含 model、effort、subagentModel、subagentEffort（字串）
     # 與 fallbackModels（字串陣列，可為空）的 ordered 字典。Claude 執行者的 SelfRepair 是布林（驗證失敗時可否自行修正重跑），Codex 執行者為 $null。antigravity 執行者另有 McpServers（ordered 字典，同 Codex 的 mcpServers 結構，沒有宣告時為空），Claude 與 Codex 執行者的 McpServers 為空。
     $registrySchema = 'ai-agents.executor-registry.v1'
     $profileSettingKeys = @('model', 'effort', 'subagentModel', 'subagentEffort')
@@ -155,8 +155,6 @@ function ConvertTo-ExecutorRegistry {
         onOffline      = '下一位執行者由候選排序決定'
         gated          = '執行者不再有授權門檻'
     }
-    # 類型的優先條件可用的約束名稱：執行者家族不等於實作者家族。
-    $preferenceConstraints = @('family')
     $maxTagVocabulary = 9
 
     $fail = {
@@ -168,12 +166,11 @@ function ConvertTo-ExecutorRegistry {
 
     $tagsNode = Get-ExecutorRegistryProperty $Raw 'tags'
     $hard = Get-ExecutorRegistryList $tagsNode 'hard'
-    $constraint = Get-ExecutorRegistryList $tagsNode 'constraint'
+    # tags.constraint（family 約束）已移除：審查預設由內部兩層承接，不再比較執行者與實作者的家族。出現時登錄表無效，避免舊設定被靜默忽略。
+    if ($null -ne $tagsNode -and $null -ne $tagsNode.PSObject.Properties['constraint']) { & $fail 'tags.constraint 已移除（審查改為內部兩層，不再以家族約束選派），請刪除該欄位' }
     if ($hard.Count -eq 0 -or -not (Test-ExecutorRegistryStringArray $hard)) { & $fail 'tags.hard 必須為非空字串陣列' }
-    if ($constraint.Count -eq 0 -or -not (Test-ExecutorRegistryStringArray $constraint)) { & $fail 'tags.constraint 必須為非空字串陣列' }
-    $allTags = @($hard) + @($constraint)
-    if ($allTags.Count -gt $maxTagVocabulary) { & $fail ('標籤詞彙合計 {0} 個，超過上限 {1}' -f $allTags.Count, $maxTagVocabulary) }
-    if (@($allTags | Select-Object -Unique).Count -ne $allTags.Count) { & $fail '標籤詞彙有重複' }
+    if ($hard.Count -gt $maxTagVocabulary) { & $fail ('標籤詞彙合計 {0} 個，超過上限 {1}' -f $hard.Count, $maxTagVocabulary) }
+    if (@($hard | Select-Object -Unique).Count -ne $hard.Count) { & $fail '標籤詞彙有重複' }
 
     # codexEfforts 是 Codex 檔位 effort 的允許清單（含 max，需 Codex 0.147 以上），retiredProfiles 是已退役的檔位名稱。兩者只放在登錄表。
     $codexEfforts = Get-ExecutorRegistryList $Raw 'codexEfforts'
@@ -206,6 +203,12 @@ function ConvertTo-ExecutorRegistry {
         $forbidden = Get-ExecutorRegistryList $node 'forbiddenTags'
         if (-not (Test-ExecutorRegistryArrayProperty $node 'preferred')) { & $fail ('types.{0}.preferred 必須為陣列' -f $name) }
         $preferred = Get-ExecutorRegistryList $node 'preferred'
+        # skippableWhenTags：選填，硬能力標籤陣列。任務有效標籤與之有交集時，視同類型 skippable（選派入口判定）。
+        if (-not (Test-ExecutorRegistryArrayProperty $node 'skippableWhenTags')) { & $fail ('types.{0}.skippableWhenTags 必須為陣列' -f $name) }
+        $skippableWhenTags = Get-ExecutorRegistryList $node 'skippableWhenTags'
+        if (-not (Test-ExecutorRegistryStringArray $skippableWhenTags)) { & $fail ('types.{0}.skippableWhenTags 必須為字串陣列' -f $name) }
+        foreach ($tag in $skippableWhenTags) { if ($hard -cnotcontains $tag) { & $fail ('types.{0}.skippableWhenTags 含未知硬能力 {1}' -f $name, $tag) } }
+        if (@($skippableWhenTags | Select-Object -Unique).Count -ne $skippableWhenTags.Count) { & $fail ('types.{0}.skippableWhenTags 有重複' -f $name) }
         # skippable：選填布林，預設為否。為真時，沒有可選候選的這類工作可以不做。
         $skippable = $false
         if ($null -ne $node.PSObject.Properties['skippable']) {
@@ -218,16 +221,17 @@ function ConvertTo-ExecutorRegistry {
         foreach ($tag in $forbidden) { if ($hard -notcontains $tag) { & $fail ('types.{0}.forbiddenTags 含未知硬能力 {1}' -f $name, $tag) } }
         if (-not (Test-ExecutorRegistryStringArray $preferred)) { & $fail ('types.{0}.preferred 必須為字串陣列' -f $name) }
         foreach ($tag in $preferred) {
-            if ($hard -cnotcontains $tag -and -not ($preferenceConstraints -ccontains $tag -and $constraint -ccontains $tag)) { & $fail ('types.{0}.preferred 含未知的優先條件 {1}' -f $name, $tag) }
+            if ($hard -cnotcontains $tag) { & $fail ('types.{0}.preferred 含未知的優先條件 {1}' -f $name, $tag) }
         }
         if (@($preferred | Select-Object -Unique).Count -ne $preferred.Count) { & $fail ('types.{0}.preferred 有重複' -f $name) }
         $types[$name] = [pscustomobject]@{
-            Name          = $name
-            RequiredFlags = $required
-            ImpliedTags   = $implied
-            ForbiddenTags = $forbidden
-            Preferred     = $preferred
-            Skippable     = $skippable
+            Name              = $name
+            RequiredFlags     = $required
+            ImpliedTags       = $implied
+            ForbiddenTags     = $forbidden
+            Preferred         = $preferred
+            Skippable         = $skippable
+            SkippableWhenTags = $skippableWhenTags
         }
     }
 
@@ -335,6 +339,30 @@ function ConvertTo-ExecutorRegistry {
         if (-not (Test-ExecutorRegistryStringArray $onlyForTags)) { & $fail ('執行者 {0} 的 onlyForTags 必須為字串陣列' -f $id) }
         foreach ($tag in $onlyForTags) { if ($tags -cnotcontains $tag) { & $fail ('執行者 {0} 的 onlyForTags 含不在 tags 內的標籤 {1}' -f $id, $tag) } }
         if (@($onlyForTags | Select-Object -Unique).Count -ne $onlyForTags.Count) { & $fail ('執行者 {0} 的 onlyForTags 有重複' -f $id) }
+        # maxIncompleteByType：選填物件，鍵為該執行者 accepts 內的類型，值為 1 至 IncompleteLimit 的整數，覆寫該執行者在該類型任務中的未完成上限。
+        $maxIncompleteByType = [ordered]@{}
+        $byTypeNode = Get-ExecutorRegistryProperty $node 'maxIncompleteByType'
+        if ($null -ne $node.PSObject.Properties['maxIncompleteByType']) {
+            if ($byTypeNode -isnot [pscustomobject]) { & $fail ('執行者 {0} 的 maxIncompleteByType 必須為物件' -f $id) }
+            foreach ($byTypeProperty in $byTypeNode.PSObject.Properties) {
+                if ($accepts -cnotcontains $byTypeProperty.Name) { & $fail ('執行者 {0} 的 maxIncompleteByType 含不在 accepts 內的類型 {1}' -f $id, $byTypeProperty.Name) }
+                $byTypeValue = $byTypeProperty.Value
+                if (($byTypeValue -isnot [int] -and $byTypeValue -isnot [long]) -or [long]$byTypeValue -lt 1 -or [long]$byTypeValue -gt $incompleteLimit) { & $fail ('執行者 {0} 的 maxIncompleteByType.{1} 必須為 1 至 {2} 的整數' -f $id, $byTypeProperty.Name, $incompleteLimit) }
+                $maxIncompleteByType[$byTypeProperty.Name] = [int]$byTypeValue
+            }
+        }
+        # orderByType：選填物件，鍵為該執行者 accepts 內的類型，值為整數的排序值，只在該類型的候選排序使用；排序值在全表（order 與全部 orderByType 值）維持唯一，於全部執行者讀完後比對。
+        $orderByType = [ordered]@{}
+        if ($null -ne $node.PSObject.Properties['orderByType']) {
+            $orderByTypeNode = Get-ExecutorRegistryProperty $node 'orderByType'
+            if ($orderByTypeNode -isnot [pscustomobject]) { & $fail ('執行者 {0} 的 orderByType 必須為物件' -f $id) }
+            foreach ($orderByTypeProperty in $orderByTypeNode.PSObject.Properties) {
+                if ($accepts -cnotcontains $orderByTypeProperty.Name) { & $fail ('執行者 {0} 的 orderByType 含不在 accepts 內的類型 {1}' -f $id, $orderByTypeProperty.Name) }
+                $orderByTypeValue = $orderByTypeProperty.Value
+                if ($orderByTypeValue -isnot [int] -and $orderByTypeValue -isnot [long]) { & $fail ('執行者 {0} 的 orderByType.{1} 必須為整數' -f $id, $orderByTypeProperty.Name) }
+                $orderByType[$orderByTypeProperty.Name] = [long]$orderByTypeValue
+            }
+        }
         $whenNode = Get-ExecutorRegistryProperty $node 'when'
         $when = [ordered]@{}
         $allowedFlags = @()
@@ -348,27 +376,38 @@ function ConvertTo-ExecutorRegistry {
             }
         }
         $executors.Add([pscustomobject]@{
-                Id              = $id
-                Display         = $display
-                Platform        = $platform
-                Model           = $model
-                Effort          = $effort
-                McpServers      = $agyMcpServers
-                OnlyForTags     = $onlyForTags
-                SelfRepair      = $selfRepair
-                Profile         = $profile
-                ProfileSettings = $profileSettings
-                Entry           = $entry
-                Family          = $family
-                Accepts         = $accepts
-                Tags            = $tags
-                When            = $when
-                Order           = [long]$order
+                Id                  = $id
+                Display             = $display
+                Platform            = $platform
+                Model               = $model
+                Effort              = $effort
+                McpServers          = $agyMcpServers
+                OnlyForTags         = $onlyForTags
+                SelfRepair          = $selfRepair
+                Profile             = $profile
+                ProfileSettings     = $profileSettings
+                Entry               = $entry
+                Family              = $family
+                Accepts             = $accepts
+                MaxIncompleteByType = $maxIncompleteByType
+                OrderByType         = $orderByType
+                Tags                = $tags
+                When                = $when
+                Order               = [long]$order
             })
     }
 
     $byId = @{}
     foreach ($executor in $executors) { $byId[$executor.Id] = $executor }
+    # orderByType 的排序值與全部 order、其他 orderByType 值不得重複。
+    $orderByTypeSeen = @{}
+    foreach ($executor in $executors) {
+        foreach ($orderByTypeName in $executor.OrderByType.Keys) {
+            $orderByTypeValue = [long]$executor.OrderByType[$orderByTypeName]
+            if ($orders.ContainsKey($orderByTypeValue) -or $orderByTypeSeen.ContainsKey($orderByTypeValue)) { & $fail ('排序值重複：{0}（執行者 {1} 的 orderByType.{2}）' -f $orderByTypeValue, $executor.Id, $orderByTypeName) }
+            $orderByTypeSeen[$orderByTypeValue] = $true
+        }
+    }
     if ($agyEfforts.Count -eq 0 -and @($executors | Where-Object { $_.Platform -ceq 'antigravity' }).Count -gt 0) { & $fail '有 antigravity 執行者時 agyEfforts 必須存在且不得為空' }
     foreach ($typeName in $types.Keys) {
         if (@($executors | Where-Object { $_.Accepts -contains $typeName }).Count -eq 0) { & $fail ('類型 {0} 沒有任何執行者受理' -f $typeName) }
@@ -376,7 +415,6 @@ function ConvertTo-ExecutorRegistry {
 
     return [pscustomobject]@{
         HardTags        = $hard
-        Constraint      = $constraint
         Flags           = $flags
         CodexEfforts    = $codexEfforts
         AgyEfforts      = $agyEfforts

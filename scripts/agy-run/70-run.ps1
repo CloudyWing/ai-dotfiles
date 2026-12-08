@@ -448,15 +448,16 @@ function Get-AgyFallbackSelection {
         [AllowNull()][AllowEmptyString()][string]$RegistryPath
     )
 
-    # 被服務端拒絕時，以選派入口取得下一位執行者（-Offline 為該 antigravity 執行者，實作者家族固定為 claude），協調者不必手動帶 -Offline 重新呼叫。
+    # 被服務端拒絕時，以選派入口取得下一位執行者（-Offline 為該 antigravity 執行者；review 以 -Tags external-review 重新選派，下一位是另一位外部審查者，沒有可用者時為 omitted，不改由 Claude 補審），協調者不必手動帶 -Offline 重新呼叫。
     # 選派入口只讀不寫；agy 健康記錄有效期間選派入口會略過被擋的 agy 執行者。無法執行或輸出不是 JSON 時回傳 $null，呼叫端照常回報原錯誤。
     try {
         $selectorPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'Select-DispatchExecutor.ps1'
         if (-not [IO.File]::Exists($selectorPath)) { throw ('找不到選派入口：' + $selectorPath) }
         $hostPath = (Get-Process -Id $PID).Path
-        $selectorArguments = @('-Type', $TaskType, '-ImplementerFamily', 'claude', '-Offline', $UnavailableExecutorId)
+        $selectorArguments = @('-Type', $TaskType, '-Offline', $UnavailableExecutorId)
         # test 只做瀏覽器與桌面的 MCP 臨場操作，與 Codex 入口相同以 -Tags browse 重新選派。
         if ($TaskType -ceq 'test') { $selectorArguments += @('-Tags', 'browse') }
+        if ($TaskType -ceq 'review') { $selectorArguments += @('-Tags', 'external-review') }
         if (-not [string]::IsNullOrWhiteSpace($MachineConfigPath)) { $selectorArguments += @('-MachineConfigPath', $MachineConfigPath) }
         if (-not [string]::IsNullOrWhiteSpace($RegistryPath)) { $selectorArguments += @('-RegistryPath', $RegistryPath) }
         if (-not [string]::IsNullOrWhiteSpace($NowUtc)) { $selectorArguments += @('-NowUtc', $NowUtc) }

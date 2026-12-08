@@ -34,7 +34,7 @@
 
 | `task_type` | `role_file` | `report_name` | 入口的差異 |
 | --- | --- | --- | --- |
-| `review` | `~\.ai-agents\agents\codex\reviewer.toml`、`frontend-reviewer.toml` 或 `contract-auditor.toml` | 依角色為 `review-report.md`、`frontend-reviewer-report.md` 或 `contract-auditor-report.md` | 成功後檢查報告的 Finding manifest，結果在 `final.review_report_check`；prompt 以「審查者:」行標明實際執行者 |
+| `review` | `~\.ai-agents\agents\codex\reviewer.toml`、`frontend-reviewer.toml` 或 `contract-auditor.toml` | 依角色為 `review-report.md`、`frontend-reviewer-report.md` 或 `contract-auditor-report.md`；外部審查為角色報告名加 `-external`（例如 `review-report-external.md`），見 `rules/claude/40-workflow.md`「外部審查條件」 | 成功後檢查報告的 Finding manifest，結果在 `final.review_report_check`；prompt 以「審查者:」行標明實際執行者 |
 | `factcheck` | `~\.ai-agents\skills\fact-check-note\SKILL.md` | `fact-check-report.md` | 在 `exec` 前加 `--search`；不做 manifest 檢查，`final.review_report_check` 為 `null` |
 | `generate` | 派遣檔本身（影像產生沒有專屬角色規則檔，任務、驗收條件與輸出規則全寫在派遣檔） | 自訂，例如 `generate-report.md` | 選定帳號的 `<CODEX_HOME>\generated_images` 列為可讀（不存在時入口先建立）。影像先產在該處，`## 任務` 要求 Codex 複製到輸出目錄，並在報告逐一列出影像檔名；不做 manifest 檢查 |
 | `test` | 派遣檔本身（測試取證沒有專屬角色規則檔，任務、受測對象、驗收條件與回報欄位全寫在派遣檔） | 自訂，例如 `test-report.md` | 只接受檔位 `test`；命令沙盒維持唯讀，操作與取證只經檔位設定檔掛上的 MCP 工具；見「測試取證（test）」 |
@@ -182,17 +182,19 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 3. 確認 `final.source_changed` 為 `false`。
 4. 確認執行紀錄 `<runKey>.record.json` 的 `worktree_inventory`：`error` 為 `null` 時 `sha256_end` 等於 `sha256`；`error` 非 `null` 時，報告品質備註註明未取得工作樹盤點，回報時把 `error` 的內容轉給使用者。審查的執行紀錄由入口與 `scripts/Write-ClaudeRunRecord.ps1` 寫入，都含這個欄位，缺少時視為不成立。
 5. 逐條核對派遣檔 `## 驗收條件`：報告對每一條都有判定，判定引用的檔案與行號存在，且內容支持該判定。只在判定與引用內容不一致、引用位置不存在，或該條涉及需求摘要的已確定實作約束時，才實讀來源複核。
+6. 確認報告「審查範圍」涵蓋派遣檔 `targets` 的每個目標。
 
-任一項不成立時依下表處置。
+任一項不成立時依下表處置。「計入審查者未完成」欄為「計」的列，依 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」為審查者計一次後再重跑；執行紀錄 `result=failed` 的計次判定見 `rules/claude/30-dispatch.md`「審查者的未完成」。
 
-| 情形 | 判定 | 處置 |
-| --- | --- | --- |
-| 報告缺節、`review_report_check.valid` 為 `false`、驗收條件缺判定或引用無法定位 | 退回 | 以同一份派遣檔重跑，並在 `## 任務` 補一行指出上一份報告缺少的部分。`errors` 會指出不合格的 finding 與欄位 |
-| `worktree_inventory` 缺少，或 `error` 為 `null` 而 `sha256_end` 與 `sha256` 不同 | 退回 | 審查依據的盤點檔在執行中被改動，以同一份派遣檔重跑 |
-| `worktree_inventory.error` 非 `null`，報告品質備註沒有註明未取得工作樹盤點 | 退回 | 以同一份派遣檔重跑，並在 `## 任務` 補一行指出審查者應走沒有盤點檔時的替代路徑 |
-| `source_changed` 為 `true`，改動來自本 Session | 退回 | 停止改動目標後重跑 |
-| `source_changed` 為 `true`，改動來源不明 | 升級 | 回報使用者，不採用該報告 |
-| 報告指出設計歧義，或判定需要改變需求摘要與已確認設計 | 升級 | 交同線 `Analyst` 依需求摘要原文裁決，裁決不了時交使用者 |
+| 情形 | 判定 | 處置 | 計入審查者未完成 |
+| --- | --- | --- | --- |
+| 報告缺節、`review_report_check.valid` 為 `false`、驗收條件缺判定或引用無法定位 | 退回 | 以同一份派遣檔重跑，並在 `## 任務` 補一行指出上一份報告缺少的部分。`errors` 會指出不合格的 finding 與欄位 | 計；`review_report_check.valid` 為 `false` 時為 `acceptance-failed`，其餘為 `collect-returned` |
+| 報告「審查範圍」未涵蓋派遣檔 `targets` 的某個目標 | 退回 | 以同一份派遣檔重跑，並在 `## 任務` 補一行列出未涵蓋的目標 | 計（`collect-returned`） |
+| `worktree_inventory` 缺少，或 `error` 為 `null` 而 `sha256_end` 與 `sha256` 不同 | 退回 | 審查依據的盤點檔在執行中被改動，以同一份派遣檔重跑 | 不計 |
+| `worktree_inventory.error` 非 `null`，報告品質備註沒有註明未取得工作樹盤點 | 退回 | 以同一份派遣檔重跑，並在 `## 任務` 補一行指出審查者應走沒有盤點檔時的替代路徑 | 不計 |
+| `source_changed` 為 `true`，改動來自本 Session | 退回 | 停止改動目標後重跑 | 不計 |
+| `source_changed` 為 `true`，改動來源不明 | 升級 | 回報使用者，不採用該報告 | 不計 |
+| 報告指出設計歧義，或判定需要改變需求摘要與已確認設計 | 升級 | 交同線 `Analyst` 依需求摘要原文裁決，裁決不了時交使用者 | 不計 |
 
 ### 收下後的處理
 
@@ -232,7 +234,7 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 - 帳號重新訂閱或額度提前恢復時，執行 `pwsh -NoProfile -File scripts\Clear-CodexAccountHealth.ps1` 清除健康記錄，`-Account <名稱,名稱>` 只清指定帳號，`-WhatIf` 只列出將清除的項目。入口與選派入口都接受 `-NowUtc <ISO 8601 時間>`，以指定時間判定記錄是否有效，供測試與診斷使用。
 - 拒絕原因為未授權時，PowerShell 版重新登入命令原文轉給使用者。命令在結果 JSON 的 `attempts[].relogin_command`（每次嘗試各一個）與 `final.relogin_command`（最後一次嘗試），其餘嘗試為 `null`，stderr 不輸出。
 - 帳號因登入檔缺少或為空而被略過時，分兩種情形。全部帳號都被略過、結束碼為 4 時，含重新登入命令的略過摘要寫在 `error.message`，stderr 輸出同一則訊息，命令原文轉給使用者。仍有可用帳號時，入口只在 stderr 列出被略過帳號的名稱與原因代碼，沒有重新登入命令，結果 JSON 的 `attempts` 與 `final` 也只含實際嘗試的帳號。
-- 結束碼 4 且 `error.code` 為 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，入口已以該檔位的執行者離線呼叫選派入口，結果在 `fallback`：`unavailable_executor` 是不可用的執行者 id，`selection` 是選派入口的輸出原文。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；`review` 與 `factcheck` 選出外部執行者時沿用同一份派遣檔並把 `profile` 改為入口對照表指定的欄位，依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」）；`review` 選出 Claude 執行者時沿用同一份派遣檔，依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出。`test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，`selection` 選出外部執行者時依其派工 skill 另寫派遣檔發動，沒有可用的外部執行者時選出 Claude 執行者，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」另寫派遣檔發動。`fallback` 只在這兩個錯誤碼有值，`CodexAccountsNotRegistered`、`RunMachineConfigUnresolved` 等其他結束碼 4 的錯誤沒有 `fallback`。`fallback.selection` 的處置不取代重新登入命令的回報：帳號因登入失效被略過時，命令仍依上列各項轉給使用者。`fallback` 為 `null` 時，改以 `-Offline <執行者 id>` 手動呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔略過記錄有效期間的 Codex 執行者，記錄到期後恢復選 Codex。
+- 結束碼 4 且 `error.code` 為 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，入口已以該檔位的執行者離線呼叫選派入口，結果在 `fallback`：`unavailable_executor` 是不可用的執行者 id，`selection` 是選派入口的輸出原文。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；`review` 由入口以 `-Tags external-review` 重新選派，`factcheck` 照常重新選派；選出外部執行者時沿用同一份派遣檔並把 `profile` 改為入口對照表指定的欄位，依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」）；`review` 的 `selection.status` 為 `omitted` 時略過外部審查，依 `rules/claude/40-workflow.md`「外部審查條件」註明。`test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，`selection` 選出外部執行者時依其派工 skill 另寫派遣檔發動，沒有可用的外部執行者時改由 Claude 執行者承接，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」另寫派遣檔發動。`fallback` 只在這兩個錯誤碼有值，`CodexAccountsNotRegistered`、`RunMachineConfigUnresolved` 等其他結束碼 4 的錯誤沒有 `fallback`。`fallback.selection` 的處置不取代重新登入命令的回報：帳號因登入失效被略過時，命令仍依上列各項轉給使用者。`fallback` 為 `null` 時，改以 `-Offline <執行者 id>` 手動呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔略過記錄有效期間的 Codex 執行者，記錄到期後恢復選 Codex。
 - 選定帳號後、啟動 Codex 前，入口只讀比對實際要使用的帳號目錄內該檔位的設定檔與主 checkout（`machine.json` 所在 repo）的產生檔（內容相同，CRLF 與 LF 視為相同；若是連結必須指向該產生檔），並確認產生檔等於登錄表預期內容。不一致時以結束碼 2、`CodexProfileDrift` 停止，不改檔，不跳到下一個帳號。換帳號後對新的候選帳號在使用前同樣比對，未使用的候選帳號不一致不阻擋。檔位設定檔的來源是登錄表 `profileSettings`，產生與連結方式見 README「Codex 派工環境」的檔位設定。
 - 入口不做專案信任預檢，也不自動補信任。
 
@@ -242,4 +244,4 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 
 ## 重跑
 
-重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。逾時的執行已由入口終止並寫入結果，直接重跑。主 Agent 手動終止背景命令時，入口隨之消失而 Codex 行程可能仍在執行，紀錄為 `pending`（待判定），依「執行紀錄的狀態」的處置重跑，子行程結束前不重派。
+審查的重跑先依「回收」表與 `rules/claude/30-dispatch.md`「審查者的未完成」判定是否為審查者計次，計次與換人的操作見 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」。重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。逾時的執行已由入口終止並寫入結果，直接重跑。主 Agent 手動終止背景命令時，入口隨之消失而 Codex 行程可能仍在執行，紀錄為 `pending`（待判定），依「執行紀錄的狀態」的處置重跑，子行程結束前不重派。

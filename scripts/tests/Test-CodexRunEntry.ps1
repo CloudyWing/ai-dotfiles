@@ -1023,6 +1023,7 @@ try {
         Assert-Equal 'antigravity' $selection.executor.platform
         Assert-True ($selection.executor.id -cne $reviewId) '下一位不應是被拒絕的執行者'
         Assert-Equal @($reviewId) @($selection.labels.offline)
+        Assert-Equal @('external-review') @($selection.labels.tags) 'review 以 external-review 標籤重新選派'
         Assert-Equal 0 @($selection.unmetPreferences).Count
         Assert-True ($selection.dispatchLine.Contains($selection.executor.display)) $selection.dispatchLine
         # 額度用完會留下帳號層級的 usage-limit 記錄，記錄有效期間內選派入口與派工入口都會略過這兩個帳號。
@@ -1053,6 +1054,7 @@ try {
         Assert-Equal $reviewId $run.Document.fallback.unavailable_executor
         Assert-Equal 'selected' $run.Document.fallback.selection.status
         Assert-Equal 'antigravity' $run.Document.fallback.selection.executor.platform
+        Assert-Equal @('external-review') @($run.Document.fallback.selection.labels.tags)
     }
     Test-Case 'E2E-NEXT-EXECUTOR-PROGRESS-EXHAUSTED 兩個帳號都在已有進度後額度用完：兩次嘗試、結束碼 4，fallback 帶下一位執行者' {
         $e36 = New-EntryEnvironment -Name 'nextprogressboth'
@@ -1065,6 +1067,7 @@ try {
         Assert-Equal 'CodexAccountsExhausted' $run.Document.error.code
         Assert-Equal @('acct-a', 'acct-b') @($run.Document.attempts | ForEach-Object { $_.account })
         Assert-Equal 'selected' $run.Document.fallback.selection.status
+        Assert-Equal @('external-review') @($run.Document.fallback.selection.labels.tags)
         Assert-Equal 2 ((Get-LedgerDataRow -Path (Join-Path $e36.ReportRoot 'cost-ledger.md')).Count)
     }
     Test-Case 'E2E-NEXT-EXECUTOR-ALL-UNAVAILABLE 全部帳號未登入：結束碼 4、CodexAccountsAllUnavailable，fallback 同樣帶下一位執行者' {
@@ -1077,7 +1080,31 @@ try {
         Assert-Equal 'CodexAccountsAllUnavailable' $run.Document.error.code
         Assert-Equal 'selected' $run.Document.fallback.selection.status
         Assert-Equal 'antigravity' $run.Document.fallback.selection.executor.platform
+        Assert-Equal @('external-review') @($run.Document.fallback.selection.labels.tags)
         Assert-Equal 0 ((Get-Call -Environment $e34).Count)
+    }
+    Test-Case 'E2E-NEXT-EXECUTOR-OMITTED 外部審查沒有下一位可用的外部審查者（Antigravity 有效的 usage-limit 記錄）：fallback 為 omitted，不選 Claude 執行者補審' {
+        $e37 = New-EntryEnvironment -Name 'nextomitted'
+        $profileRoot = New-ProfileRoot -Environment $e37
+        $reviewId = [string](Get-ReviewExecutorNode -ProfileRoot $profileRoot).id
+        $now37 = [DateTimeOffset]::UtcNow
+        $agyHealth = [ordered]@{ schema = 'ai-agents.agy-health.v1'; entries = @([ordered]@{
+                    executor_id = 'agy-review'; model = 'gemini-4-neon'; reason_code = 'usage-limit'
+                    recorded_at_utc = $now37.AddHours(-1).ToString('o'); expires_at_utc = $now37.AddHours(23).ToString('o')
+                }) }
+        Write-TestUtf8 -Path (Join-Path (Split-Path -Parent $e37.Health) 'agy-health.json') -Text (ConvertTo-Json -InputObject $agyHealth -Depth 6)
+        Set-Scenario -Environment $e37 -Account 'acct-a' -Scenario @{ events = $usageLimitEvents; exit_code = 1; last_message = $null; report = $null }
+        Set-Scenario -Environment $e37 -Account 'acct-b' -Scenario @{ events = $usageLimitEvents; exit_code = 1; last_message = $null; report = $null }
+        $run = Invoke-Entry -Environment $e37 -OrderPath (New-OrderFile -Environment $e37) -ProfileSourceRoot $profileRoot -EntryScript (New-LinkShimWrapper -Environment $e37)
+        Assert-Success $run
+        Assert-Equal 4 $run.ExitCode
+        Assert-Equal $reviewId $run.Document.fallback.unavailable_executor
+        $selection = $run.Document.fallback.selection
+        Assert-Equal 'omitted' $selection.status
+        Assert-True ($null -eq $selection.executor) 'omitted 時不應選出任何執行者（含 Claude 執行者）'
+        Assert-Equal @('external-review') @($selection.labels.tags)
+        Assert-True ($selection.dispatchLine.StartsWith('[派工] 不執行')) $selection.dispatchLine
+        Assert-Equal 'agy-health' @($selection.skipped | Where-Object { $_.id -ceq 'agy-review' })[0].reason
     }
     # ---------- usage-limit 記錄與略過 ----------
     $healthFixedNow = '2026-12-04T00:00:00Z'
@@ -1150,6 +1177,7 @@ try {
         $selection = $run.Document.fallback.selection
         Assert-Equal 'selected' $selection.status
         Assert-Equal 'antigravity' $selection.executor.platform
+        Assert-Equal @('external-review') @($selection.labels.tags)
         Assert-True ($selection.labels.health.path -ieq $e.Health) ('fallback 讀到的狀態檔為 ' + $selection.labels.health.path)
         Assert-Equal 'ok' $selection.labels.health.state
     }

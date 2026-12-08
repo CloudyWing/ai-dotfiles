@@ -39,7 +39,7 @@ function New-FixtureRegistryObject {
     $registryJson = @'
 {
   "schema": "ai-agents.executor-registry.v1",
-  "tags": { "hard": ["write"], "constraint": ["family"] },
+  "tags": { "hard": ["write"] },
   "flags": ["E", "T"],
   "codexEfforts": ["low", "medium", "high"],
   "retiredProfiles": ["retired-one", "retired-two"],

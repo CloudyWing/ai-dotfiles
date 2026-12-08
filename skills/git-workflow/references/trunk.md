@@ -30,7 +30,7 @@
 
 ## push 前整理與檢查
 
-- 確認 `origin/main..main` 中依 Reviewer 必發清單需要審查的變更已審查通過，即沒有未閉合的 `Critical` 或 `Major`，剩餘 `Minor` 已批次修正或記為候選。未通過時不請求 push。
+- 確認 `origin/main..main` 中依 Reviewer 必發清單需要審查的變更已審查通過，即沒有未閉合的 `Critical` 或 `Major`，剩餘 `Minor` 已批次修正或記為候選。命中 `rules/claude/40-workflow.md`「外部審查條件」E1 至 E3 的主題另須完成外部審查，或依選派結果略過並註明，並完成「外部審查再評估」。未通過時不請求 push。
 - 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」。整理不需授權。範圍已符合該節的完成條件時不整理，只產生主題表。
 - 在整理後的最終內容上確認測試通過，再依本體「push 授權請求」附主題表請求 push 授權。
 - `origin/main` 不存在（沒有遠端）時本節不適用。

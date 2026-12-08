@@ -1,10 +1,10 @@
 # 審查程序
 
-本檔收錄審查配對判定之後的派遣單細節、規則檔改寫的審查前置與 Reviewer 回收的輸入規格。配對與發動條件見 `rules/claude/40-workflow.md`「審查配對」「Reviewer 派遣發動判準」。發動步驟見 `../SKILL.md`「審查的發動」。
+本檔收錄審查者判定之後的派遣單細節、規則檔改寫的審查前置、外部審查的發動、審查者未完成的處置與 Reviewer 回收的輸入規格。審查者與發動條件見 `rules/claude/40-workflow.md`「審查者判定」「外部審查條件」「Reviewer 派遣發動判準」。發動步驟見 `../SKILL.md`「審查的發動」。
 
 ## 規則檔改寫的審查前置
 
-規則檔的機制條款改寫必發，且審查者不得是改寫者。改寫者對自己剛產出的條款存在盲點，需由外部 Agent 稽核。`Minor` 批次修正只移除重複條文時不發審查，條件見 `rules/claude/40-workflow.md`「Reviewer 派遣發動判準」的「重複條文移除例外」。
+規則檔的機制條款改寫必發，且審查者不得是改寫者。改寫者對自己剛產出的條款存在盲點，需由另一個 Agent 稽核。`Minor` 批次修正只移除重複條文時不發審查，條件見 `rules/claude/40-workflow.md`「Reviewer 派遣發動判準」的「重複條文移除例外」。
 
 - 變更盤點：改寫者必須在派遣單附上變更盤點，逐筆列出本輪改動、其中的撤回與更正，以及反覆修改次數最多的區域。盤點讓審查者能針對機制層改動做一致性檢查；缺少盤點的全庫掃描容易漏掉機制層問題。
 - 交互比對：改寫者另行自檢一次，與審查結果交互比對。兩者可見範圍不同，改寫者知道改動歷史，能看出規範描述的是某個檔案的舊行為；審查者只讀當前內容，不受「這是我寫的」影響。兩份結果各自可能包含對方沒有的項目，因此合併後才是完整清單，不以任一份取代另一份。
@@ -14,14 +14,14 @@
 - 讀取範圍：Reviewer Agent 只讀取派遣檔、指定目標，以及 `required_reads` 指定的 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告（若有），依 `## 驗收條件` 逐條回報驗收結果。
 - 審查 Workflow 實作時，主 Agent 在 `required_reads` 同時列出 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告三份檔案的絕對路徑，供 Reviewer 執行需求對照核對。採 `convergence.md`「世代上限的整體檢視」的「只審修正」時，依該節列出 `required_reads`，不列 `design.md` 與 Developer 結案報告。
 - 第二輪以後的審查：`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 對同一條線的第二輪以後審查，`required_reads` 另列同一角色前輪報告的絕對路徑，審查者依其 `F-<三位數>` finding ID 判定閉合狀態。
-- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.toml`「啟動流程」。外部審查者的發動與回收依其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
+- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.toml`「啟動流程」。外部審查者的發動與回收依本檔「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
 - 回收後：設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/requirement-summary.md` 原文裁決，裁決前依 `analyst.md` 的 context 完整性自我聲明確認依據來源。
 
 ## Claude 審查者的發動
 
-選派入口選出 Claude 執行者時（沒有可用的外部審查者，或外部審查者已達未完成次數上限），依下列步驟發動。派遣檔、角色規則檔與回收步驟與外部審查者相同。執行紀錄由 `scripts/Write-ClaudeRunRecord.ps1` 寫入 `<report_line_root>\runs\`，與外部入口寫出的 `*.record.json` 同一位置，`scripts/Get-LineCost.ps1` 讀得到這一輪。
+內部審查由選派入口選出 Claude 執行者，依下列步驟發動。派遣檔、角色規則檔與回收步驟與外部審查者相同。執行紀錄由 `scripts/Write-ClaudeRunRecord.ps1` 寫入 `<report_line_root>\runs\`，與外部入口寫出的 `*.record.json` 同一位置，`scripts/Get-LineCost.ps1` 讀得到這一輪。
 
-1. 沿用或撰寫派遣檔。外部審查者被拒絕後改派時沿用同一份派遣檔，`profile` 為執行者 id（`entry` 為 `scripts/Invoke-AgyRun.ps1` 者）時改為 `review`，`Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位；直接選出 Claude 執行者時依 `codex-dispatch` skill `references/run.md`「發動」第 1 步撰寫，`profile` 填登錄表中受理 `review` 且有 `profile` 欄位的執行者的檔位（選派入口 `-Describe` 可查），Claude 審查者不讀這一欄。
+1. 撰寫派遣檔。依 `codex-dispatch` skill `references/run.md`「發動」第 1 步撰寫，`Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位，`profile` 填登錄表中受理 `review` 且有 `profile` 欄位的執行者的檔位（選派入口 `-Describe` 可查），Claude 審查者不讀這一欄。
 2. 開始：執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action Start -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本驗證派遣檔與執行者、建立輸出目錄、保存派生前的來源狀態（記錄 `HEAD`、目標相對於 `HEAD` 的差異雜湊與未追蹤檔案的內容雜湊），並寫出尚未結束的執行紀錄，紀錄同時記下 Start 當時的派遣檔雜湊、`targets` 與 `report_check` 作為 End 的比對基準；stdout 的 JSON 給出 `output_dir` 與 `report_path`。`review` 另在輸出目錄寫出工作樹盤點檔，stdout 以 `worktree_inventory_path` 給出路徑，內容與外部入口產生的相同（見 `codex-dispatch` skill `references/run.md`「沙盒內的 git」）。盤點失敗時 Start 仍成功，stdout 改給 `worktree_inventory_error`，第 3 步的 prompt 不列 `工作樹盤點檔:` 行。快照只涵蓋 `targets`：審查者寫入 `targets` 以外的檔案，或寫入 `report_line_root` 之內的其他檔案時，這項比對偵測不到，Claude 審查者沒有沙盒限制寫入範圍。腳本失敗時排除原因後重新執行，取得成功結果之前不派生審查者。同一派遣與執行者已有尚未結束的紀錄時，先對該次執行第 4 步，再重新開始。
 3. 以 Agent 工具派生冷啟動 subagent，`subagent_type` 為 `general-purpose`，`model` 取自選派入口輸出的 `executor.model`。prompt 與入口產生的格式相同，內容如下。
 
@@ -34,13 +34,31 @@
    輸出目錄: <output_dir>
    報告檔: <report_path>
    工作樹盤點檔: <worktree_inventory_path>
-   審查者: <executor.display>；同家族審查
+   審查者: <executor.display>；<深審|輕審>
 
    請依角色規則檔 `<role_file>` 定義的審查角色，先完整讀取該檔，再讀取派遣檔 `<派遣檔絕對路徑>` 依其內容執行。
    ```
 
 4. 結束：subagent 回報後執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action End -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本以 Start 記下的基準（不是目前的派遣檔內容）取得派生後的來源狀態，比對派生前的狀態得出 `source_changed`（`targets` 被刪除也算已變），核對派遣檔雜湊是否仍與 Start 相同，並對報告執行 `Test-CodexReviewReport.ps1` 同一套檢查得出 `review_report_check`，補完執行紀錄。回收依 `run.md`「回收」，入口結果 JSON 的 `final.source_changed` 與 `final.review_report_check` 改取自 End 輸出的同名欄位。`result` 為 `failed` 時不收下，`failure_reason` 為 `source-changed`、`dispatch-changed`、`report-missing` 或 `review-report-invalid`，排除原因後重新發動。`source_changed` 為 `false` 只表示 `targets` 的內容與 `HEAD` 沒有變動，不表示審查者沒有寫入其他位置。紀錄沒有 token 用量，`Get-LineCost.ps1` 在該列標示 `platform` 為 `claude`，不計入 token 合計並於 `warnings` 列出。
 5. 收下後同樣把報告複製為同線 `<report_name>`，並把 `## 例外回報` 節的條目併入同線 `exceptions.md`。
+
+## 外部審查的發動與回收
+
+命中 `rules/claude/40-workflow.md`「外部審查條件」時，依下列步驟加開外部審查。條件、時點、單位、略過處置與再評估判準以該檔為準。
+
+1. 為每條來源線撰寫一份派遣檔。`task_type` 為 `review`；`targets` 為該線命中主題的 commit 範圍，E5 為使用者指名的變更，再評估後再跑時為成立的 hunk 所在檔案與行範圍；`report_name` 為角色報告名加 `-external`；循環標示的 `target-key` 為 `<lineSlug>-ext`，首次為第 1 輪，再跑時世代加一。
+2. 以 `-Type review -Tags external-review -Label 外部審查` 呼叫選派入口。`omitted` 時不發動，依「外部審查條件」的略過處置註明；`selected` 時依 `../SKILL.md`「審查的發動」第 2 步發動。
+3. 回收同內部審查，報告收下後該外部循環即關閉。外部 finding 需要修正時交實作者修正，修正回收後以輕審（`-Type review -Label 輕審`）審查修正 diff。該輕審派遣檔的 `required_reads` 列外部審查報告的絕對路徑，`## 驗收條件` 要求逐項判定外部 finding 的 `F-<三位數>` 是否閉合。
+4. 提出 push 或發佈授權請求前，依「外部審查再評估」評估每個曾做外部審查的主題，並把結論行寫入審查結論。
+
+## 審查者未完成的計次與換人
+
+計次的判定與各層換人見 `rules/claude/30-dispatch.md`「審查者的未完成」，各回收項目是否計次見 `codex-dispatch` skill `references/run.md`「回收」表的「計入審查者未完成」欄。操作依下列步驟。
+
+1. 計次：`pwsh -NoProfile -File scripts/Update-ExecutorIncomplete.ps1 -Action Add -WorkRoot <work-root> -LineSlug <lineSlug> -Task <任務識別> -ExecutorId <審查者 id> -Reason <acceptance-failed|collect-returned> -Evidence <證據位置>`。任務識別為內部深審 `review-<cycle_id>-deep`、內部輕審 `review-<cycle_id>-light`、外部審查 `review-<cycle_id>`。
+2. 取值：以 `-Action Show` 取得 `incomplete_argument`；`pass_incomplete` 為 `false` 時重新選派不帶 `-Incomplete`。
+3. 重新選派：以同一層級的呼叫加 `-Incomplete <incomplete_argument>`。`selected` 時沿用同一份派遣檔改派，`profile` 改為新執行者對應的值；`needs-user-decision` 與 `stopped` 時停止並交使用者決定；外部審查的 `omitted` 依略過處置。
+4. 重設：循環結束時，對該循環的每個審查任務執行 `-Action Reset`。
 
 ## 循環標示與第 2 輪以上的 Reviewer 派遣單
 

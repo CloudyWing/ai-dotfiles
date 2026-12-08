@@ -19,7 +19,7 @@
   5. 以上皆缺少時為 `full`。
 - **升級判定**：變更命中 Reviewer 必發清單第 2 項（跨模組介面、分層或依賴方向）、改動 `library` 公開 API（範圍見 `csharp-language-features` skill「公開 API 相容性」），或本線 UI 線別為「版面規劃」或「先做 Demo」時，有效深度為 `full`。`light` 實作期間，執行端報告或 diff 顯示命中時，主 Agent 停止後續實作站點，交 `Analyst` 把該節改為 `full`（覆寫前備份沿用需求摘要既有規則）並通知使用者，隨後自 Design 起算；已落地的變更視為現況，由 `Architect` 以現況為盤點對象。
 
-`light` 只減少流程站數。派工判準的不派清單與登錄表判定、授權分類、共同收斂契約、審查配對順序 1、Reviewer 必發清單第 2、5 項與 `Developer` 啟動前置條件在兩種深度下相同。
+`light` 只減少流程站數。派工判準的不派清單與登錄表判定、授權分類、共同收斂契約、審查者判定、外部審查條件、Reviewer 必發清單第 2、5 項與 `Developer` 啟動前置條件在兩種深度下相同。
 
 ## Reviewer 派遣發動判準
 
@@ -42,7 +42,7 @@ Reviewer 派遣發動由必發清單機械判定。命中必發清單時，主 A
 3. 載入範圍不小於被移除處，常駐載入的規則只能由常駐載入的規則承接。兩處的載入條件無法比較時視為不符，例如角色檔與觸發條件不同的 skill。
 4. 其他條文以「」、`§` 或項次編號引用被移除條文時，引用在移除後仍指得到內容，同檔內的引用也算。
 
-例外成立時不發審查，因此審查配對、「審查者不得是改寫者」與變更盤點前置都不適用於該次改動。目的是讓這類修正在 push 前完成，避免移除一句重複條文耗用一輪審查。
+例外成立時不發審查，因此審查者判定、外部審查條件、「審查者不得是改寫者」與變更盤點前置都不適用於該次改動。目的是讓這類修正在 push 前完成，避免移除一句重複條文耗用一輪審查。
 
 **可不發**：本輪僅改動文件敘述、排版或用詞，未觸及任何機制條款，且結案報告驗證證據三欄齊備，沒有上述 exception 與未解決項目。
 
@@ -53,23 +53,61 @@ Reviewer 派遣發動由必發清單機械判定。命中必發清單時，主 A
 | 第 1 項 | 可不發。前提是主 Agent 已核對執行端回報的建置與測試命令原文與完整原始輸出（stdout、stderr、exit code），結果成功且與回報一致，且變更不含 `library` 公開 API 改動。任一前提不成立時恢復必發 |
 | 第 2 項 | 必發 |
 | 第 3、4 項 | 判定來源改為派工回報（含 Claude subagent 回報與主 Agent 自理時寫入 `exceptions.md` 的條目）中的「偏離設計」「替代方案」條目與「未解決項目」，命中即發 |
-| 第 5 項 | 必發，符合「重複條文移除例外」時不發；發動時審查配對順序 1、審查者不得是改寫者與變更盤點前置維持不變 |
+| 第 5 項 | 必發，符合「重複條文移除例外」時不發；發動時審查者判定、審查者不得是改寫者與變更盤點前置維持不變 |
 
 `light` 的 Reviewer 派遣單內容與 Spec 基準見 `workflow-orchestration` skill `references/review-procedures.md`「light 線的 Reviewer 派遣單與回收」。未命中必發清單時，不發理由須含已核對的建置與測試命令。
 
 規則檔的機制條款改寫必發，且審查者不得是改寫者，符合上述「重複條文移除例外」的 `Minor` 批次修正除外。改寫者須在派遣單附變更盤點，並另行自檢一次，與審查結果交互比對後合併，不以任一份取代另一份（程序見 `workflow-orchestration` skill `references/review-procedures.md`「規則檔改寫的審查前置」）。
 
-**審查配對**：審查以 `type=review` 選派。對這個類型，審查者與實作者屬不同模型家族是優先條件，唯讀與「審查者不得是改寫者」是絕對條件。是否發動審查仍由上列必發清單判定，本節只決定審查者。下表是優先條件可滿足時的對應，依順序命中即停止，每個變更唯一對應一位審查者。
+**審查者判定**：審查以 `type=review` 選派，預設由 Claude 審查者承接，依審查範圍分深審與輕審兩層；命中「外部審查條件」時另加開外部審查。唯讀與「審查者不得是改寫者」是絕對條件，審查者一律以冷啟動的新 subagent 派生；實作者與審查者同為 Sonnet 而屬不同的 Agent instance 時可接受。是否發動審查仍由上列必發清單判定，本節只決定審查者。協調者每次發動審查時依下表判定層級，依序命中即停止，結果寫入派遣單 `## 任務` 與審查結論。
 
-| 順序 | 變更來源（實作者） | 審查者 |
-| --- | --- | --- |
-| 順序 1 | 規則檔機制條款改寫（`instructions.md`、`rules/claude/` 下的規則檔、任何 `SKILL.md`、agent 規則檔，即必發清單第 5 項） | 選派入口選出的跨家族審查者（順序見 `candidates`） |
-| 順序 2 | Claude 家族（主 Agent 與 Claude subagent） | 同順序 1 |
+| 審查範圍 | 層級 | 選派呼叫 | 審查者 |
+| --- | --- | --- | --- |
+| 只含審查後修正的 diff：Review 修正、`Minor` 批次修正另起的循環、外部審查 finding 修正後的閉合確認 | 輕審 | `-Type review -Label 輕審` | `sonnet`，未完成 1 次即移交 `opus` |
+| 含其他尚未經內部審查的變更：循環第 1 輪、範圍變動重新起算後的第 1 輪；與修正 diff 混合時也屬此列 | 深審 | `-Type review -Tags deep-audit -Label 深審` | `opus`，沒有備援 |
+| 循環第 2 輪以上 | 輕審 | `-Type review -Label 輕審` | 同第 1 列 |
 
-- 「審查者不得是改寫者」與本表並存。順序 1 已使 Claude 改寫的規則檔由跨家族審查者審查。
-- `Frontend Reviewer` 與 `Contract Auditor` 的角色規則檔維持在 `agents/codex/`，由選派到的跨家族審查者依該檔執行，跨家族審查者不可用時的處置同 `Reviewer`。
+- 範圍性質無法判定時歸深審。
+- 深審不換人：`opus` 離線或達未完成上限時停止並交使用者決定，不改由 `sonnet` 承接。審查者未完成的計次與換人見 `rules/claude/30-dispatch.md`「審查者的未完成」。
+- `Frontend Reviewer` 與 `Contract Auditor` 的角色規則檔維持在 `agents/codex/`，由選派到的審查者依該檔執行，層級依上表判定。
 - 外部審查者的檔位（`profile`）或 model 與 effort 取自登錄表中該執行者的節點，不依檔數或規則檔與否分層。此判定屬規則決定，不需使用者在當下 Session 指定。
-- 跨家族審查者都不可用時（判定依 `rules/claude/30-dispatch.md`「離線改派」，以服務端拒絕為準），優先條件無法滿足，由選派入口選出的同家族執行者審查；規則檔機制條款同樣適用。協調者直接依選派結果派出，不等待跨家族審查者恢復。這是選派的正常結果，不追加 exceptions。選派入口照常回傳 `selected`，並以 `unmetPreferences` 與判定行標示同家族審查。審查流程、派遣檔與報告檔名（派遣檔的 `report_name`）不因審查者而異，報告 `## 總覽` 第一行寫明審查者，發動方式見 `workflow-orchestration` skill「審查的發動」。
+- 同一層級內，審查流程、派遣檔與報告檔名（派遣檔的 `report_name`）不因審查者而異；外部審查的 `report_name` 與循環另依「外部審查條件」。報告 `## 總覽` 第一行寫明審查者，發動方式見 `workflow-orchestration` skill「審查的發動」。
+
+**外部審查條件**：命中下列任一條時，除內部審查外另加開外部審查，兩者都做。
+
+| 編號 | 條件 | 判準 |
+| --- | --- | --- |
+| E1 | 規則檔新增或改變授權分類、push 或發佈、刪除、Security Baseline、Sensitive File Guard、編碼方面的規定 | 下列兩項同時成立。(a) diff 觸及 `instructions.md`、`rules/claude/`、任何 `SKILL.md` 或 agent 規則檔。(b) 有一句規則的主題屬下表錨點，或在錨點以外但語意上屬於授權、刪除或安全的規定，且該句的允許、禁止、授權對象、授權時點或需授權範圍被新增、移除或改變。語意上屬於的判準是該句規定誰可以做什麼動作、動作能否復原，或憑證與敏感資料如何處理。純措辭、排版、補充說明與引用同步不算 |
+| E2 | 命中 Reviewer 必發清單第 2 項 | 與必發清單第 2 項同一判準 |
+| E3 | `library` 公開 API 改動 | 專案 `project-kind` 為 `library`，且改動屬 `csharp-language-features` skill「公開 API 相容性」界定的範圍 |
+| E5 | 使用者指名 | 使用者在本線對話明說要外部審查或指名外部審查者；派遣單 `## 任務` 與審查結論引用使用者原話 |
+
+E1 的錨點如下。
+
+| 主題 | 條文位置 |
+| --- | --- |
+| 授權分類 | `rules/claude/20-coordination.md`「授權分類」「授權期限」 |
+| push 或發佈 | `rules/claude/20-coordination.md` 的 push 條與發佈條；`git-workflow` skill「push 授權請求」「改寫與 force push 邊界」；`git-workflow` skill `references/release-flow.md`「合併前流程」 |
+| 刪除 | `rules/claude/20-coordination.md`「授權分類」的刪除列；`instructions.md` §1.4「腳本改寫安全」「環境清理」 |
+| Security Baseline | `instructions.md` §2 Security Baseline |
+| Sensitive File Guard | `instructions.md` §2 Sensitive File & Build Output Guard |
+| 編碼 | `instructions.md` §2 Encoding Strategy |
+
+- E1 的 (b) 無法由 diff 判定時，協調者在審查結論寫明判斷理由；仍無法判定時視為命中。
+- E1 至 E3 在每次提出 push 授權請求之前判定，`release-flow` 在提出發佈授權請求之前判定。協調者對待推送範圍（`release-flow` 為本 release 範圍）的各主題逐主題判定，命中的主題歸入其來源線，每條來源線發一份外部審查派遣單，`targets` 為該線命中主題的 commit 範圍。來源線無法確認的主題由協調者登記 `kind` 為 `adhoc` 的線承接。
+- E5 在使用者指名當下進行，範圍為使用者指名的變更。使用者指名特定外部審查者時，協調者以 `-Offline` 傳入其餘外部審查者，並在派遣單與審查結論註明來源為使用者指名。
+- 外部審查的選派呼叫為 `-Type review -Tags external-review -Label 外部審查`。派遣單 `task_type` 為 `review`，`report_name` 為角色報告名加 `-external`（例如 `review-report-external.md`），循環標示的 `target-key` 為 `<lineSlug>-ext`。外部審查循環只有第 1 輪，結束後即關閉，finding 不在外部循環內複審。
+- 選派入口回傳 `omitted` 時（外部審查者全數離線、被健康記錄略過或達未完成上限）略過外部審查，不改由 Claude 補審，不追加 exceptions，不停止流程。審查結論與 push 授權請求主題表的「收完依據」欄寫「外部審查：略過（選派 omitted：<`skipped` 的原因>）」。
+- 內部深審在實作回收後發動，外部審查在 push 或發佈授權請求前發動，兩者不同時進行。
+
+**外部審查再評估**：每個主題的外部審查為一次完整審查。外部 finding 由實作者修正，內部輕審審查修正 diff 並逐項確認外部 finding 已閉合，不發外部複審。協調者在提出 push 授權請求（`release-flow` 為發佈授權請求）之前，對每個曾做外部審查的主題評估一次是否再跑外部審查，時點為該主題的修正都已落地且輕審確認閉合之後。下列兩項都成立時再跑。
+
+1. 該主題的外部審查曾提出 `Critical` 或 `Major`，含已修正者。外部報告無法解析嚴重度時視為成立。
+2. 外部 finding 的修正 diff 中，有 hunk 落在 finding 指出的位置之外，且該 hunk 命中 E1、E2 或 E3 的判準。位置的單位在規則檔與 skill 為 finding 所指的條目或表格列，在程式為所在的函式或成員。無法取得修正 diff，或無法判定 hunk 是否在該單位內時，視為成立。
+
+- 再跑的範圍只含第 2 項成立的 hunk，派遣單 `targets` 列出其檔案與行範圍。再跑另起外部審查循環，`target-key` 仍為 `<lineSlug>-ext`，世代加一。
+- 再跑後該主題不再評估，也不做第三次外部審查；再跑的 finding 同樣由內部輕審確認閉合。再跑時選派入口回傳 `omitted`，依上述略過處置。
+- 審查結論為每個曾做外部審查的主題寫一行 `外部審查再評估：<再跑|不再跑>；曾有 Critical/Major=<是|否>；位置外命中=<是（檔案:行號）|否>`。主題沒有外部審查紀錄（未命中或已略過）時只寫 `外部審查再評估：不適用`。
 
 `Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 都標為唯讀時，可對同一條線同時發動，經 `executor.entry` 指定的入口腳本發動者不設並行上限。
 
@@ -99,13 +137,13 @@ Design 驗收通過後，主 Agent 依 `workflow-orchestration` skill「自動�
 5. 修正需要改變 `requirement-summary.md` 的需求、範圍或 `design.md` 的已確認設計時停止，依升級兩道篩交由使用者拍板。
 6. 同一循環的 `round` 達到 6 輪時停止，不以「仍有進展」覆寫安全上限；回報未閉合問題、證據與替代方向，取得使用者確認後才繼續。同一 `target-key` 的循環世代將達 `c3`（第 3 個循環世代，即第二次另起循環，含 `Minor` 批次修正另發的審查）時停止，依 `workflow-orchestration` skill `references/convergence.md`「世代上限的整體檢視」呈現評估表，由使用者一次決定是否繼續、世代上限與自該世代起 `Minor` 的處置；決定範圍內的後續世代不再停止；超出上限，或修正需要改變需求或已確認設計時再次停止，後者與順序 5 合併為一次停止。Review 與實作修正循環的 `round` 以同一 `cycle_id` 的 `cycle_round` 計；Design、Demo、派遣回收與 Git 修正循環以各自循環保存的 `round` 計。
 
-**Review 修正與派遣回收循環的適用範圍**：這兩種循環不適用順序 2，改依「執行者轉移」。存在未閉合的 `Critical` 或 `Major` 而退回時，為目前的執行者計一次未完成並續行下一輪；累計達上限時轉給候選清單的下一位，選派入口回傳 `needs-user-decision` 時才停止並回報。順序 1 與順序 3 至順序 6 照常適用。Design、Demo、文件同步與 Git 修正循環照常適用全部順序。目的是讓可由其他執行者解決的純技術問題不提早交給使用者；同區域反覆出現的問題與循環輪數不會因更換執行者而停止，因此順序 3 與 6 輪上限照常適用。
+**Review 修正與派遣回收循環的適用範圍**：這兩種循環不適用順序 2，改依「執行者轉移」。存在未閉合的 `Critical` 或 `Major` 而退回時，為目前的執行者計一次未完成並續行下一輪；累計達上限時轉給候選清單的下一位，選派入口回傳 `needs-user-decision` 時才停止並回報。審查派遣本身未完成（報告缺漏或未涵蓋範圍）時不計入實作者，依 `rules/claude/30-dispatch.md`「審查者的未完成」計入審查者。順序 1 與順序 3 至順序 6 照常適用。Design、Demo、文件同步與 Git 修正循環照常適用全部順序。目的是讓可由其他執行者解決的純技術問題不提早交給使用者；同區域反覆出現的問題與循環輪數不會因更換執行者而停止，因此順序 3 與 6 輪上限照常適用。
 
 ## 驗證分層與 integration-verify 掛載點
 
 Workflow 驗證四層（淺層探針、建置與測試 gate、缺陷審查、完整煙霧）的執行者、深度與時機見 `workflow-orchestration` skill「驗證分層」。
 
-- `integration-verify` 掛載點：於交付節點（feature 整體完成、交付前）執行一次，由使用者手動觸發，不納入 Developer 結案自動流程。煙霧驗證的瀏覽器與桌面臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具操作（順序見 `candidates`），沒有可用的外部執行者時由選派入口選出的 Claude 執行者以 Claude 端登記的 MCP 工具承接，建置、可重跑測試專案與 API 取證依派工判準選派，由選派入口選出的 Claude 執行者在沙盒外執行，受測程式由主 Agent 以背景進程啟動並在驗證結束後依 §1.4「背景進程清理」關閉，判讀與修正迴圈決策留在 Claude 端；淺層探針與建置測試 gate 由 Claude 實作者執行，缺陷審查由選派入口選出的跨家族審查者執行（順序見 `candidates`；沒有可用的跨家族審查者時由選派入口選出的同家族執行者審查）。
+- `integration-verify` 掛載點：於交付節點（feature 整體完成、交付前）執行一次，由使用者手動觸發，不納入 Developer 結案自動流程。煙霧驗證的瀏覽器與桌面臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具操作（順序見 `candidates`），沒有可用的外部執行者時由選派入口選出的 Claude 執行者以 Claude 端登記的 MCP 工具承接，建置、可重跑測試專案與 API 取證依派工判準選派，由選派入口選出的 Claude 執行者在沙盒外執行，受測程式由主 Agent 以背景進程啟動並在驗證結束後依 §1.4「背景進程清理」關閉，判讀與修正迴圈決策留在 Claude 端；淺層探針與建置測試 gate 由 Claude 實作者執行，缺陷審查由選派入口依「審查者判定」的層級選出的審查者執行，命中「外部審查條件」時另加外部審查者。
 - Reviewer 不執行測試與動態驗證，正常路徑是讀取 Developer 結案報告附帶的原始輸出並做靜態核對；重跑唯讀命令的條件見 `agents/codex/reviewer.toml`「動態證據複核」。
 - Maintainer 不承擔常規驗證，依進入類型執行 bug 診斷或需求調整；`Support Engineer` 只執行計畫指定的驗證步驟。
 

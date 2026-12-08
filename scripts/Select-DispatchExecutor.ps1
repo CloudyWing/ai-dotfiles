@@ -5,14 +5,16 @@
 依執行者登錄表為任務選出派工執行者，唯讀輸出單一 JSON 物件。
 
 .DESCRIPTION
-驗證任務標註（類型、旗標、標籤、優先條件、實作者家族、離線清單、未完成次數），讀取
+驗證任務標註（類型、旗標、標籤、優先條件、離線清單、未完成次數），讀取
 scripts\dispatch\executor-registry.json，依固定演算法選出執行者並產生 [派工] 行。
 
 演算法：受理該類型、硬能力涵蓋有效標籤、onlyForTags 全部出現在有效標籤（原因 tag-required:<標籤>）且條件全部符合的執行者為候選（必要條件）；
-候選依優先條件逐項比較，滿足者在前，第一項相同再比下一項，全部相同時排序值小者在前；
+候選依優先條件（硬能力標籤）逐項比較，滿足者在前，第一項相同再比下一項，全部相同時排序值小者在前
+（排序值為執行者的 order；該執行者的 orderByType 對該類型另有宣告時，在該類型的候選排序以它為準，例如 opus 在 design 排在 sonnet 之前）；
 依序略過 -Offline 列出者、帳號健康記錄有效期間內在全部登記帳號上都不可用的 Codex 執行者（reason 為 account-health）、
 agy 健康記錄有效期間內被擋下的 antigravity 執行者（reason 為 agy-health）、
-未完成次數達登錄表 maxIncomplete 者，第一位未被略過者為選中者。
+未完成次數達該執行者在該類型的有效上限者（登錄表 maxIncomplete，執行者的 maxIncompleteByType 對該類型另有宣告時以它為準），第一位未被略過者為選中者。
+類型宣告 skippable，或任務有效標籤與類型的 skippableWhenTags 有交集時，沒有可選候選回傳 omitted。
 
 登錄表的讀取與結構驗證載入同目錄 lib\executor-registry.ps1（產生器、Setup、帳號建立與派工前比對共用同一份）。
 帳號健康記錄（usage-limit 與 model-not-supported，到期自動恢復）的唯讀判定載入同目錄 lib\codex-account-health.ps1
@@ -22,7 +24,7 @@ agy 健康記錄（usage-limit 擋下全部 antigravity 執行者，model-not-su
 lib\agy-health.ps1，健康狀態檔取 machine.json 同目錄的 agy-health.json，與 Codex 的判定互不載入。
 腳本與這三個檔都不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程，輸出由輸入、登錄表、讀到的檔案與現在時間決定。
 
-結束碼：0 為 selected；10 為 needs-user-decision；21 為 omitted（類型宣告 skippable 且沒有可選候選，含候選因未完成次數達上限而用盡）；22 為 stopped；
+結束碼：0 為 selected；10 為 needs-user-decision；21 為 omitted（類型宣告 skippable，或任務標籤命中類型的 skippableWhenTags，且沒有可選候選，含候選因未完成次數達上限而用盡）；22 為 stopped；
 2 為標註無效；3 為登錄表不存在或無效；
 1 為內部錯誤，或 lib\executor-registry.ps1 不存在或無法載入（SelectorRegistryLibraryUnavailable），
 或 lib\codex-account-health.ps1 不存在或無法載入（SelectorHealthLibraryUnavailable），
@@ -47,18 +49,18 @@ lib\agy-health.ps1，健康狀態檔取 machine.json 同目錄的 agy-health.jso
 任務的必要條件：所需的硬能力標籤，可用逗號分隔多個。
 
 .PARAMETER Prefer
-任務的優先條件，依重要性由高到低，可用逗號分隔多個。值為硬能力標籤或 family。
+任務的優先條件，依重要性由高到低，可用逗號分隔多個。值為硬能力標籤。
 接在該類型登錄表 preferred 之後，已出現者不重複。
 
 .PARAMETER ImplementerFamily
-實作者家族，值須為登錄表執行者的 family（-Describe 的 executors[].family 可查）。有效優先條件含 family 時必填。
+已移除的參數。審查改為內部兩層，不再以實作者家族選派。傳入時以 SelectorFlagRemoved 結束碼 2 拒絕。
 
 .PARAMETER Offline
 經服務端拒絕且確認不可用的執行者 id，可用逗號分隔多個。帳號健康記錄有效期間內的略過由本腳本自行讀取，不必列入。
 
 .PARAMETER Incomplete
 同一任務內各執行者已累計的未完成次數，格式為 id:次數，可用逗號分隔多個，同一 id 只能出現一次。
-次數為 0 至 999 的整數（與登錄表 maxIncomplete 的上限相同），達登錄表 maxIncomplete 的執行者不再被選中。
+次數為 0 至 999 的整數（與登錄表 maxIncomplete 的上限相同），達該執行者在該類型的有效上限（登錄表 maxIncomplete，或執行者的 maxIncompleteByType）者不再被選中。
 
 .PARAMETER EscalateFrom
 已移除的參數。傳入時以 SelectorFlagRemoved 結束碼 2 拒絕，改用 -Incomplete。
@@ -106,12 +108,10 @@ $ErrorActionPreference = 'Stop'
 $script:SelectionSchema = 'ai-agents.executor-selection.v1'
 $script:DescribeSchema = 'ai-agents.executor-describe.v1'
 $script:DeepFlagProvided = $PSBoundParameters.ContainsKey('Deep')
+$script:ImplementerFamilyProvided = $PSBoundParameters.ContainsKey('ImplementerFamily')
 $script:EscalateFromProvided = $PSBoundParameters.ContainsKey('EscalateFrom')
 $script:NowUtcProvided = $PSBoundParameters.ContainsKey('NowUtc')
 $script:MachineConfigPathProvided = $PSBoundParameters.ContainsKey('MachineConfigPath')
-# 優先條件 family：執行者家族不等於實作者家族。判定行以白話說明。
-$script:FamilyPreference = 'family'
-$script:PreferenceCaptions = @{ family = '找不到不同模型家族的執行者，改由同家族審查' }
 # 判定行的白話對照（與 executor-selection skill「判定行的白話對照」一致）。登錄表未列的類型與旗標以原名顯示。
 $script:TypeVerbs = @{ edit = '改檔'; survey = '盤點取證'; design = '設計起草'; test = '測試取證'; generate = '產生影像'; factcheck = '事實查核'; review = '審查' }
 $script:FlagPhrases = @{ 'E=True' = '範圍已列明'; 'E=False' = '範圍需自行探索'; 'T=True' = '需要建置測試'; 'T=False' = '不需建置測試' }
@@ -223,9 +223,8 @@ function Get-ExclusionReason {
 }
 
 function Test-PreferenceMet {
-    param($Executor, [string]$Preference, [string]$ImplementerFamily)
+    param($Executor, [string]$Preference)
 
-    if ($Preference -ceq $script:FamilyPreference) { return ($Executor.Family -ne $ImplementerFamily) }
     return ($Executor.Tags -contains $Preference)
 }
 
@@ -237,20 +236,26 @@ function ConvertTo-HealthUntilText {
 }
 
 function Get-ExecutorSelection {
-    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string]$ImplementerFamily, [string[]]$OfflineIds, $IncompleteCounts, $HealthContext, $AgyHealthContext = $null)
+    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string[]]$OfflineIds, $IncompleteCounts, $HealthContext, $AgyHealthContext = $null)
 
+    $typeDef = $Registry.Types[$TypeName]
+    # 可略過：類型宣告 skippable，或任務有效標籤與類型的 skippableWhenTags 有交集（例如外部審查）。
+    $isSkippable = ($typeDef.Skippable -or @($EffectiveTags | Where-Object { @($typeDef.SkippableWhenTags) -ccontains $_ }).Count -gt 0)
     $reasons = @{}
     $ranked = New-Object 'System.Collections.Generic.List[object]'
     foreach ($executor in @($Registry.Executors)) {
         $excluded = Get-ExclusionReason -Executor $executor -TypeName $TypeName -Flags $Flags -EffectiveTags $EffectiveTags
         if ($null -ne $excluded) { $reasons[$executor.Id] = $excluded; continue }
         # 排序鍵：每個優先條件一位，滿足為 0、未滿足為 1，依重要性由高到低；字串比較即逐項比較。
-        $unmet = @($Preferences | Where-Object { -not (Test-PreferenceMet -Executor $executor -Preference $_ -ImplementerFamily $ImplementerFamily) })
+        $unmet = @($Preferences | Where-Object { -not (Test-PreferenceMet -Executor $executor -Preference $_) })
         $key = (@($Preferences | ForEach-Object { if ($unmet -ccontains $_) { '1' } else { '0' } }) -join '')
-        $ranked.Add([pscustomobject]@{ Executor = $executor; Unmet = $unmet; Key = $key })
+        # 有效排序值：執行者對該類型另有 orderByType 時以它為準，否則為 order。
+        $effectiveOrder = $executor.Order
+        if ($executor.OrderByType.Contains($TypeName)) { $effectiveOrder = $executor.OrderByType[$TypeName] }
+        $ranked.Add([pscustomobject]@{ Executor = $executor; Unmet = $unmet; Key = $key; EffectiveOrder = $effectiveOrder })
     }
-    # Registry.Executors 已依 order 排序，Sort-Object -Stable 保留同鍵者的 order 順序。
-    $candidates = @($ranked.ToArray() | Sort-Object -Property Key -Stable)
+    # 先依優先條件的鍵，再依有效排序值；Sort-Object -Stable 保留完全相同者的原順序。
+    $candidates = @($ranked.ToArray() | Sort-Object -Property Key, EffectiveOrder -Stable)
 
     $chosen = $null
     $skipped = @()
@@ -287,7 +292,10 @@ function Get-ExecutorSelection {
                 continue
             }
         }
-        if ($IncompleteCounts.ContainsKey($id) -and $IncompleteCounts[$id] -ge $Registry.MaxIncomplete) {
+        # 有效上限：執行者對該類型另有 maxIncompleteByType 時以它為準，否則為登錄表 maxIncomplete。
+        $effectiveLimit = $Registry.MaxIncomplete
+        if ($candidate.Executor.MaxIncompleteByType.Contains($TypeName)) { $effectiveLimit = $candidate.Executor.MaxIncompleteByType[$TypeName] }
+        if ($IncompleteCounts.ContainsKey($id) -and $IncompleteCounts[$id] -ge $effectiveLimit) {
             $reasons[$id] = 'incomplete-limit'
             $skipped += , ([ordered]@{ id = $id; reason = 'incomplete-limit' })
             $hitIncompleteLimit = $true
@@ -298,9 +306,9 @@ function Get-ExecutorSelection {
     }
 
     if ($null -ne $chosen) { $status = 'selected'; $reason = 'best-match' }
-    elseif ($candidates.Count -eq 0) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = 'no-eligible-executor' }
-    elseif ($hitIncompleteLimit) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'needs-user-decision' }); $reason = 'all-candidates-exhausted' }
-    else { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = $(if ($hitHealth) { $script:HealthReasonCode } elseif ($hitAgyHealth) { $script:AgyHealthReasonCode } else { 'offline' }) }
+    elseif ($candidates.Count -eq 0) { $status = $(if ($isSkippable) { 'omitted' } else { 'stopped' }); $reason = 'no-eligible-executor' }
+    elseif ($hitIncompleteLimit) { $status = $(if ($isSkippable) { 'omitted' } else { 'needs-user-decision' }); $reason = 'all-candidates-exhausted' }
+    else { $status = $(if ($isSkippable) { 'omitted' } else { 'stopped' }); $reason = $(if ($hitHealth) { $script:HealthReasonCode } elseif ($hitAgyHealth) { $script:AgyHealthReasonCode } else { 'offline' }) }
 
     $considered = @()
     foreach ($executor in @($Registry.Executors)) {
@@ -351,9 +359,7 @@ function Get-DispatchLine {
     }
     $line = '[派工] {0}：{1}' -f $head, $text
     if (@($Selection.UnmetPreferences).Count -gt 0) {
-        $names = @($Selection.UnmetPreferences | ForEach-Object {
-                if ($script:PreferenceCaptions.ContainsKey($_)) { $script:PreferenceCaptions[$_] } else { '未滿足優先條件 {0}' -f $_ }
-            })
+        $names = @($Selection.UnmetPreferences | ForEach-Object { '未滿足優先條件 {0}' -f $_ })
         $line += '；' + ($names -join '、')
     }
     if (@($Selection.Skipped).Count -gt 0) {
@@ -401,12 +407,13 @@ function Get-DescribeDocument {
     $typeRows = @()
     foreach ($type in $Registry.Types.Values) {
         $typeRows += , ([ordered]@{
-                name          = $type.Name
-                requiredFlags = @($type.RequiredFlags)
-                impliedTags   = @($type.ImpliedTags)
-                forbiddenTags = @($type.ForbiddenTags)
-                preferred     = @($type.Preferred)
-                skippable     = [bool]$type.Skippable
+                name              = $type.Name
+                requiredFlags     = @($type.RequiredFlags)
+                impliedTags       = @($type.ImpliedTags)
+                forbiddenTags     = @($type.ForbiddenTags)
+                preferred         = @($type.Preferred)
+                skippable         = [bool]$type.Skippable
+                skippableWhenTags = @($type.SkippableWhenTags)
             })
     }
     $executorRows = @()
@@ -427,11 +434,13 @@ function Get-DescribeDocument {
             default { $row['profile'] = $executor.Profile; $row['entry'] = $executor.Entry; $row['profileSettings'] = $executor.ProfileSettings }
         }
         if (@($executor.OnlyForTags).Count -gt 0) { $row['onlyForTags'] = @($executor.OnlyForTags) }
+        if ($executor.MaxIncompleteByType.Count -gt 0) { $row['maxIncompleteByType'] = $executor.MaxIncompleteByType }
+        if ($executor.OrderByType.Count -gt 0) { $row['orderByType'] = $executor.OrderByType }
         $executorRows += , $row
     }
     $document = [ordered]@{
         schema        = $script:DescribeSchema
-        tags          = [ordered]@{ hard = @($Registry.HardTags); constraint = @($Registry.Constraint) }
+        tags          = [ordered]@{ hard = @($Registry.HardTags) }
         flags         = @($Registry.Flags)
         maxIncomplete = $Registry.MaxIncomplete
         types         = $typeRows
@@ -444,6 +453,9 @@ function Get-DescribeDocument {
 function Invoke-Selector {
     if ($script:DeepFlagProvided) {
         throw (New-SelectorError -Code 'SelectorFlagRemoved' -Message '旗標 Deep 已移除，type=review 不再依旗標選擇檔位，請移除 -Deep。' -ExitCode 2)
+    }
+    if ($script:ImplementerFamilyProvided) {
+        throw (New-SelectorError -Code 'SelectorFlagRemoved' -Message '參數 ImplementerFamily 已移除，審查改為內部兩層，不再以實作者家族選派，請移除 -ImplementerFamily；外部審查請改用 -Tags external-review。' -ExitCode 2)
     }
     if ($script:EscalateFromProvided) {
         throw (New-SelectorError -Code 'SelectorFlagRemoved' -Message '參數 EscalateFrom 已移除，請改以 -Incomplete <執行者 id>:<未完成次數> 傳入，由候選排序決定下一位。' -ExitCode 2)
@@ -505,20 +517,10 @@ function Invoke-Selector {
     $preferences = New-Object 'System.Collections.Generic.List[string]'
     foreach ($item in @($typeDef.Preferred)) { $preferences.Add($item) }
     foreach ($item in (Split-ListArgument -Value $Prefer)) {
-        if (@($registry.HardTags) -cnotcontains $item -and -not ($item -ceq $script:FamilyPreference -and @($registry.Constraint) -ccontains $item)) {
-            throw (New-SelectorError -Code 'SelectorPreferInvalid' -Message ('未知的優先條件：{0}。可用值：{1}' -f $item, ((@($registry.HardTags) + @($script:FamilyPreference)) -join ', ')) -ExitCode 2)
+        if (@($registry.HardTags) -cnotcontains $item) {
+            throw (New-SelectorError -Code 'SelectorPreferInvalid' -Message ('未知的優先條件：{0}。可用值：{1}' -f $item, (@($registry.HardTags) -join ', ')) -ExitCode 2)
         }
         if (-not $preferences.Contains($item)) { $preferences.Add($item) }
-    }
-    $needsFamily = $preferences.Contains($script:FamilyPreference)
-
-    # -ImplementerFamily 的合法值是登錄表執行者 family 的集合，區分大小寫。
-    $knownFamilies = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($familyOwner in @($registry.Executors)) {
-        if (-not $knownFamilies.Contains($familyOwner.Family)) { $knownFamilies.Add($familyOwner.Family) }
-    }
-    if ($needsFamily -and -not $knownFamilies.Contains($ImplementerFamily)) {
-        throw (New-SelectorError -Code 'SelectorFamilyRequired' -Message ('類型 {0} 的優先條件含 family，必須提供 -ImplementerFamily，值須為登錄表執行者的 family（{1}）' -f $Type, ($knownFamilies -join ', ')) -ExitCode 2)
     }
 
     $offlineIds = Split-ListArgument -Value $Offline
@@ -570,13 +572,12 @@ function Invoke-Selector {
         if (-not [string]::IsNullOrWhiteSpace($agyHealthDirectory)) { $agyHealthContext = Get-AgyHealthContext -HealthDirectory $agyHealthDirectory -NowUtc $now }
     }
 
-    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -ImplementerFamily $ImplementerFamily -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup -HealthContext $healthContext -AgyHealthContext $agyHealthContext
+    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup -HealthContext $healthContext -AgyHealthContext $agyHealthContext
 
     $labels = [ordered]@{}
     foreach ($flag in @($registry.Flags)) { if ($flags.ContainsKey($flag)) { $labels[$flag] = $flags[$flag] } }
     $labels['tags'] = @($effectiveTags)
     $labels['prefer'] = @($preferences.ToArray())
-    if ($needsFamily) { $labels['implementerFamily'] = $ImplementerFamily } else { $labels['implementerFamily'] = $null }
     $labels['offline'] = @($offlineIds)
     $labels['incomplete'] = $incompleteCounts
     $labels['health'] = [ordered]@{

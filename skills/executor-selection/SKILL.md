@@ -25,11 +25,11 @@ policy.allow_implicit_invocation: true
 | --- | --- |
 | `edit` | 修改專案原始檔（含測試碼）與批次改檔；文件最終編輯（結案前文件同步）以 `E=否`、`T=否` 標註（見 `workflow-orchestration` skill `references/doc-sync.md`） |
 | `survey` | 盤點、跨檔取證、診斷指令、單元測試與建置的執行及回報、文件一致性檢查（結案前文件同步）。不修改專案原始檔 |
-| `design` | 設計起草：`Architect` 起草 `design.md`、`Prototyper` 起草 Demo 畫面。不修改專案原始檔。畫面設計評估與 Demo 起草加標籤 `uiux`，由 Demo 起草執行者承接（順序見 `candidates`，沒有可用者時由 Claude 執行者承接）；不帶 `uiux` 的 `design` 由 Claude 執行者承接 |
+| `design` | 設計起草：`Architect` 起草 `design.md`、`Prototyper` 起草 Demo 畫面。不修改專案原始檔。畫面設計評估與 Demo 起草加標籤 `uiux`，由 Demo 起草執行者承接（順序見 `candidates`，沒有可用者時由 Claude 執行者承接）；不帶 `uiux` 的 `design` 由 Claude 執行者承接。Claude 執行者在 `design` 的先後以 `-Describe` 的 `orderByType` 為準 |
 | `test` | 煙霧驗證的取證，例如 `integration-verify`、`browser-smoke`、`desktop-smoke`、`api-smoke` 的操作與擷取 |
 | `generate` | 影像產生 |
 | `factcheck` | 事實校閱、事實查核與上網查證 |
-| `review` | 審查，含 `Reviewer`、`Frontend Reviewer`、`Contract Auditor`。三者依 `executor.entry` 發動 |
+| `review` | 審查，含 `Reviewer`、`Frontend Reviewer`、`Contract Auditor`。三者依選派結果與「承接者用語與入口對照」發動。預設由 Claude 審查者承接，深審帶 `deep-audit`，外部審查帶 `external-review`，見「審查的標註」 |
 
 ### 旗標
 
@@ -47,8 +47,11 @@ Workflow 的判定單位為 `design.md` 的 Phase。E=是代表該 Phase 的每�
 任務的條件分兩種。必要條件不符合的執行者直接排除；優先條件只影響候選的先後，未滿足的執行者仍可被選中。
 
 - 必要條件：受理該類型、旗標符合執行者的 `when`，以及硬能力。硬能力以 `-Tags` 傳入，與該類型的 `impliedTags` 取聯集後，必須是執行者能力的子集。
-- 優先條件：該類型在登錄表宣告的 `preferred`，任務可用 `-Prefer` 依重要性追加。值為硬能力標籤或 `family`。
+- 優先條件：該類型在登錄表宣告的 `preferred`，任務可用 `-Prefer` 依重要性追加。值為硬能力標籤。
 - 類型特徵 `skippable`：登錄表在類型上宣告，表示這類工作沒有可選候選時可以不做。沒有候選時入口回傳 `omitted`，不回傳 `stopped` 或 `needs-user-decision`。未宣告視為否。
+- 類型特徵 `skippableWhenTags`：登錄表在類型上宣告的硬能力標籤陣列。任務的有效標籤與它有交集時，該次任務視同 `skippable`。`review` 宣告 `external-review`，使外部審查在沒有可選候選時為 `omitted`，內部審查仍為 `needs-user-decision` 或 `stopped`。
+- 執行者的 `maxIncompleteByType`：依類型覆寫該執行者的未完成次數上限，未宣告的類型用頂層 `maxIncomplete`。`sonnet` 在 `review` 為 1，使輕審未完成 1 次即改選 `opus`。
+- 執行者的 `orderByType`：依類型覆寫該執行者的排序值，只用於該類型的候選排序。`opus` 在 `design` 排在 `sonnet` 之前。
 
 | 標籤 | 種類 | 意義 |
 | --- | --- | --- |
@@ -59,16 +62,27 @@ Workflow 的判定單位為 `design.md` 的 Phase。E=是代表該 Phase 的每�
 | `desktop-control` | 硬能力 | 控制 Windows 桌面程式、擷取桌面截圖。只允許 `test` 使用 |
 | `image-gen` | 硬能力 | 產生影像 |
 | `uiux` | 硬能力 | 畫面設計評估與 Demo 起草，用於 `design`。登錄表以 `onlyForTags` 宣告的執行者只在任務帶這個標籤時入選 |
-| `family` | 優先條件 | 執行者家族不等於實作者家族，以 `-ImplementerFamily` 傳入實作者家族。`review` 預設帶這個優先條件 |
+| `external-review` | 硬能力 | 外部審查，只允許 `review` 使用。外部審查者以 `onlyForTags` 宣告，只在任務帶這個標籤時入選 |
+| `deep-audit` | 硬能力 | 深審，只允許 `review` 使用。只有 `opus` 帶這個標籤 |
 
-`review` 必須提供 `-ImplementerFamily`。`-ImplementerFamily` 的合法值是登錄表執行者 `family` 出現過的值，值不在其中時錯誤訊息列出目前的值。實作者家族取自實際承接 `edit` 的執行者的 `family`（`-Describe` 的 `executors[].family`），目前只有 Claude 執行者受理 `edit`，值為 `claude`。
+標籤詞彙合計 9 個，已達上限。
+
+### 審查的標註
+
+層級的判定依 `rules/claude/40-workflow.md`「審查者判定」與「外部審查條件」，標註如下。
+
+| 層級 | 標註 | 出貨登錄表的候選 |
+| --- | --- | --- |
+| 深審 | `-Type review -Tags deep-audit -Label 深審` | `opus` |
+| 輕審 | `-Type review -Label 輕審` | `sonnet`、`opus` |
+| 外部審查 | `-Type review -Tags external-review -Label 外部審查` | 外部審查者，沒有可選候選時為 `omitted` |
 
 ## 選派入口
 
 ```powershell
 pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
   [-E <true|false>] [-T <true|false>] [-Tags <標籤,標籤>] [-Prefer <條件,條件>] `
-  [-ImplementerFamily <家族>] [-Offline <執行者 id,執行者 id>] `
+  [-Offline <執行者 id,執行者 id>] `
   [-Incomplete <執行者 id:次數,執行者 id:次數>] [-Label <說明>] [-RegistryPath <路徑>] `
   [-MachineConfigPath <machine.json 路徑>] [-NowUtc <ISO 8601 時間>] [-Describe]
 ```
@@ -84,10 +98,10 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 選擇演算法如下，結果由輸入、登錄表、帳號健康狀態檔與現在時間決定。
 
 1. 過濾出候選：受理該類型、能力涵蓋有效標籤、`when` 全部符合的執行者。
-2. 排序候選：依有效優先條件逐項比較，滿足者在前；第一項相同再比下一項，全部相同時排序值小者在前。結果輸出為 `candidates`。
-3. 依序略過 `-Offline` 列出者（理由 `offline`）、檔位在全部登記帳號上都不可用的 Codex 執行者（理由 `account-health`，附 `kinds` 與 `until_utc`；帳號有未過期的 usage-limit 記錄，或檔位的主要 model 與全部備援 model 都有未過期的 model not supported 記錄，該帳號才算不可用）、agy 健康記錄有效期間內的 Antigravity 執行者（理由 `agy-health`，附 `kinds` 與 `until_utc`；usage-limit 記錄略過全部 Antigravity 執行者，model-not-supported 記錄只略過 model 相同者），以及 `-Incomplete` 次數達登錄表 `maxIncomplete` 者（理由 `incomplete-limit`），第一位未被略過者為選中者。被略過者輸出為 `skipped`。
+2. 排序候選：依有效優先條件逐項比較，滿足者在前；第一項相同再比下一項，全部相同時排序值小者在前，排序值取執行者在該類型的 `orderByType`，未宣告時為 `order`。結果輸出為 `candidates`。
+3. 依序略過 `-Offline` 列出者（理由 `offline`）、檔位在全部登記帳號上都不可用的 Codex 執行者（理由 `account-health`，附 `kinds` 與 `until_utc`；帳號有未過期的 usage-limit 記錄，或檔位的主要 model 與全部備援 model 都有未過期的 model not supported 記錄，該帳號才算不可用）、agy 健康記錄有效期間內的 Antigravity 執行者（理由 `agy-health`，附 `kinds` 與 `until_utc`；usage-limit 記錄略過全部 Antigravity 執行者，model-not-supported 記錄只略過 model 相同者），以及 `-Incomplete` 次數達該執行者在該類型的上限者（`maxIncompleteByType` 的值，未宣告時為登錄表 `maxIncomplete`；理由 `incomplete-limit`），第一位未被略過者為選中者。被略過者輸出為 `skipped`。
 4. 有選中者時為 `selected`。選中者未滿足的優先條件輸出為 `unmetPreferences`。
-5. 沒有選中者時：沒有候選為 `stopped`（`no-eligible-executor`）；候選全部被略過且至少一位是因未完成次數達上限為 `needs-user-decision`，其餘被略過者可以是離線；全部只因離線被略過為 `stopped`（`offline`）；至少一位因帳號健康記錄被略過、且沒有因未完成次數被略過者為 `stopped`（`account-health`），其餘被略過者可以是離線；沒有因帳號健康記錄被略過、而至少一位因 agy 健康記錄被略過者為 `stopped`（`agy-health`）。因未完成次數被略過者與因帳號健康記錄被略過者並存時，依未完成次數判定為 `needs-user-decision`。類型宣告 `skippable` 時，上述五種情形一律為 `omitted`，`reason` 不變。
+5. 沒有選中者時：沒有候選為 `stopped`（`no-eligible-executor`）；候選全部被略過且至少一位是因未完成次數達上限為 `needs-user-decision`，其餘被略過者可以是離線；全部只因離線被略過為 `stopped`（`offline`）；至少一位因帳號健康記錄被略過、且沒有因未完成次數被略過者為 `stopped`（`account-health`），其餘被略過者可以是離線；沒有因帳號健康記錄被略過、而至少一位因 agy 健康記錄被略過者為 `stopped`（`agy-health`）。因未完成次數被略過者與因帳號健康記錄被略過者並存時，依未完成次數判定為 `needs-user-decision`。類型宣告 `skippable`，或任務的有效標籤與類型的 `skippableWhenTags` 有交集時，上述五種情形一律為 `omitted`，`reason` 不變。
 
 ### 判定行的白話對照
 
@@ -110,7 +124,6 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 | 狀態 `needs-user-decision` | `需你決定，目前沒有可交付的執行者` |
 | 狀態 `omitted` | `不執行，沒有可用的執行者，這項工作可以不做` |
 | 狀態 `stopped` | `停止，沒有可用的執行者` |
-| 未滿足優先條件 `family` | `找不到不同模型家族的執行者，改由同家族審查` |
 | 略過理由 `offline`、`incomplete-limit` | `已略過 <id>（離線）`、`已略過 <id>（未完成次數已達上限）` |
 | 略過理由 `account-health` | `已略過 <id>（帳號額度用完，記錄至 MM/dd HH:mm 到期）`；只有 model-not-supported 時寫「帳號不支援檔位 model」，兩者皆有時寫「帳號額度用完或不支援檔位 model」 |
 | 略過理由 `agy-health` | `已略過 <id>（Antigravity 額度用完，記錄至 MM/dd HH:mm 到期）`；只有 model-not-supported 時寫「Antigravity 不支援該 model」，兩者皆有時寫「Antigravity 額度用完或不支援該 model」 |
@@ -129,9 +142,9 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 | 狀態 | 結束碼 | 主 Agent 處置 |
 | --- | --- | --- |
-| `selected` | 0 | Claude 執行者以 Agent 工具派生，`model` 取自 `executor.model`；外部執行者依「承接者用語與入口對照」的入口對照表載入其派工 skill，讀取 `references/run.md` 並以派遣檔發動，`profile` 取自該表指定的欄位。`unmetPreferences` 含 `family` 時為同家族審查，屬選派的正常結果，不追加 exceptions，在報告註明實際執行者。`skipped` 非空時在報告或回報註明原應承接者 |
-| `needs-user-decision` | 10 | 類型未宣告 `skippable`，候選全部不可選，且至少一位是因未完成次數達上限被略過；其餘候選可能是離線，不代表也達到上限。停止該任務，依 `skipped` 的理由分開回報：`incomplete-limit` 者附未完成紀錄與證據，`offline` 者附服務端拒絕的證據，由使用者決定 |
-| `omitted` | 21 | 類型宣告 `skippable`，且沒有可選候選（全部離線、未完成次數達上限，或沒有執行者受理）。這項工作不執行，協調者依自己的判斷續行，不向使用者提問，也不改由其他執行者頂替；回報註明未執行與 `skipped` 的原因 |
+| `selected` | 0 | Claude 執行者以 Agent 工具派生，`model` 取自 `executor.model`；外部執行者依「承接者用語與入口對照」的入口對照表載入其派工 skill，讀取 `references/run.md` 並以派遣檔發動，`profile` 取自該表指定的欄位。`skipped` 非空時在報告或回報註明原應承接者 |
+| `needs-user-decision` | 10 | 類型未宣告 `skippable` 且任務標籤未命中 `skippableWhenTags`，候選全部不可選，且至少一位是因未完成次數達上限被略過；其餘候選可能是離線，不代表也達到上限。停止該任務，依 `skipped` 的理由分開回報：`incomplete-limit` 者附未完成紀錄與證據，`offline` 者附服務端拒絕的證據，由使用者決定 |
+| `omitted` | 21 | 類型宣告 `skippable` 或任務標籤命中 `skippableWhenTags`（外部審查），且沒有可選候選（全部離線、未完成次數達上限，或沒有執行者受理）。這項工作不執行，協調者依自己的判斷續行，不向使用者提問，也不改由其他執行者頂替；回報註明未執行與 `skipped` 的原因 |
 | `stopped` | 22 | 回報使用者，附 `reason` 與已查範圍，不以其他執行者頂替硬能力 |
 | 標註無效 | 2 | 依 stderr 錯誤碼修正標註後重新呼叫 |
 | 登錄表無效 | 3 | 停止派工，回報錯誤碼與登錄表路徑 |
@@ -144,15 +157,12 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 | --- | --- |
 | Claude 執行者 | `platform` 為 `claude`，沒有 `entry`，以 Agent 工具派生 |
 | 外部執行者 | `platform` 不為 `claude`，有 `entry`，經入口腳本發動 |
-| 外部審查者 | 外部執行者，且 `accepts` 含 `review` |
-| 跨家族審查者 | `accepts` 含 `review`，且 `family` 不等於 `-ImplementerFamily`（`review` 預設優先條件 `family` 的滿足者） |
-| 同家族審查者 | `accepts` 含 `review`，且 `family` 等於 `-ImplementerFamily` |
+| Claude 審查者 | Claude 執行者，且 `accepts` 含 `review`；內部審查的承接者 |
+| 外部審查者 | 外部執行者，且 `accepts` 含 `review`；只承接帶 `external-review` 的外部審查 |
 | 外部測試取證執行者 | 外部執行者，`accepts` 含 `test`，`tags` 含 `browse` 或 `desktop-control`，只以 MCP 工具臨場操作 |
 | Demo 起草執行者 | `accepts` 含 `design`，且 `onlyForTags` 含 `uiux` |
-| 候選順序 | 選派入口輸出的 `candidates`。優先條件滿足者在前，其餘依 `order` 由小到大 |
+| 候選順序 | 選派入口輸出的 `candidates`。優先條件滿足者在前，其餘依排序值（`orderByType`，未宣告時為 `order`）由小到大 |
 | 下一位 | 略過離線、健康記錄與未完成次數達上限者之後，`candidates` 中的下一位 |
-
-「跨家族」與「外部」是兩個獨立條件。`family` 看家族欄位，「外部」看 `platform`。`platform` 為 `claude` 而 `family` 與實作者不同的審查者是跨家族審查者，不是外部審查者。
 
 選出的執行者依下表載入派工 skill，這是兩者對應的唯一來源。
 
@@ -175,7 +185,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 - 判定離線的唯一來源是服務端拒絕，額度數值不參與。拒絕包含 usage-limit、401、model not supported、rate limit，以及尚無 item 進度即以未分類錯誤終局失敗者。其中只有 usage-limit 與尚無進度時的 model not supported 由 `Invoke-CodexRun.ps1` 寫入帳號健康狀態檔，記錄有效期間選派入口與派工入口依下一項的範圍略過；其餘拒絕不寫入，只在當次派工換帳號。model not supported 表示該帳號的方案不含檔位設定的 model，停用訂閱的帳號也以此訊息呈現，視為該帳號在該檔位上的該 model 不可用。
 - 派工時不指定 `-CodexHome`。`Invoke-CodexRun.ps1` 依 `machine.json` `codex_accounts` 登記順序選第一個可用帳號，遭服務端拒絕且尚無 item 進度時自動改試下一個帳號；已有進度後才因額度用完或未授權被拒時（`test` 除外），在下一個帳號整筆重跑。重試只限換帳號，同一帳號不重送。帳號在尚無進度時回報 model not supported 後記入帳號健康狀態檔，24 小時內略過該帳號與檔位 model 的組合，該帳號仍可用其他備援 model。帳號被 usage-limit 拒絕時，不論是否已有進度、任務類型為何都記入健康狀態檔，略過該帳號的全部檔位。全部帳號都在 usage-limit 記錄期間內時，入口不啟動 Codex，直接回報 `CodexAccountsAllUnavailable`。細節見 `codex-dispatch` skill `references/run.md`「帳號」。
 - 帳號不支援檔位的主要 model 時，`Invoke-CodexRun.ps1` 改用登錄表 `profileSettings.fallbackModels` 中第一個未被記為不支援的備援 model，執行紀錄與結果 JSON 的 `model` 記錄實際使用的 model，`model_source` 記錄它是檔位的主要 model（`primary`）或備援 model（`fallback`）。備援 model 也都不支援時才略過該帳號。
-- `Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，結果 JSON 的 `fallback.selection` 已是選派入口以該執行者離線重新選出的結果，直接依其 `status` 與 `dispatchLine` 處置；`fallback` 為 `null` 時，由主 Agent 把不可用的執行者 id 以逗號連接傳入 `-Offline` 重新呼叫選派入口。該執行者不可用時 `factcheck`、`review` 由選派入口選出的下一位承接（有其他外部執行者可用時為它，否則為受理該類型的 Claude 執行者），`generate` 在沒有其他外部執行者可用時回傳 `stopped`，宣告 `skippable` 的類型在沒有可選的候選時回傳 `omitted`。經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，選出外部執行者時依其派工 skill 發動，沒有可用的外部執行者時選出 Claude 執行者，依「Claude 測試取證者派生契約」承接；不含這兩類操作的測試取證（`build-test`）由呼叫端標註 `build-test` 選到 Claude 執行者。
+- `Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，結果 JSON 的 `fallback.selection` 已是選派入口以該執行者離線重新選出的結果，直接依其 `status` 與 `dispatchLine` 處置；`fallback` 為 `null` 時，由主 Agent 把不可用的執行者 id 以逗號連接傳入 `-Offline` 重新呼叫選派入口。該執行者不可用時 `factcheck` 由選派入口選出的下一位承接（有其他外部執行者可用時為它，否則為受理該類型的 Claude 執行者），`review` 由入口以 `-Tags external-review` 重新選出的另一位外部審查者承接，沒有時為 `omitted`，略過外部審查，`generate` 在沒有其他外部執行者可用時回傳 `stopped`，宣告 `skippable` 的類型在沒有可選的候選時回傳 `omitted`。經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，選出外部執行者時依其派工 skill 發動，沒有可用的外部執行者時選出 Claude 執行者，依「Claude 測試取證者派生契約」承接；不含這兩類操作的測試取證（`build-test`）由呼叫端標註 `build-test` 選到 Claude 執行者。
 - Antigravity 執行者沒有多帳號，入口不換帳號、不自動重試。`Invoke-AgyRun.ps1` 被服務端以 usage-limit 或 model not supported 拒絕時寫入 `agy-health.json`、以結束碼 4 回報，結果 JSON 的 `fallback.selection` 是選派入口以該執行者離線重新選出的結果，依其 `status` 與 `dispatchLine` 處置；排序在後的其他執行者依序承接。細節與 `scripts\Clear-AgyHealth.ps1` 見 `agy-dispatch` skill `references/run.md`「健康記錄與改派」。
 - 下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔判定；記錄到期後自動恢復選用。帳號重新訂閱或額度提前恢復時，執行 `pwsh -NoProfile -File scripts\Clear-CodexAccountHealth.ps1` 清除記錄（`-Account <名稱>` 只清指定帳號，`-WhatIf` 只列出將清除的項目）。
 
@@ -273,8 +283,8 @@ prompt 必含：
 
 ## 擴充登錄表
 
-1. 修改 `scripts/dispatch/executor-registry.json`，新增或調整執行者、類型或優先條件。標籤詞彙合計不超過 9 個，排序值全表唯一。每個 Codex 與 Antigravity 執行者必填 `entry`，值為相對於 repo 根目錄的入口腳本路徑，格式為 `scripts/<檔名>.ps1`；Claude 執行者不得有此欄位。每個 Antigravity 執行者另必填 `model`（Gemini 基底名稱，不得以 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 結尾）與 `effort`（必須在頂層 `agyEfforts` 內），`family` 固定為 `gemini`，不得有 `profile`、`profileSettings` 與 `selfRepair`；承接 `test` 的 Antigravity 執行者另以頂層 `mcpServers` 宣告 MCP 伺服器，結構與 Codex 的 `profileSettings.mcpServers` 相同，其他平台的執行者不得有頂層 `mcpServers`。任何執行者可選填 `onlyForTags`（硬能力標籤陣列，須為其 `tags` 的子集），任務的有效標籤未涵蓋全部時該執行者排除（`considered` 的理由為 `tag-required:<標籤>`）。每個 Codex 執行者另必填 `profileSettings`（`model`、`effort`、`subagentModel`、`subagentEffort` 四個字串），Claude 執行者不得有此欄位。`profileSettings` 另可選填 `fallbackModels`（字串陣列，依序，不得重複、不得含主要 model），供帳號不支援主要 model 時改用。每個 Claude 執行者另必填 `selfRepair`（布林，驗證失敗時可否自行修正重跑），Codex 執行者不得有此欄位。檔位設定檔由 `profileSettings` 的欄位產生，見步驟 4。
-2. 確認每個類型至少有一位執行者受理，每個 Codex 執行者的 `profile` 在登錄表內唯一，且不在登錄表頂層的 `retiredProfiles`（已退役的檔位名稱）內；`profileSettings.effort` 與 `subagentEffort` 必須在頂層 `codexEfforts` 內。檔位名稱、退役名稱與 effort 允許清單都只存在登錄表，沒有第二份。`platform` 與 `id` 的格式同樣受驗證。登錄表的讀取與結構驗證只寫在 `scripts/lib/executor-registry.ps1`，選派入口、檔位設定檔的產生器、Setup、帳號建立與派工前比對都載入這個檔並呼叫同一組函式，不另有規則；要改驗證規則只改這個檔。類型的 `preferred` 只能列硬能力標籤或 `family`，含 `family` 時呼叫端必須提供 `-ImplementerFamily`，值須為登錄表執行者 `family` 出現過的值。新增家族只在執行者節點填入新的 `family`，不修改選派入口與條文；類型的 `skippable` 選填，必須為布林；頂層 `maxIncomplete` 為 1 至 999 的整數。已移除的欄位 `crossFamily`、`degradable`、`escalationOnly`、`escalatesTo`、`gated`、`onOffline` 出現時登錄表無效。
+1. 修改 `scripts/dispatch/executor-registry.json`，新增或調整執行者、類型或優先條件。標籤詞彙合計不超過 9 個，目前已滿，新增標籤須先移除既有標籤。排序值全表唯一，含 `order` 與全部 `orderByType` 的值。每個 Codex 與 Antigravity 執行者必填 `entry`，值為相對於 repo 根目錄的入口腳本路徑，格式為 `scripts/<檔名>.ps1`；Claude 執行者不得有此欄位。每個 Antigravity 執行者另必填 `model`（Gemini 基底名稱，不得以 `-low`、`-medium`、`-high`、`-xhigh`、`-max` 結尾）與 `effort`（必須在頂層 `agyEfforts` 內），`family` 固定為 `gemini`，不得有 `profile`、`profileSettings` 與 `selfRepair`；承接 `test` 的 Antigravity 執行者另以頂層 `mcpServers` 宣告 MCP 伺服器，結構與 Codex 的 `profileSettings.mcpServers` 相同，其他平台的執行者不得有頂層 `mcpServers`。任何執行者可選填 `onlyForTags`（硬能力標籤陣列，須為其 `tags` 的子集），任務的有效標籤未涵蓋全部時該執行者排除（`considered` 的理由為 `tag-required:<標籤>`）。任何執行者可選填 `maxIncompleteByType` 與 `orderByType`（物件，鍵須在該執行者的 `accepts` 內；前者的值為 1 至頂層上限的整數，後者的值為整數）。每個 Codex 執行者另必填 `profileSettings`（`model`、`effort`、`subagentModel`、`subagentEffort` 四個字串），Claude 執行者不得有此欄位。`profileSettings` 另可選填 `fallbackModels`（字串陣列，依序，不得重複、不得含主要 model），供帳號不支援主要 model 時改用。每個 Claude 執行者另必填 `selfRepair`（布林，驗證失敗時可否自行修正重跑），Codex 執行者不得有此欄位。檔位設定檔由 `profileSettings` 的欄位產生，見步驟 4。
+2. 確認每個類型至少有一位執行者受理，每個 Codex 執行者的 `profile` 在登錄表內唯一，且不在登錄表頂層的 `retiredProfiles`（已退役的檔位名稱）內；`profileSettings.effort` 與 `subagentEffort` 必須在頂層 `codexEfforts` 內。檔位名稱、退役名稱與 effort 允許清單都只存在登錄表，沒有第二份。`platform` 與 `id` 的格式同樣受驗證。登錄表的讀取與結構驗證只寫在 `scripts/lib/executor-registry.ps1`，選派入口、檔位設定檔的產生器、Setup、帳號建立與派工前比對都載入這個檔並呼叫同一組函式，不另有規則；要改驗證規則只改這個檔。類型的 `preferred` 只能列硬能力標籤。執行者的 `family` 是說明欄位，不參與選派；類型的 `skippable` 選填，必須為布林；`skippableWhenTags` 選填，為不重複的硬能力標籤陣列；頂層 `maxIncomplete` 為 1 至 999 的整數。已移除的欄位 `crossFamily`、`degradable`、`escalationOnly`、`escalatesTo`、`gated`、`onOffline` 與 `tags.constraint` 出現時登錄表無效。
 3. 執行 `pwsh -NoProfile -File scripts/tests/Test-SelectDispatchExecutor.ps1`，全部通過才算完成。
 4. 修改 `profile` 或 `profileSettings` 後，commit 時 `.githooks/Update-CodexProfiles.ps1` 會重新產生 `scripts/codex-profiles/<檔位>.config.toml` 並暫存；需要提早確認時手動執行 `pwsh -NoProfile -File .githooks\Update-CodexProfiles.ps1`。新增檔位後，各機器重跑 `scripts\Setup-AIGlobalConfig.ps1` 為帳號目錄建立連結；未建立或內容與產生檔不一致時，`Invoke-CodexRun.ps1` 在啟動前停止（`CodexProfileDrift`）。`-Describe` 輸出每個 Codex 執行者的 `profileSettings`（含 `fallbackModels`）。
 

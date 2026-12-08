@@ -198,12 +198,13 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 | 工作 | 執行端 |
 | --- | --- |
 | 需求釐清、設計、實作、bug 診斷與修正 | Claude（Persona，或由主 Agent 派生的 subagent） |
-| 審查、事實校閱 | 外部執行者（名單與順序由 `scripts/dispatch/executor-registry.json` 決定）；沒有可用的外部執行者時由 Claude subagent 承接 |
+| 審查 | Claude subagent：變更的第一次審查由 Opus 深審，修正與後續輪次的審查由 Sonnet 輕審。下列情況另加開外部審查（由外部執行者承接）：授權、刪除、安全或編碼類規則的改寫；跨模組介面、分層或依賴方向的變更；函式庫公開 API 的改動；你指名時。外部執行者都不能用時略過外部審查 |
+| 事實校閱 | 外部執行者（名單與順序由 `scripts/dispatch/executor-registry.json` 決定）；沒有可用的外部執行者時由 Claude subagent 承接 |
 | 影像產生 | 外部執行者 |
 | UI Demo 起草 | 受理帶 `uiux` 標籤任務的外部執行者；沒有可用者時由 Claude subagent 承接。其他設計起草由 Claude 承接 |
 | 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUI.Mcp 承接 |
 
-功能線在 Claude Code 與 Analyst 討論需求即可，後續的設計、實作與審查由主 Agent 發動，不需手動切換平台。執行者由 `scripts/dispatch/executor-registry.json` 決定，規則見 `rules/claude/30-dispatch.md`。
+功能線在 Claude Code 與 Analyst 討論需求即可，後續的設計、實作與審查由主 Agent 發動，不需手動切換平台。執行者由 `scripts/dispatch/executor-registry.json` 決定，規則見 `rules/claude/30-dispatch.md`，審查者的層級與外部審查條件見 `rules/claude/40-workflow.md`。
 
 ---
 

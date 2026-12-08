@@ -283,6 +283,26 @@ try {
         Assert-True ($null -ne $run11.Document.fallback) 'fallback 應附選派結果'
         Assert-Equal 'ai-agents.executor-selection.v1' ([string]$run11.Document.fallback.selection.schema)
         Assert-Equal 'agy-review' $run11.Document.fallback.unavailable_executor
+        $selection11 = $run11.Document.fallback.selection
+        Assert-Equal 'selected' $selection11.status
+        Assert-Equal 'codex-review' $selection11.executor.id
+        Assert-Equal @('external-review') @($selection11.labels.tags) 'review 以 external-review 標籤重新選派'
+        Assert-Equal 0 @($selection11.unmetPreferences).Count
+    }
+    $e11b = New-EntryEnvironment -Name 'usagelimit-omitted'
+    $registry11b = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($e11b.Registry)) -AsHashTable -Depth 20
+    $registry11b['executors'] = @($registry11b['executors'] | Where-Object { $_['id'] -cne 'codex-review' })
+    Write-TestUtf8 -Path $e11b.Registry -Text (ConvertTo-Json -InputObject $registry11b -Depth 20)
+    Set-Scenario -Environment $e11b -Scenario @{ status = 'ERROR'; response = ''; error = 'RESOURCE_EXHAUSTED: quota exceeded, resets at 2099-01-01T00:00:00Z'; exit_code = 1 }
+    $run11b = Invoke-Entry -Environment $e11b -OrderPath (New-OrderFile -Environment $e11b) -NowUtc '2026-12-01T00:00:00Z'
+    Test-Case 'AE18b 額度用完且登錄表沒有其他外部審查者：fallback.selection 為 omitted，不選 Claude 執行者補審' {
+        Assert-Json $run11b
+        Assert-Equal 4 $run11b.ExitCode
+        Assert-Equal 'agy-review' $run11b.Document.fallback.unavailable_executor
+        $selection11b = $run11b.Document.fallback.selection
+        Assert-Equal 'omitted' $selection11b.status
+        Assert-True ($null -eq $selection11b.executor) 'omitted 時不應選出任何執行者'
+        Assert-Equal @('external-review') @($selection11b.labels.tags)
     }
     $e12 = New-EntryEnvironment -Name 'usagelimit-default'
     Set-Scenario -Environment $e12 -Scenario @{ status = 'ERROR'; response = ''; error = 'QUOTA_EXHAUSTED'; exit_code = 1 }

@@ -40,7 +40,7 @@
 
 ## 執行型 Agent
 
-以下 Agent 負責實際執行任務，不以 Persona 切換方式運作。Claude 端承接實作、掃描、盤點、取證與診斷；外部執行者只承接 Claude 端以外的類型，即測試（煙霧驗證的瀏覽器與桌面取證）、審查、事實校閱、影像產生與帶 `uiux` 標籤的 Demo 起草，同類型的先後由登錄表排序值與優先條件決定。執行者由執行者登錄表選出，見「跨平台派工掛載點」。使用者也可直接在 Codex 端觸發 `agents/codex/` 下的審查角色。
+以下 Agent 負責實際執行任務，不以 Persona 切換方式運作。Claude 端承接實作、掃描、盤點、取證與診斷；審查預設由 Claude 端承接，外部審查者只承接命中外部審查條件的加開審查（見 `rules/claude/40-workflow.md`「審查者判定」與「外部審查條件」）；外部執行者另承接測試（煙霧驗證的瀏覽器與桌面取證）、事實校閱、影像產生與帶 `uiux` 標籤的 Demo 起草，同類型的先後由登錄表排序值與優先條件決定。執行者由執行者登錄表選出，見「跨平台派工掛載點」。使用者也可直接在 Codex 端觸發 `agents/codex/` 下的審查角色。
 
 | Agent | 觸發方式 | 規則來源 |
 | --- | --- | --- |
@@ -53,7 +53,7 @@
 | **Refactorer** | 使用者明確要求，或屬技術債清理 / 語法現代化。模組邊界與依賴方向交由 `architecture-improvement` skill | `~/.ai-agents/agents/claude/refactorer.md` |
 | **Support Engineer** | 由 `Maintainer` 或主 Agent 依執行者登錄表派生。依 fix-plan、需求調整計畫或任務契約實作，不自行決定改動範圍 | `~/.ai-agents/agents/claude/support-engineer.md` |
 
-上表的規則來源同時是跨平台執行的依據。審查類角色在非其預設平台被叫起時（例如由外部審查者，或外部審查者都離線時由選派入口選出的 Claude subagent 依 `reviewer.toml` 審查），依此欄的路徑讀取規則檔，不因平台不同而改用簡化規則。
+上表的規則來源同時是跨平台執行的依據。審查類角色在非其預設平台被叫起時（例如由選派入口選出的 Claude subagent 或外部審查者依 `reviewer.toml` 審查），依此欄的路徑讀取規則檔，不因平台不同而改用簡化規則。
 
 ## Claude 端 sub-agent 模型指定
 

@@ -302,14 +302,14 @@ try {
         @{ Name = 'mns-all-models'; Spec = @(@{ Account = 'acct-a'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-a'; Reason = 'model-not-supported'; Model = 'gpt-5.6-terra'; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = 'gpt-5.6-terra'; Expires = $future }); Usable = $false; Kinds = @('model-not-supported'); EntryOverride = $true },
         @{ Name = 'usage-a-mns-b'; Spec = @(@{ Account = 'acct-a'; Reason = 'usage-limit'; Model = $null; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = 'gpt-5.6-terra'; Expires = $future }); Usable = $false; Kinds = @('model-not-supported', 'usage-limit'); EntryOverride = $true }
     )
-    Test-Case 'CONSISTENCY-MATRIX 同一份狀態檔與時間點，選派入口選到 Codex 審查執行者，若且唯若派工入口有不靠覆寫的候選帳號；全部 model-not-supported 與混合情境的覆寫探測為兩端已知差異（design §7 B2）' {
+    Test-Case 'CONSISTENCY-MATRIX 同一份狀態檔與時間點，選派入口選到 Codex 審查執行者，若且唯若派工入口有不靠覆寫的候選帳號；全部 model-not-supported 與混合情境的覆寫探測為兩端已知差異（design §7 B2）；選派入口以 -Tags external-review 選外部審查，沒有可用的 Codex 時為 omitted' {
         foreach ($scenario in $scenarios) {
             $fixture = & $makeConsistencyFixture ('consistency-' + $scenario.Name) $scenario.Spec
             $selection = Get-RunAccountCandidate -Profile 'review' -MachineConfigPath $fixture.Machine -FallbackModel $registryFallback -NowUtc $now
             $entryUsable = @($selection.candidates | Where-Object { -not [bool]$_.health_override }).Count -gt 0
-            $output = & $hostPath -NoProfile -File $selectorScript -Type review -ImplementerFamily claude -RegistryPath $codexOnlyRegistry -MachineConfigPath $fixture.Machine -NowUtc $nowText 2>$null
+            $output = & $hostPath -NoProfile -File $selectorScript -Type review -Tags external-review -RegistryPath $codexOnlyRegistry -MachineConfigPath $fixture.Machine -NowUtc $nowText 2>$null
             $document = (@($output | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json
-            $selectorUsable = [string]$document.executor.platform -ceq 'codex'
+            $selectorUsable = ($null -ne $document.executor) -and ([string]$document.executor.platform -ceq 'codex')
             Assert-Equal $scenario.Usable $entryUsable ($scenario.Name + ' 派工入口的判定')
             Assert-Equal $scenario.Usable $selectorUsable ($scenario.Name + ' 選派入口的判定')
             Assert-Equal $entryUsable $selectorUsable ($scenario.Name + ' 兩個入口的判定一致')

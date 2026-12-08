@@ -35,7 +35,7 @@ function New-AgyTestRegistry {
     param(
         [Parameter(Mandatory)][string]$Directory,
 
-        # 額外的 antigravity 執行者（id、model、effort、accepts、order 的雜湊表）。預設為 agy-review、agy-factcheck 兩個。
+        # 額外的 antigravity 執行者（id、model、effort、accepts、order 的雜湊表，可選 tags、onlyForTags）。預設為 agy-review、agy-factcheck 兩個。
         [object[]]$Executor
     )
 
@@ -45,7 +45,7 @@ function New-AgyTestRegistry {
     $raw['executors'] = @($raw['executors'] | Where-Object { $_['platform'] -cne 'antigravity' })
     if ($null -eq $Executor) {
         $Executor = @(
-            @{ id = 'agy-review'; accepts = @('review'); order = 28; model = 'gemini-fake-model'; effort = 'high' }
+            @{ id = 'agy-review'; accepts = @('review'); order = 28; model = 'gemini-fake-model'; effort = 'high'; tags = @('external-review'); onlyForTags = @('external-review') }
             @{ id = 'agy-factcheck'; accepts = @('factcheck'); order = 33; model = 'gemini-fake-model'; effort = 'medium'; tags = @('web') }
         )
     }
@@ -55,6 +55,7 @@ function New-AgyTestRegistry {
             id = [string]$item['id']; display = ('Agy ' + [string]$item['id']); platform = 'antigravity'; model = [string]$item['model']; effort = [string]$item['effort']
             family = 'gemini'; entry = 'scripts/Invoke-AgyRun.ps1'; accepts = @($item['accepts']); tags = $tags; when = [ordered]@{}; order = [int]$item['order']
         }
+        if ($item.ContainsKey('onlyForTags')) { $node['onlyForTags'] = @($item['onlyForTags']) }
         # test 執行者的 MCP 伺服器（登錄表節點頂層的 mcpServers，結構同出貨登錄表）。
         if ($item.ContainsKey('mcpServers')) { $node['mcpServers'] = $item['mcpServers'] }
         $raw['executors'] += $node

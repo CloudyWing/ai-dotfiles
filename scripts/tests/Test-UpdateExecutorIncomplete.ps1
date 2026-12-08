@@ -94,6 +94,40 @@ try {
         $selection = (($output | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json
         Assert-True ($selection.status -in @('selected', 'needs-user-decision', 'stopped'))
     }
+    function Select-Review {
+        [CmdletBinding()] param([string]$Task, [string[]]$ExtraArgument = @())
+        $shown = Invoke-Incomplete ($common + @('-Action', 'Show', '-Task', $Task))
+        $selectorArguments = @('-Type', 'review', '-MachineConfigPath', (Join-Path (Get-TestTempRoot) 'no-machine\machine.json')) + $ExtraArgument
+        if ($null -ne $shown.Json.incomplete_argument) { $selectorArguments += @('-Incomplete', [string]$shown.Json.incomplete_argument) }
+        $output = @(& pwsh -NoProfile -File $selector @selectorArguments 2>&1)
+        $code = $LASTEXITCODE
+        return [pscustomobject]@{ Code = $code; Selection = ((($output | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json) }
+    }
+    Test-Case 'INC-REVIEW-LIGHT 輕審：Sonnet 未完成 1 次即轉 Opus，Opus 未完成 1 次仍為 Opus（Opus 的上限為預設 3 次）' {
+        $first = Select-Review -Task 'review-x-light'
+        Assert-Equal 0 $first.Code
+        Assert-Equal 'sonnet' $first.Selection.executor.id
+        $null = Add-One -Task 'review-x-light' -Executor 'sonnet'
+        $second = Select-Review -Task 'review-x-light'
+        Assert-Equal 0 $second.Code
+        Assert-Equal 'opus' $second.Selection.executor.id
+        $null = Add-One -Task 'review-x-light' -Executor 'opus'
+        $third = Select-Review -Task 'review-x-light'
+        Assert-Equal 0 $third.Code
+        Assert-Equal 'opus' $third.Selection.executor.id
+    }
+    Test-Case 'INC-REVIEW-DEEP 深審：Opus 未完成 3 次後 needs-user-decision（結束碼 10），不改選 Sonnet' {
+        $extra = @('-Tags', 'deep-audit')
+        foreach ($count in 1..3) {
+            $before = Select-Review -Task 'review-x-deep' -ExtraArgument $extra
+            Assert-Equal 0 $before.Code
+            Assert-Equal 'opus' $before.Selection.executor.id
+            $null = Add-One -Task 'review-x-deep' -Executor 'opus'
+        }
+        $final = Select-Review -Task 'review-x-deep' -ExtraArgument $extra
+        Assert-Equal 10 $final.Code
+        Assert-Equal 'needs-user-decision' $final.Selection.status
+    }
     Test-Case 'INC-RESET 重設後該任務次數歸零，其他任務不受影響' {
         $reset = Invoke-Incomplete ($common + @('-Action', 'Reset', '-Task', 'impl'))
         Assert-Equal 0 $reset.Code $reset.Stderr

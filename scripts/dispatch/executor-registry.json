@@ -1,8 +1,7 @@
 {
   "schema": "ai-agents.executor-registry.v1",
   "tags": {
-    "hard": ["write", "build-test", "web", "browse", "desktop-control", "image-gen", "uiux"],
-    "constraint": ["family"]
+    "hard": ["write", "build-test", "web", "browse", "desktop-control", "image-gen", "uiux", "external-review", "deep-audit"]
   },
   "flags": ["E", "T"],
   "codexEfforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
@@ -10,13 +9,13 @@
   "retiredProfiles": ["default", "implement", "intensive", "deep", "deep-review", "scan", "content", "advisor"],
   "maxIncomplete": 3,
   "types": {
-    "edit": { "requiredFlags": ["E", "T"], "impliedTags": ["write"], "forbiddenTags": ["browse", "desktop-control"] },
-    "survey": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control"] },
-    "design": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control"] },
-    "test": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write"] },
-    "generate": { "requiredFlags": [], "impliedTags": ["image-gen"], "forbiddenTags": ["write", "browse", "desktop-control"] },
-    "factcheck": { "requiredFlags": [], "impliedTags": ["web"], "forbiddenTags": ["write", "browse", "desktop-control"] },
-    "review": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control"], "preferred": ["family"] }
+    "edit": { "requiredFlags": ["E", "T"], "impliedTags": ["write"], "forbiddenTags": ["browse", "desktop-control", "external-review", "deep-audit"] },
+    "survey": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control", "external-review", "deep-audit"] },
+    "design": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control", "external-review", "deep-audit"] },
+    "test": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "external-review", "deep-audit"] },
+    "generate": { "requiredFlags": [], "impliedTags": ["image-gen"], "forbiddenTags": ["write", "browse", "desktop-control", "external-review", "deep-audit"] },
+    "factcheck": { "requiredFlags": [], "impliedTags": ["web"], "forbiddenTags": ["write", "browse", "desktop-control", "external-review", "deep-audit"] },
+    "review": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control"], "skippableWhenTags": ["external-review"] }
   },
   "executors": [
     {
@@ -57,13 +56,13 @@
     },
     {
       "id": "agy-review", "display": "Antigravity review", "platform": "antigravity", "model": "gemini-4-neon", "effort": "high", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
-      "accepts": ["review"], "tags": [], "when": {},
+      "accepts": ["review"], "tags": ["external-review"], "onlyForTags": ["external-review"], "when": {},
       "order": 28
     },
     {
       "id": "codex-review", "display": "Codex review", "platform": "codex", "profile": "review", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
       "profileSettings": { "model": "gpt-6.2-sol", "effort": "medium", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-5.6-terra"] },
-      "accepts": ["review"], "tags": [], "when": {},
+      "accepts": ["review"], "tags": ["external-review"], "onlyForTags": ["external-review"], "when": {},
       "order": 30
     },
     {
@@ -89,13 +88,13 @@
     },
     {
       "id": "sonnet", "display": "Sonnet subagent", "platform": "claude", "model": "sonnet", "selfRepair": true, "family": "claude",
-      "accepts": ["edit", "survey", "design", "review", "factcheck", "test"], "tags": ["write", "build-test", "web", "browse", "desktop-control", "uiux"], "when": {},
+      "accepts": ["edit", "survey", "design", "review", "factcheck", "test"], "tags": ["write", "build-test", "web", "browse", "desktop-control", "uiux"], "when": {}, "maxIncompleteByType": { "review": 1 },
       "order": 50
     },
     {
       "id": "opus", "display": "Opus subagent", "platform": "claude", "model": "opus", "selfRepair": true, "family": "claude",
-      "accepts": ["edit", "survey", "design", "review", "factcheck"], "tags": ["write", "build-test", "web", "uiux"], "when": {},
-      "order": 90
+      "accepts": ["edit", "survey", "design", "review", "factcheck"], "tags": ["write", "build-test", "web", "uiux", "deep-audit"], "when": {},
+      "order": 90, "orderByType": { "design": 46 }
     }
   ]
 }

@@ -48,7 +48,22 @@
 4. 整個 Workflow 由各 Phase 選派結果中排序值最大的執行者在同一次派生中依序完成全部 Phase，記為 `Developer 派工：全部 Phase=<執行者>`。理由是同一執行者做完前面的 Phase 後已理解相關程式碼，接著做後面的 Phase 較不易出錯；這個理由只在同一次派生延續脈絡時成立，因此不把 Phase 拆給不同的冷啟動執行者。
 5. 執行者無法完成時依「執行者轉移」處理。轉移後的執行者為冷啟動，以 `developer-collected` 檢查點與已完成 Phase 的成果為輸入，承接剩餘的 Phase。
 
-**執行者轉移**：同一任務有多個符合的執行者時，目前的執行者每發生一次下列情況計為一次未完成：驗收條件未通過、回收退回、審查以未閉合的 `Critical` 或 `Major` 退回、執行者自述無法完成。四種情況合併計次，以同一任務為單位，同一次回收或同一輪審查只計一次；自述無法完成同樣只計一次，不單獨觸發轉移。累計三次未完成時，以 `-Incomplete <執行者 id>:<次數>` 把同一任務內各執行者的未完成次數傳給選派入口，入口略過已達上限者並選出候選清單的下一位。依 `executor-selection` skill「執行者轉移與交接單」整理交接單後轉給下一位，不需使用者拍板，並追加 exceptions「替代方案」。沒有可選的候選且至少一位已達上限時選派入口回傳 `needs-user-decision`，此時停止並回報，由使用者決定；類型宣告 `skippable` 時回傳 `omitted`，依 `executor-selection` skill「狀態處置」不執行該項工作。次數上限寫在登錄表 `maxIncomplete`。同一任務全部執行者（含已轉移走的）的未完成次數由 `scripts/Update-ExecutorIncomplete.ps1` 保存在線層產物，協調者每次計次後以 `-Action Add` 更新，呼叫選派入口前以 `-Action Show` 取得 `-Incomplete` 的值，任務收下後以 `-Action Reset` 重設；用法見 `executor-selection` skill「執行者轉移與交接單」。目的是避免換 Session 或轉移後遺失先前執行者的次數而重選已用盡者。同一執行者不以相同條件反覆重派。執行者自述無法完成只當作一次未完成的回報，不採信其自述的原因。成因是否屬執行環境做不到或執行者缺少該任務所需的硬能力，由協調者依證據判定（原始輸出、錯誤訊息，必要時重現）；判定屬實時不計入未完成次數，依「派工後的殘餘工作」判定順序第 1 項修環境或改派；無法判定或查無證據時，照一般未完成計次。
+**執行者轉移**：同一任務有多個符合的執行者時，目前的執行者每發生一次下列情況計為一次未完成：驗收條件未通過、回收退回、審查以未閉合的 `Critical` 或 `Major` 退回、執行者自述無法完成。四種情況合併計次，以同一任務為單位，同一次回收或同一輪審查只計一次；自述無法完成同樣只計一次，不單獨觸發轉移。累計三次未完成時，以 `-Incomplete <執行者 id>:<次數>` 把同一任務內各執行者的未完成次數傳給選派入口，入口略過已達上限者並選出候選清單的下一位。依 `executor-selection` skill「執行者轉移與交接單」整理交接單後轉給下一位，不需使用者拍板，並追加 exceptions「替代方案」。沒有可選的候選且至少一位已達上限時選派入口回傳 `needs-user-decision`，此時停止並回報，由使用者決定；類型宣告 `skippable`，或任務標籤命中類型的 `skippableWhenTags`（外部審查）時回傳 `omitted`，依 `executor-selection` skill「狀態處置」不執行該項工作。次數上限寫在登錄表 `maxIncomplete`。同一任務全部執行者（含已轉移走的）的未完成次數由 `scripts/Update-ExecutorIncomplete.ps1` 保存在線層產物，協調者每次計次後以 `-Action Add` 更新，呼叫選派入口前以 `-Action Show` 取得 `-Incomplete` 的值，任務收下後以 `-Action Reset` 重設；用法見 `executor-selection` skill「執行者轉移與交接單」。目的是避免換 Session 或轉移後遺失先前執行者的次數而重選已用盡者。同一執行者不以相同條件反覆重派。執行者自述無法完成只當作一次未完成的回報，不採信其自述的原因。成因是否屬執行環境做不到或執行者缺少該任務所需的硬能力，由協調者依證據判定（原始輸出、錯誤訊息，必要時重現）；判定屬實時不計入未完成次數，依「派工後的殘餘工作」判定順序第 1 項修環境或改派；無法判定或查無證據時，照一般未完成計次。
+
+**審查者的未完成**：審查派工是獨立任務，與實作任務分開計次。內部審查的任務識別為 `review-<cycle_id>-deep` 或 `review-<cycle_id>-light`，兩層分開計，使深審的未完成不消耗輕審後備 `opus` 的次數；外部審查為 `review-<cycle_id>`，外部循環的 `cycle_id` 已含 `-ext`。下列情況為審查者計一次未完成。
+
+- 執行紀錄 `result=failed` 且 `failure_reason` 為 `report-missing` 或 `review-report-invalid`，或外部入口以逾時結束（`terminated_by_entry=timeout`）：`-Reason acceptance-failed`。
+- 回收退回，含報告缺節、驗收條件缺判定、引用無法定位，以及報告「審查範圍」未涵蓋派遣檔 `targets` 的某個目標：`-Reason collect-returned`。
+
+下列情況不計入審查者。服務端拒絕（`result=rejected`）依「離線改派」處置。`failure_reason` 為 `source-changed`、`dispatch-changed` 或 `unauthorized`，或回收的 `source_changed=true`、`worktree_inventory` 缺少或 sha 不符，屬呼叫端或環境成因，依 `codex-dispatch` skill `references/run.md` 重跑。報告結論為 `fail`（存在 `Critical` 或 `Major`）時計入實作者，依「執行者轉移」。
+
+計次後以 `-Action Show` 取得 `-Incomplete` 的值重新呼叫選派入口，各層的換人如下。
+
+- 深審：候選只有 `opus`，上限為登錄表 `maxIncomplete`。未達上限時沿用同一份派遣檔重跑；達上限（`needs-user-decision`）或離線（`stopped`）時停止並交使用者決定，不改由 `sonnet` 承接。
+- 輕審：`sonnet` 在 `review` 的上限為 1，未完成 1 次即由選派入口改選 `opus`，同一任務之後的輕審一律為 `opus`。`opus` 也達上限時為 `needs-user-decision`，停止並回報。
+- 外部審查：依 `candidates` 順序換人；全部離線、被健康記錄略過或達上限時為 `omitted`，依 `rules/claude/40-workflow.md`「外部審查條件」略過。
+
+循環結束（共同收斂契約判定順序 1 結束循環，或停止）時，對該循環的審查任務執行 `-Action Reset`。
 
 使用者未明說由哪一端執行時，依上列判定順序處理。
 
@@ -83,7 +98,7 @@ Antigravity 執行者沒有多帳號，判定同樣只依服務端拒絕。`Invo
 Codex 執行者的拒絕依下列步驟處置。
 
 1. 「全數不可用」依入口腳本的回報判定：`Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted`。選派入口已因健康記錄略過 Codex 執行者時，依其選出的執行者處置，不另行派給 Codex 確認。
-2. 全數確認不可用後，依選派入口選出的下一位處置（審查與事實查核由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由同家族執行者審查、由 Claude 執行者承接事實查核，或依 `omitted` 與 `stopped` 的處置略過或停止；經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，`fallback.selection` 是選派入口在該執行者離線下重新選出的執行者，選出外部執行者時依其派工 skill 發動，沒有可用的外部執行者時選出 Claude 執行者，依 `executor-selection` skill「Claude 測試取證者派生契約」以 Claude 端登記的 MCP 承接；不含這兩類操作的測試取證本來就不走外部測試取證執行者，由呼叫端以 `build-test` 標籤選到 Claude 執行者），各狀態的處置見 `executor-selection` skill「狀態處置」。`Invoke-CodexRun.ps1` 已在結果 JSON 的 `fallback.selection` 附上選派入口的輸出，直接採用，不必重新呼叫。`fallback` 為 `null` 時，由主 Agent 把不可用的執行者以 `-Offline` 傳入（多個 id 以逗號連接，例如 `-Offline <執行者 id>,<執行者 id>`）重新呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔判定；帳號重新訂閱或額度提前恢復時，以 `scripts/Clear-CodexAccountHealth.ps1` 清除記錄，用法見 `codex-dispatch` skill `references/run.md`「帳號」。
+2. 全數確認不可用後，依選派入口選出的下一位處置（外部審查由選派入口以 `-Tags external-review` 重新選出的另一位外部審查者承接，沒有可用的外部審查者時為 `omitted`，略過外部審查，不改由 Claude 補審；事實查核由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由 Claude 執行者承接，或依 `stopped` 的處置停止；經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，`fallback.selection` 是選派入口在該執行者離線下重新選出的執行者，選出外部執行者時依其派工 skill 發動，沒有可用的外部執行者時選出 Claude 執行者，依 `executor-selection` skill「Claude 測試取證者派生契約」以 Claude 端登記的 MCP 承接；不含這兩類操作的測試取證本來就不走外部測試取證執行者，由呼叫端以 `build-test` 標籤選到 Claude 執行者），各狀態的處置見 `executor-selection` skill「狀態處置」。`Invoke-CodexRun.ps1` 已在結果 JSON 的 `fallback.selection` 附上選派入口的輸出，直接採用，不必重新呼叫。`fallback` 為 `null` 時，由主 Agent 把不可用的執行者以 `-Offline` 傳入（多個 id 以逗號連接，例如 `-Offline <執行者 id>,<執行者 id>`）重新呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔判定；帳號重新訂閱或額度提前恢復時，以 `scripts/Clear-CodexAccountHealth.ps1` 清除記錄，用法見 `codex-dispatch` skill `references/run.md`「帳號」。
 3. 依選派結果改由其他執行者承接，是登錄表比對的正常結果，不追加 exceptions；在報告或回報中註明實際執行者與原應承接者。主 Agent 不自行頂替，硬能力（影像產生）沒有替代者時停止並回報使用者。登入測試只在該契約的登入測試邊界內由 Claude 承接，超出邊界時停止並回報使用者。
 
 ### 事實查核

@@ -118,7 +118,7 @@ function New-FixtureRegistry {
 
     $registry = [pscustomobject]@{
         schema          = 'ai-agents.executor-registry.v1'
-        tags            = [pscustomobject]@{ hard = @('write', 'run', 'net', 'gui'); constraint = @('family') }
+        tags            = [pscustomobject]@{ hard = @('write', 'run', 'net', 'gui') }
         flags           = @('E', 'T')
         codexEfforts    = @('low', 'medium', 'high')
         agyEfforts      = @('low', 'medium', 'high', 'xhigh')
@@ -127,9 +127,9 @@ function New-FixtureRegistry {
         types           = [pscustomobject]@{
             edit  = [pscustomobject]@{ requiredFlags = @('E', 'T'); impliedTags = @('write'); forbiddenTags = @() }
             look  = [pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @('write') }
-            check = [pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @('write'); preferred = @('family') }
+            check = [pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @('write') }
             probe = [pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @('write'); preferred = @('net', 'gui') }
-            ask   = [pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @('write'); preferred = @('family') }
+            ask   = [pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @('write') }
         }
         executors       = @(
             [pscustomobject]@{ id = 'alpha'; display = 'Alpha'; platform = 'claude'; model = 'm-alpha'; selfRepair = $false; family = 'claude'; accepts = @('edit'); tags = @('write', 'run'); when = [pscustomobject]@{ E = $true; T = $false }; order = 10 }
@@ -269,7 +269,7 @@ try {
         $text -notmatch 'CodexProfileNames' -and $text -notmatch "'review', 'test', 'factcheck'"
     }
     Test-Case S08 {
-        # -ImplementerFamily 的合法值取自登錄表執行者的 family，腳本內不寫死家族名稱。
+        # 腳本內不寫死家族名稱（家族只是登錄表的說明欄位）。
         $text -cnotmatch "-c(ne|eq) '(claude|codex|gemini)'" -and $text -cnotmatch 'claude 或 codex'
     }
 
@@ -278,17 +278,17 @@ try {
     $registryRaw = Get-Content -LiteralPath $registryPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Test-Case D01 {
         $d = $describe.Json
-        $describe.ExitCode -eq 0 -and @($d.tags.hard).Count -eq 7 -and (@($d.tags.hard) -contains 'uiux') -and @($d.tags.constraint).Count -eq 1 -and (@($d.tags.hard).Count + @($d.tags.constraint).Count) -le 9 -and
+        $describe.ExitCode -eq 0 -and @($d.tags.hard).Count -eq 9 -and (@($d.tags.hard) -contains 'uiux') -and (@($d.tags.hard) -contains 'external-review') -and (@($d.tags.hard) -contains 'deep-audit') -and $null -eq $d.tags.PSObject.Properties['constraint'] -and
         @($d.executors).Count -eq @($registryRaw.executors).Count -and @($d.types).Count -eq @($registryRaw.types.PSObject.Properties).Count -and (@($d.flags) -join ',') -eq 'E,T'
     }
     Test-Case D02 {
         $edit = @($describe.Json.types | Where-Object { $_.name -eq 'edit' })[0]
         $review = @($describe.Json.types | Where-Object { $_.name -eq 'review' })[0]
-        (@($edit.requiredFlags) -join ',') -eq 'E,T' -and (@($review.requiredFlags) -join ',') -eq '' -and (@($review.preferred) -join ',') -eq 'family' -and @($edit.preferred).Count -eq 0 -and
+        (@($edit.requiredFlags) -join ',') -eq 'E,T' -and (@($review.requiredFlags) -join ',') -eq '' -and @($review.preferred).Count -eq 0 -and (@($review.skippableWhenTags) -join ',') -ceq 'external-review' -and @($edit.preferred).Count -eq 0 -and @($edit.skippableWhenTags).Count -eq 0 -and
         $null -eq $review.PSObject.Properties['crossFamily'] -and $null -eq $review.PSObject.Properties['degradable']
     }
     Test-Case D04 {
-        # 顧問類型已移除：-Describe 不列 advise，也沒有任何類型宣告 skippable。
+        # 顧問類型已移除：-Describe 不列 advise，也沒有任何類型宣告 skippable（review 只在帶 external-review 標籤時可略過，見 skippableWhenTags）。
         @($describe.Json.types | Where-Object { $_.name -eq 'advise' }).Count -eq 0 -and @($describe.Json.types | Where-Object { $_.skippable -eq $true }).Count -eq 0 -and $describe.Json.maxIncomplete -eq $registryRaw.maxIncomplete
     }
     Test-Case D05 {
@@ -319,7 +319,7 @@ try {
         # design 類型：不要求旗標、禁用 write、沒有優先條件、不可略過；受理者依排序為 agy-design、sonnet、opus（agy-design 只在帶 uiux 標籤時入選）。
         $design = @($describe.Json.types | Where-Object { $_.name -eq 'design' })[0]
         $acceptors = @($describe.Json.executors | Where-Object { @($_.accepts) -contains 'design' } | ForEach-Object { $_.id })
-        $null -ne $design -and @($design.requiredFlags).Count -eq 0 -and (@($design.forbiddenTags) -join ',') -eq 'write,browse,desktop-control' -and @($design.preferred).Count -eq 0 -and $design.skippable -eq $false -and
+        $null -ne $design -and @($design.requiredFlags).Count -eq 0 -and (@($design.forbiddenTags) -join ',') -eq 'write,browse,desktop-control,external-review,deep-audit' -and @($design.preferred).Count -eq 0 -and $design.skippable -eq $false -and
         ($acceptors -join ',') -ceq 'agy-design,sonnet,opus'
     }
     Test-Case D08 {
@@ -351,13 +351,13 @@ try {
     Test-Case P09 { Assert-Selected '-Type test -Tags desktop-control' 'codex-test' }
     Test-Case P10 { Assert-Selected '-Type generate' 'codex-factcheck' }
     Test-Case P11 { Assert-Selected '-Type factcheck' 'codex-factcheck' }
-    Test-Case P12 { Assert-Selected '-Type review -ImplementerFamily claude' 'codex-review' }
+    Test-Case P12 { Assert-Selected '-Type review -Tags external-review' 'codex-review' }
     Test-Case P14 {
         # advise 類型已移除：以 SelectorTypeInvalid、結束碼 2 拒絕，訊息中的 advise 只出現在被拒絕的輸入，可用類型清單不含它。
-        $r = Invoke-Selector -Arguments (Split-Args '-Type advise -ImplementerFamily claude')
+        $r = Invoke-Selector -Arguments (Split-Args '-Type advise')
         $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorTypeInvalid') -and [string]::IsNullOrWhiteSpace($r.StdOut) -and @($r.StdErr -split 'advise').Count -eq 2
     }
-    Test-Case P16 { Assert-Selected '-Type review -ImplementerFamily codex' 'sonnet' }
+    Test-Case P16 { Assert-Selected '-Type review' 'sonnet' }
     Test-Case P17 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type generate')
         (@($r.Json.labels.tags) -join ',') -eq 'image-gen' -and $r.Json.executor.profile -eq 'factcheck' -and $r.Json.executor.platform -eq 'codex' -and $null -eq $r.Json.executor.PSObject.Properties['model']
@@ -394,12 +394,12 @@ try {
 
     Test-Case P21E {
         # 判定順序：skippable 類型在線時選出執行者；候選因未完成次數達上限而用盡時是 omitted。
-        # 非 skippable 類型（review）同樣情況維持 needs-user-decision。
+        # 非 skippable 類型（review，不帶 external-review 標籤）同樣情況維持 needs-user-decision。
         $path = New-RegistryCopy 'skippable-exhausted' { param($r) $r.types.generate | Add-Member -NotePropertyName skippable -NotePropertyValue $true }
         $online = Invoke-Selector -Arguments (Split-Args '-Type generate') -Registry $path
         $exhausted = Invoke-Selector -Arguments ((Split-Args '-Type generate') + @('-Incomplete', ('codex-factcheck:' + $registryRaw.maxIncomplete))) -Registry $path
-        $reviewLimit = ('codex-review:{0},sonnet:{0},opus:{0}' -f $registryRaw.maxIncomplete)
-        $reviewExhausted = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-Incomplete', $reviewLimit))
+        $reviewLimit = ('sonnet:{0},opus:{0}' -f $registryRaw.maxIncomplete)
+        $reviewExhausted = Invoke-Selector -Arguments ((Split-Args '-Type review') + @('-Incomplete', $reviewLimit))
         $online.ExitCode -eq 0 -and $online.Json.status -eq 'selected' -and $exhausted.ExitCode -eq 21 -and $exhausted.Json.status -eq 'omitted' -and $exhausted.Json.reason -eq 'all-candidates-exhausted' -and
         $reviewExhausted.ExitCode -eq 10 -and $reviewExhausted.Json.status -eq 'needs-user-decision'
     }
@@ -441,19 +441,19 @@ try {
         $r.ExitCode -eq 22 -and $r.Json.reason -eq 'no-eligible-executor'
     }
     Test-Case P28 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
-        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'codex-review' -and @($r.Json.considered).Count -eq @($registryRaw.executors).Count -and @($r.Json.considered | Where-Object { $_.id -eq 'codex-deep-review' }).Count -eq 0
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review')
+        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'sonnet' -and @($r.Json.considered).Count -eq @($registryRaw.executors).Count -and @($r.Json.considered | Where-Object { $_.id -eq 'codex-deep-review' }).Count -eq 0
     }
     Test-Case P29 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type design')
         $reasons = @{}
         foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
-        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -ceq 'sonnet' -and -not [string]::IsNullOrWhiteSpace($r.Json.executor.model) -and
-        (@($r.Json.candidates) -join ',') -ceq 'sonnet,opus' -and $reasons['haiku'] -ceq 'type-not-accepted' -and $reasons['codex-review'] -ceq 'type-not-accepted'
+        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -ceq 'opus' -and -not [string]::IsNullOrWhiteSpace($r.Json.executor.model) -and
+        (@($r.Json.candidates) -join ',') -ceq 'opus,sonnet' -and $reasons['haiku'] -ceq 'type-not-accepted' -and $reasons['codex-review'] -ceq 'type-not-accepted'
     }
     Test-Case P30 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type design -Offline sonnet')
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'opus' -and (@($r.Json.skipped | ForEach-Object { $_.id + ':' + $_.reason }) -join ',') -ceq 'sonnet:offline'
+        $r = Invoke-Selector -Arguments (Split-Args '-Type design -Offline opus')
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'sonnet' -and (@($r.Json.skipped | ForEach-Object { $_.id + ':' + $_.reason }) -join ',') -ceq 'opus:offline'
     }
     Test-Case P31 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type design -Offline sonnet,opus')
@@ -464,7 +464,7 @@ try {
         $haiku = Invoke-Selector -Arguments (Split-Args '-Type edit -E true -T false')
         $sonnetEdit = Invoke-Selector -Arguments (Split-Args '-Type edit -E true -T true')
         $survey = Invoke-Selector -Arguments (Split-Args '-Type survey')
-        $codex = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
+        $codex = Invoke-Selector -Arguments (Split-Args '-Type review -Tags external-review')
         $haiku.Json.executor.selfRepair -eq $false -and $sonnetEdit.Json.executor.selfRepair -eq $true -and $survey.Json.executor.selfRepair -eq $true -and
         $codex.Json.executor.id -ceq 'codex-review' -and $null -eq $codex.Json.executor.PSObject.Properties['selfRepair']
     }
@@ -473,7 +473,7 @@ try {
     $generalCases = @(
         '-Type edit -E true -T false', '-Type edit -E true -T true', '-Type edit -E false -T false', '-Type edit -E false -T true',
         '-Type survey', '-Type design', '-Type test', '-Type generate', '-Type factcheck',
-        '-Type review -ImplementerFamily claude', '-Type review -ImplementerFamily codex'
+        '-Type review', '-Type review -Tags deep-audit', '-Type review -Tags external-review'
     )
     Test-Case O01 {
         foreach ($case in $generalCases) {
@@ -487,9 +487,11 @@ try {
         foreach ($case in $generalCases) {
             $first = Invoke-Selector -Arguments (Split-Args $case)
             $r = Invoke-Selector -Arguments ((Split-Args $case) + @('-Offline', (@($first.Json.candidates) -join ',')))
-            # 類型宣告 skippable 者回報 omitted（結束碼 21），其餘回報 stopped（結束碼 22）
+            # 類型宣告 skippable，或任務標籤命中類型的 skippableWhenTags 者回報 omitted（結束碼 21），其餘回報 stopped（結束碼 22）
             $typeName = ([regex]::Match($case, '-Type (\S+)')).Groups[1].Value
-            $skippable = $null -ne $registryRaw.types.$typeName.PSObject.Properties['skippable'] -and $registryRaw.types.$typeName.skippable -eq $true
+            $caseTags = @(([regex]::Match($case, '-Tags (\S+)')).Groups[1].Value -split ',' | Where-Object { $_ -ne '' })
+            $whenTags = @(); if ($null -ne $registryRaw.types.$typeName.PSObject.Properties['skippableWhenTags']) { $whenTags = @($registryRaw.types.$typeName.skippableWhenTags) }
+            $skippable = ($null -ne $registryRaw.types.$typeName.PSObject.Properties['skippable'] -and $registryRaw.types.$typeName.skippable -eq $true) -or @($caseTags | Where-Object { $whenTags -contains $_ }).Count -gt 0
             $expectedStatus = if ($skippable) { 'omitted' } else { 'stopped' }
             $expectedExit = if ($skippable) { 21 } else { 22 }
             if ($r.ExitCode -ne $expectedExit -or $r.Json.status -ne $expectedStatus -or $r.Json.reason -ne 'offline' -or $null -ne $r.Json.executor) { throw "候選全部離線後仍有執行者：$case" }
@@ -503,14 +505,18 @@ try {
     Test-Case V03 { Assert-Rejected '-Type edit -T false' 'SelectorFlagMissing' }
     Test-Case V04 { Assert-Rejected '-Type edit -E true' 'SelectorFlagMissing' }
     Test-Case V05 { Assert-Rejected '-Type survey -E true' 'SelectorFlagNotAllowed' }
-    Test-Case V06 { Assert-Rejected '-Type review -T false -ImplementerFamily claude' 'SelectorFlagNotAllowed' }
+    Test-Case V06 { Assert-Rejected '-Type review -T false' 'SelectorFlagNotAllowed' }
     Test-Case V08 { Assert-Rejected '-Type edit -E maybe -T false' 'SelectorFlagMissing' }
     Test-Case V09 { Assert-Rejected '-Type survey -Tags telepathy' 'SelectorTagInvalid' }
     Test-Case V10 { Assert-Rejected '-Type survey -Tags family' 'SelectorTagInvalid' }
     Test-Case V11 { Assert-Rejected '-Type survey -Tags write' 'SelectorTagNotAllowed' }
-    Test-Case V12 { Assert-Rejected '-Type review -Tags write -ImplementerFamily claude' 'SelectorTagNotAllowed' }
-    Test-Case V13 { Assert-Rejected '-Type review' 'SelectorFamilyRequired' }
-    Test-Case V14 { Assert-Rejected '-Type review -ImplementerFamily nonexistent-family' 'SelectorFamilyRequired' }
+    Test-Case V12 { Assert-Rejected '-Type review -Tags write' 'SelectorTagNotAllowed' }
+    Test-Case V13 {
+        # -ImplementerFamily 已移除：任何值都以 SelectorFlagRemoved、結束碼 2 拒絕，訊息說明審查改為內部兩層。
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
+        $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorFlagRemoved') -and $r.StdErr.Contains('ImplementerFamily') -and [string]::IsNullOrWhiteSpace($r.StdOut)
+    }
+    Test-Case V14 { Assert-Rejected '-Type review -ImplementerFamily nonexistent-family' 'SelectorFlagRemoved' }
     Test-Case V15 { Assert-Rejected '-Type survey -Offline ghost' 'SelectorExecutorUnknown' }
     Test-Case V16 { Assert-Rejected '-Type survey -EscalateFrom ghost' 'SelectorFlagRemoved' }
     Test-Case V17 { Assert-Rejected '-Type edit -E true -T false -Offline sonnet,ghost' 'SelectorExecutorUnknown' }
@@ -520,7 +526,10 @@ try {
         $r = Invoke-Selector -Arguments (Split-Args '-Type test -Offline codex-test codex-review')
         $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorParameterBinding') -and $r.StdErr.Contains('-Offline codex-test,codex-review') -and $r.StdErr -notmatch 'SelectorFlagNotAllowed' -and $r.StdErr -notmatch '旗標 E' -and [string]::IsNullOrWhiteSpace($r.StdOut)
     }
-    Test-Case V20 { Assert-Rejected '-Type review' 'SelectorFamilyRequired' }
+    Test-Case V20 {
+        # review 不再要求實作者家族：不帶 -ImplementerFamily 直接選出輕審的 sonnet。
+        Assert-Selected '-Type review' 'sonnet'
+    }
     Test-Case V21 {
         # 逗號連接的多值仍正常綁定，多個 -Tags 位置參數同樣回報參數綁定錯誤。
         $ok = Invoke-Selector -Arguments (Split-Args '-Type test -Tags browse,desktop-control')
@@ -528,16 +537,17 @@ try {
         $ok.ExitCode -eq 0 -and $bad.ExitCode -eq 2 -and $bad.StdErr.StartsWith('SelectorParameterBinding')
     }
 
-    Test-Case V22 { Assert-Rejected '-Type review -Deep true -ImplementerFamily claude' 'SelectorFlagRemoved' }
-    Test-Case V23 { Assert-Rejected '-Type review -Deep false -ImplementerFamily claude' 'SelectorFlagRemoved' }
+    Test-Case V22 { Assert-Rejected '-Type review -Deep true' 'SelectorFlagRemoved' }
+    Test-Case V23 { Assert-Rejected '-Type review -Deep false' 'SelectorFlagRemoved' }
     Test-Case V24 { Assert-Rejected '-Type edit -E true -T false -Deep true' 'SelectorFlagRemoved' }
     Test-Case V25 { Assert-Rejected '-Type design -Tags write' 'SelectorTagNotAllowed' }
     Test-Case V26 { Assert-Rejected '-Type design -E true' 'SelectorFlagNotAllowed' }
 
     # 離線改派
     Test-Case F01 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude -Offline codex-review')
-        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'sonnet' -and (@($r.Json.unmetPreferences) -join ',') -eq 'family' -and $null -eq $r.Json.PSObject.Properties['degradations']
+        # 輕審的 sonnet 離線時由 opus 承接，沒有未滿足的優先條件。
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review -Offline sonnet')
+        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'opus' -and @($r.Json.unmetPreferences).Count -eq 0 -and $null -eq $r.Json.PSObject.Properties['degradations']
     }
     Test-Case F03 {
         foreach ($case in @('-Type test -Tags browse', '-Type test -Tags desktop-control')) {
@@ -557,7 +567,7 @@ try {
         $test = Invoke-Selector -Arguments ((Split-Args '-Type test -Tags browse') + @('-Offline', $allCodex))
         $generate = Invoke-Selector -Arguments ((Split-Args '-Type generate') + @('-Offline', $allCodex))
         $factcheck = Invoke-Selector -Arguments ((Split-Args '-Type factcheck') + @('-Offline', $allCodex))
-        $review = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-Offline', $allCodex))
+        $review = Invoke-Selector -Arguments ((Split-Args '-Type review') + @('-Offline', $allCodex))
         $test.ExitCode -eq 0 -and $test.Json.status -eq 'selected' -and $test.Json.executor.id -ceq 'sonnet' -and
         $generate.ExitCode -eq 22 -and $generate.Json.status -eq 'stopped' -and
         $factcheck.ExitCode -eq 0 -and $factcheck.Json.executor.id -eq 'sonnet' -and @($factcheck.Json.unmetPreferences).Count -eq 0 -and
@@ -583,16 +593,16 @@ try {
     }
     Test-Case F09 {
         # 前兩位候選離線時由候選清單的下一位承接；候選全部離線才停止。
-        $first = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
+        $first = Invoke-Selector -Arguments (Split-Args '-Type edit -E true -T false')
         $candidates = @($first.Json.candidates)
-        $r = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-Offline', (@($candidates[0], $candidates[1]) -join ',')))
+        $r = Invoke-Selector -Arguments ((Split-Args '-Type edit -E true -T false') + @('-Offline', (@($candidates[0], $candidates[1]) -join ',')))
         $candidates.Count -ge 3 -and $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq $candidates[2] -and @($r.Json.skipped).Count -eq 2
     }
     Test-Case F10 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude -Offline codex-review')
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review -Offline sonnet')
         $reasons = @{}
         foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
-        $reasons['codex-review'] -eq 'offline' -and $reasons['sonnet'] -eq 'selected' -and $reasons['codex-factcheck'] -eq 'type-not-accepted'
+        $reasons['sonnet'] -eq 'offline' -and $reasons['opus'] -eq 'selected' -and $reasons['codex-review'] -eq 'tag-required:external-review' -and $reasons['codex-factcheck'] -eq 'type-not-accepted'
     }
 
     Test-Case F11 {
@@ -649,75 +659,49 @@ try {
         $r.ExitCode -eq 22 -and $r.Json.status -eq 'stopped' -and $r.Json.reason -eq 'no-eligible-executor' -and @($r.Json.candidates).Count -eq 0
     }
     Test-Case M08 {
-        # 跨家族是優先條件：Codex 可用時選 Codex，實作者為 codex 時同家族的 bravo 排到最後。
-        $claude = Invoke-Fixture '-Type check -ImplementerFamily claude' $fixture
-        $codex = Invoke-Fixture '-Type check -ImplementerFamily codex' $fixture
-        $claude.Json.executor.id -eq 'bravo' -and @($claude.Json.unmetPreferences).Count -eq 0 -and (@($claude.Json.candidates) -join ',') -eq 'bravo,charlie,delta' -and
-        $codex.Json.executor.id -eq 'charlie' -and (@($codex.Json.candidates) -join ',') -eq 'charlie,delta,bravo'
+        # 實作者家族不參與選派：check 沒有優先條件，候選只依排序值，Codex 的 bravo 排在最前。
+        $r = Invoke-Fixture '-Type check' $fixture
+        $r.Json.executor.id -eq 'bravo' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -eq 'bravo,charlie,delta' -and (@($r.Json.labels.PSObject.Properties.Name | Where-Object { $_ -like '*amily*' }).Count -eq 0)
     }
     Test-Case M09 {
         Assert-Rejected '-Type look -Prefer telepathy' 'SelectorPreferInvalid' 2 $fixture
     }
     Test-Case M11 {
-        # 任務自行宣告 family 優先條件時同樣必須提供實作者家族。
-        (Assert-Rejected '-Type look -Prefer family' 'SelectorFamilyRequired' 2 $fixture) -and (Invoke-Fixture '-Type look -Prefer family -ImplementerFamily claude' $fixture).ExitCode -eq 0
-    }
-    # FM 系列：-ImplementerFamily 的合法值是登錄表執行者 family 的集合，新增家族只改登錄表。
-    # 虛構家族 zeta 的審查者 zulu 是 platform 為 claude 的節點（登錄表對非 antigravity 平台只要求 family 非空）。
-    $zetaRegistry = New-FixtureRegistry 'fm-zeta' {
-        param($r)
-        $r.executors = @($r.executors) + @([pscustomobject]@{ id = 'zulu'; display = 'Zulu'; platform = 'claude'; model = 'm-zulu'; selfRepair = $true; family = 'zeta'; accepts = @('check'); tags = @(); when = [pscustomobject]@{}; order = 99 })
+        # family 不再是優先條件：-Prefer family 與 -ImplementerFamily 都被拒絕。
+        (Assert-Rejected '-Type look -Prefer family' 'SelectorPreferInvalid' 2 $fixture) -and (Assert-Rejected '-Type look -ImplementerFamily claude' 'SelectorFlagRemoved' 2 $fixture)
     }
     Test-Case FM01 {
-        # zulu 的排序值最大仍先於 charlie 與 delta：由 family 優先條件選出，不是由排序值選出。
-        $r = Invoke-Fixture '-Type check -ImplementerFamily claude -Offline bravo' $zetaRegistry
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'zulu' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'bravo,zulu,charlie,delta'
-    }
-    Test-Case FM02 {
-        # 以虛構家族作為實作者被接受，家族標籤原樣輸出。
-        $r = Invoke-Fixture '-Type check -ImplementerFamily zeta' $zetaRegistry
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'bravo' -and (@($r.Json.candidates) -join ',') -ceq 'bravo,charlie,delta,zulu' -and $r.Json.labels.implementerFamily -ceq 'zeta'
-    }
-    Test-Case FM03 {
-        # 登錄表沒有的家族被拒，訊息列出登錄表目前的家族。
-        $r = Invoke-Fixture '-Type check -ImplementerFamily nofamily' $zetaRegistry
-        $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorFamilyRequired') -and [string]::IsNullOrWhiteSpace($r.StdOut) -and
-        $r.StdErr.Contains('zeta') -and $r.StdErr.Contains('claude') -and $r.StdErr.Contains('codex')
-    }
-    Test-Case FM04 {
-        # 同一個名稱在沒有該節點的登錄表被拒。
-        Assert-Rejected '-Type check -ImplementerFamily zeta' 'SelectorFamilyRequired' 2 $fixture
-    }
-    Test-Case FM05 {
-        # 家族集合隨登錄表縮減：移除全部 codex 家族節點後 codex 被拒，claude 仍被接受。
-        $noCodex = New-FixtureRegistry 'fm-no-codex' { param($r) $r.executors = @($r.executors | Where-Object { $_.id -cne 'bravo' -and $_.id -cne 'foxtrot' }) }
-        $rejected = Assert-Rejected '-Type check -ImplementerFamily codex' 'SelectorFamilyRequired' 2 $noCodex
-        $accepted = Invoke-Fixture '-Type check -ImplementerFamily claude' $noCodex
-        $rejected -and $accepted.ExitCode -eq 0 -and $accepted.Json.executor.id -ceq 'charlie' -and (@($accepted.Json.unmetPreferences) -join ',') -ceq 'family'
+        # 登錄表的 family 只是說明欄位，不參與選派：虛構家族的執行者依排序值排序，與實作者家族無關。
+        $zetaRegistry = New-FixtureRegistry 'fm-zeta' {
+            param($r)
+            $r.executors = @($r.executors) + @([pscustomobject]@{ id = 'zulu'; display = 'Zulu'; platform = 'claude'; model = 'm-zulu'; selfRepair = $true; family = 'zeta'; accepts = @('check'); tags = @(); when = [pscustomobject]@{}; order = 99 })
+        }
+        $r = Invoke-Fixture '-Type check -Offline bravo' $zetaRegistry
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'charlie' -and (@($r.Json.candidates) -join ',') -ceq 'bravo,charlie,delta,zulu'
     }
 
     # 不可用時的選派
     Test-Case U01 {
         # 首選不可用時選出下一位，狀態仍是 selected、結束碼 0，並標出未滿足的優先條件與被略過者。
-        $r = Invoke-Fixture '-Type check -ImplementerFamily claude -Offline bravo' $fixture
-        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'charlie' -and (@($r.Json.unmetPreferences) -join ',') -eq 'family' -and
+        $r = Invoke-Fixture '-Type check -Offline bravo' $fixture
+        $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'charlie' -and @($r.Json.unmetPreferences).Count -eq 0 -and
         $r.Json.requiresUserDecision -eq $false -and $null -eq $r.Json.PSObject.Properties['degradations'] -and
-        $r.Json.dispatchLine -ceq '[派工] 交給 Charlie：check；找不到不同模型家族的執行者，改由同家族審查；已略過 bravo（離線）'
+        $r.Json.dispatchLine -ceq '[派工] 交給 Charlie：check；已略過 bravo（離線）'
     }
     Test-Case U02 {
         # 選派入口不保存不可用狀態：下一次不帶 -Offline 的呼叫仍先選首選。
-        $null = Invoke-Fixture '-Type check -ImplementerFamily claude -Offline bravo' $fixture
-        $r = Invoke-Fixture '-Type check -ImplementerFamily claude' $fixture
+        $null = Invoke-Fixture '-Type check -Offline bravo' $fixture
+        $r = Invoke-Fixture '-Type check' $fixture
         $r.Json.executor.id -eq 'bravo' -and @($r.Json.skipped).Count -eq 0 -and $r.Json.dispatchLine -ceq '[派工] 交給 Bravo：check'
     }
     Test-Case U03 {
-        $r = Invoke-Fixture '-Type check -ImplementerFamily claude -Offline bravo,charlie,delta' $fixture
+        $r = Invoke-Fixture '-Type check -Offline bravo,charlie,delta' $fixture
         $r.ExitCode -eq 22 -and $r.Json.status -eq 'stopped' -and $r.Json.reason -eq 'offline' -and $null -eq $r.Json.executor -and $r.Json.requiresUserDecision -eq $false -and
         $r.Json.dispatchLine -ceq '[派工] 停止，沒有可用的執行者：check；已略過 bravo（離線）、charlie（離線）、delta（離線）'
     }
     Test-Case U05 {
         # 輸出不再有 degraded 狀態、降級字樣與已移除的欄位。
-        $r = Invoke-Fixture '-Type check -ImplementerFamily claude -Offline bravo' $fixture
+        $r = Invoke-Fixture '-Type check -Offline bravo' $fixture
         $r.StdOut -notmatch 'degrad' -and $r.Json.dispatchLine -notmatch '降級' -and $null -eq $r.Json.labels.PSObject.Properties['escalateFrom']
     }
 
@@ -761,9 +745,9 @@ try {
         (Invoke-Fixture '-Type edit -E true -T false -Incomplete alpha:2' $two).Json.executor.id -eq 'charlie' -and (Invoke-Fixture '-Type edit -E true -T false -Incomplete alpha:1' $two).Json.executor.id -eq 'alpha'
     }
     Test-Case I08 {
-        # 審查者換人：首選達上限後由同家族的下一位承接。
-        $r = Invoke-Fixture '-Type check -ImplementerFamily claude -Incomplete bravo:3' $fixture
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -eq 'charlie' -and (@($r.Json.unmetPreferences) -join ',') -eq 'family'
+        # 首選達上限後由候選清單的下一位承接。
+        $r = Invoke-Fixture '-Type check -Incomplete bravo:3' $fixture
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -eq 'charlie' -and @($r.Json.unmetPreferences).Count -eq 0
     }
     Test-Case I09 { Assert-Rejected '-Type look -Incomplete charlie' 'SelectorIncompleteInvalid' 2 $fixture }
     Test-Case I10 { Assert-Rejected '-Type look -Incomplete charlie:x' 'SelectorIncompleteInvalid' 2 $fixture }
@@ -811,11 +795,11 @@ try {
     }
     Test-Case B03 {
         # 空陣列與省略都合法：preferred 為空陣列的類型沒有優先條件，fallbackModels 為空陣列的執行者沒有備援 model。
-        $path = New-FixtureRegistry 'empty-arrays' { param($r) $r.types.check.preferred = @(); $r.executors[1].profileSettings.fallbackModels = @() }
+        $path = New-FixtureRegistry 'empty-arrays' { param($r) $r.types.probe.preferred = @(); $r.executors[1].profileSettings.fallbackModels = @() }
         $describe = Invoke-Selector -Arguments @('-Describe') -Registry $path
-        $check = @($describe.Json.types | Where-Object { $_.name -eq 'check' })[0]
+        $check = @($describe.Json.types | Where-Object { $_.name -eq 'probe' })[0]
         $bravo = @($describe.Json.executors | Where-Object { $_.id -eq 'bravo' })[0]
-        $describe.ExitCode -eq 0 -and @($check.preferred).Count -eq 0 -and @($bravo.profileSettings.fallbackModels).Count -eq 0 -and (Invoke-Fixture '-Type check' $path).ExitCode -eq 0
+        $describe.ExitCode -eq 0 -and @($check.preferred).Count -eq 0 -and @($bravo.profileSettings.fallbackModels).Count -eq 0 -and (Invoke-Fixture '-Type probe' $path).ExitCode -eq 0
     }
     Test-Case B02 {
         $invalid = [ordered]@{
@@ -827,7 +811,20 @@ try {
             'max-int64'           = { param($r) $r.maxIncomplete = 4294967296 }
             'max-string'          = { param($r) $r.maxIncomplete = '3' }
             'max-fraction'        = { param($r) $r.maxIncomplete = 2.5 }
-            'preferred-scalar'    = { param($r) $r.types.check.preferred = 'family' }
+            'preferred-scalar'    = { param($r) $r.types.probe.preferred = 'net' }
+            'preferred-family'    = { param($r) $r.types.probe.preferred = @('family') }
+            'constraint-present'  = { param($r) $r.tags | Add-Member -NotePropertyName constraint -NotePropertyValue @('family') }
+            'tags-over-nine'      = { param($r) $r.tags.hard = @('write', 'run', 'net', 'gui', 't5', 't6', 't7', 't8', 't9', 't10') }
+            'when-tags-scalar'    = { param($r) $r.types.look | Add-Member -NotePropertyName skippableWhenTags -NotePropertyValue 'net' }
+            'when-tags-unknown'   = { param($r) $r.types.look | Add-Member -NotePropertyName skippableWhenTags -NotePropertyValue @('telepathy') }
+            'when-tags-dup'       = { param($r) $r.types.look | Add-Member -NotePropertyName skippableWhenTags -NotePropertyValue @('net', 'net') }
+            'when-tags-nonstring' = { param($r) $r.types.look | Add-Member -NotePropertyName skippableWhenTags -NotePropertyValue @(1) }
+            'by-type-scalar'      = { param($r) $r.executors[0] | Add-Member -NotePropertyName maxIncompleteByType -NotePropertyValue 1 }
+            'by-type-key'         = { param($r) $r.executors[0] | Add-Member -NotePropertyName maxIncompleteByType -NotePropertyValue ([pscustomobject]@{ look = 1 }) }
+            'by-type-zero'        = { param($r) $r.executors[0] | Add-Member -NotePropertyName maxIncompleteByType -NotePropertyValue ([pscustomobject]@{ edit = 0 }) }
+            'by-type-over'        = { param($r) $r.executors[0] | Add-Member -NotePropertyName maxIncompleteByType -NotePropertyValue ([pscustomobject]@{ edit = 1000 }) }
+            'by-type-text'        = { param($r) $r.executors[0] | Add-Member -NotePropertyName maxIncompleteByType -NotePropertyValue ([pscustomobject]@{ edit = '1' }) }
+            'by-type-fraction'    = { param($r) $r.executors[0] | Add-Member -NotePropertyName maxIncompleteByType -NotePropertyValue ([pscustomobject]@{ edit = 1.5 }) }
             'fallback-scalar'     = { param($r) $r.executors[1].profileSettings.fallbackModels = 'mid' }
             'max-missing'         = { param($r) $r.PSObject.Properties.Remove('maxIncomplete') }
             'preferred-unknown'   = { param($r) $r.types.look | Add-Member -NotePropertyName preferred -NotePropertyValue @('telepathy') }
@@ -998,7 +995,7 @@ try {
 
     # 決定性
     Test-Case X01 {
-        foreach ($case in @('-Type edit -E true -T false -Label 範例', '-Type review -ImplementerFamily claude -Offline codex-review', '-Type factcheck', '-Type test -Tags browse -Offline codex-test', '-Type edit -E true -T false -EscalateFrom haiku')) {
+        foreach ($case in @('-Type edit -E true -T false -Label 範例', '-Type review -Offline sonnet', '-Type factcheck', '-Type test -Tags browse -Offline codex-test', '-Type edit -E true -T false -EscalateFrom haiku')) {
             # 現在時間是輸入之一：固定 -NowUtc 後兩次輸出才會相同。
             $first = Invoke-Selector -Arguments ((Split-Args $case) + @('-NowUtc', '2026-12-04T00:00:00Z'))
             $second = Invoke-Selector -Arguments ((Split-Args $case) + @('-NowUtc', '2026-12-04T00:00:00Z'))
@@ -1028,12 +1025,13 @@ try {
         $r.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：P3 重構，改檔，範圍需自行探索、需要建置測試'
     }
     Test-Case L03 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review -Tags external-review')
         $r.Json.dispatchLine -ceq '[派工] 交給 Codex review：審查' -and $r.Json.dispatchLine -notmatch ' E=| T='
     }
     Test-Case L04 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude -Offline codex-review')
-        $r.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：審查；找不到不同模型家族的執行者，改由同家族審查；已略過 codex-review（離線）'
+        # 輕審的 sonnet 離線：直接由 opus 承接，判定行不再有家族相關說明。
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review -Offline sonnet')
+        $r.Json.dispatchLine -ceq '[派工] 交給 Opus subagent：審查；已略過 sonnet（離線）'
     }
     Test-Case L07 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type generate -Offline codex-factcheck')
@@ -1054,16 +1052,16 @@ try {
     }
     Test-Case L12 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type design')
-        $r.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：設計起草'
+        $r.Json.dispatchLine -ceq '[派工] 交給 Opus subagent：設計起草'
     }
     Test-Case L13 {
         $r = Invoke-Selector -Arguments @('-Type', 'design', '-Label', 'P1 起草')
-        $r.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：P1 起草，設計起草'
+        $r.Json.dispatchLine -ceq '[派工] 交給 Opus subagent：P1 起草，設計起草'
     }
 
     # 登錄表 entry 欄位（審查、事實校閱、影像產生切到新入口，測試取證維持現行入口）
     Test-Case EN01 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review -Tags external-review')
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and $r.Json.executor.entry -ceq 'scripts/Invoke-CodexRun.ps1' -and $r.Json.executor.profile -ceq 'review'
     }
     Test-Case EN02 {
@@ -1088,8 +1086,8 @@ try {
     Test-Case EN15 {
         # 經 Invoke-CodexRun.ps1 的 test 全數離線時，入口以 -Tags browse 重新選派（Get-RunFallbackSelection）：Sonnet 同時具 browse 與 desktop-control，選出 sonnet。
         $offline = @('-Offline', 'codex-test,codex-factcheck,codex-review')
-        $browse = Invoke-Selector -Arguments ((Split-Args '-Type test -ImplementerFamily claude -Tags browse') + $offline)
-        $desktop = Invoke-Selector -Arguments ((Split-Args '-Type test -ImplementerFamily claude -Tags desktop-control') + $offline)
+        $browse = Invoke-Selector -Arguments ((Split-Args '-Type test -Tags browse') + $offline)
+        $desktop = Invoke-Selector -Arguments ((Split-Args '-Type test -Tags desktop-control') + $offline)
         $browse.ExitCode -eq 0 -and $browse.Json.status -ceq 'selected' -and $browse.Json.executor.id -ceq 'sonnet' `
             -and $desktop.ExitCode -eq 0 -and $desktop.Json.status -ceq 'selected' -and $desktop.Json.executor.id -ceq 'sonnet'
     }
@@ -1113,7 +1111,7 @@ try {
     }
     Test-Case EN13 {
         # 六種非 test 類型帶 browse 或 desktop-control 一律以 SelectorTagNotAllowed、結束碼 2 拒絕，標籤語意只留給 test。
-        $cases = @('-Type edit -E true -T false', '-Type survey', '-Type design', '-Type generate', '-Type factcheck', '-Type review -ImplementerFamily claude')
+        $cases = @('-Type edit -E true -T false', '-Type survey', '-Type design', '-Type generate', '-Type factcheck', '-Type review')
         $bad = @()
         foreach ($case in $cases) {
             foreach ($tag in @('browse', 'desktop-control')) {
@@ -1128,7 +1126,7 @@ try {
         $sonnet = Get-ExecutorNode $registryRaw 'sonnet'
         $codexTest = Get-ExecutorNode $registryRaw 'codex-test'
         @($sonnet.tags) -contains 'browse' -and @($sonnet.tags) -contains 'desktop-control' -and $sonnet.order -gt $codexTest.order -and
-        (@($registryRaw.types.test.forbiddenTags) -join ',') -ceq 'write' -and @($sonnet.accepts) -contains 'test'
+        (@($registryRaw.types.test.forbiddenTags) -join ',') -ceq 'write,external-review,deep-audit' -and @($sonnet.accepts) -contains 'test'
     }
     Test-Case EN03 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type survey')
@@ -1146,17 +1144,17 @@ try {
     }
     Test-Case EN05 {
         $missing = New-RegistryCopy 'entry-missing' { param($r) [void](Get-ExecutorNode $r 'codex-review').PSObject.Properties.Remove('entry') }
-        Assert-Rejected -ArgumentText '-Type review -ImplementerFamily claude' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $missing
+        Assert-Rejected -ArgumentText '-Type review -Tags external-review' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $missing
     }
     Test-Case EN06 {
         $traversal = New-RegistryCopy 'entry-traversal' { param($r) (Get-ExecutorNode $r 'codex-review').entry = '../x.ps1' }
         $spaced = New-RegistryCopy 'entry-space' { param($r) (Get-ExecutorNode $r 'codex-review').entry = 'scripts/a b.ps1' }
         $nested = New-RegistryCopy 'entry-nested' { param($r) (Get-ExecutorNode $r 'codex-review').entry = 'scripts/sub/x.ps1' }
         $notScript = New-RegistryCopy 'entry-ext' { param($r) (Get-ExecutorNode $r 'codex-review').entry = 'scripts/Invoke-CodexRun.cmd' }
-        (Assert-Rejected -ArgumentText '-Type review -ImplementerFamily claude' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $traversal) -and
-        (Assert-Rejected -ArgumentText '-Type review -ImplementerFamily claude' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $spaced) -and
-        (Assert-Rejected -ArgumentText '-Type review -ImplementerFamily claude' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $nested) -and
-        (Assert-Rejected -ArgumentText '-Type review -ImplementerFamily claude' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $notScript)
+        (Assert-Rejected -ArgumentText '-Type review -Tags external-review' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $traversal) -and
+        (Assert-Rejected -ArgumentText '-Type review -Tags external-review' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $spaced) -and
+        (Assert-Rejected -ArgumentText '-Type review -Tags external-review' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $nested) -and
+        (Assert-Rejected -ArgumentText '-Type review -Tags external-review' -Code 'SelectorRegistryInvalid' -ExpectedExit 3 -Registry $notScript)
     }
     Test-Case EN07 {
         $claudeEntry = New-RegistryCopy 'entry-claude' { param($r) (Get-ExecutorNode $r 'sonnet') | Add-Member -NotePropertyName entry -NotePropertyValue 'scripts/Invoke-CodexRun.ps1' }
@@ -1164,7 +1162,7 @@ try {
     }
     Test-Case EN08 {
         $switchedBack = New-RegistryCopy 'entry-switch-back' { param($r) (Get-ExecutorNode $r 'codex-review').entry = 'scripts/Invoke-Other.ps1' }
-        $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude') -Registry $switchedBack
+        $r = Invoke-Selector -Arguments (Split-Args '-Type review -Tags external-review') -Registry $switchedBack
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and $r.Json.executor.entry -ceq 'scripts/Invoke-Other.ps1' -and $r.Json.dispatchLine -ceq '[派工] 交給 Codex review：審查'
     }
     # 帳號健康記錄：選派入口唯讀讀取 machine.json 同目錄的 codex-account-health.json，到期自動恢復。
@@ -1207,7 +1205,7 @@ try {
         [IO.File]::WriteAllText($Environment.Health, ([ordered]@{ schema = 'ai-agents.codex-account-health.v1'; entries = @($Entry) } | ConvertTo-Json -Depth 6), $utf8NoBom)
     }
     function Invoke-HealthSelect {
-        param($Environment, [string]$ExtraArguments = '', [string]$TypeArguments = '-Type review -ImplementerFamily claude')
+        param($Environment, [string]$ExtraArguments = '', [string]$TypeArguments = '-Type review -Tags external-review')
 
         return Invoke-Selector -Arguments ((Split-Args $TypeArguments) + (Split-Args $ExtraArguments) + @('-MachineConfigPath', $Environment.Machine, '-NowUtc', $healthNow))
     }
@@ -1224,12 +1222,12 @@ try {
         $r.Json.labels.health.state -ceq 'absent' -and $r.Json.labels.health.source -ceq 'param' -and $r.Json.labels.health.path -ceq $e.Health
     }
     Test-Case H02 {
-        # usage-limit 在全部登記帳號上有效：Codex 執行者略過，原因為 account-health，until_utc 取各帳號到期時間的最小值，改由 Claude 執行者承接。
+        # usage-limit 在全部登記帳號上有效：Codex 執行者略過，原因為 account-health，until_utc 取各帳號到期時間的最小值；外部審查沒有其他可用者，回報 omitted（不改由 Claude 補審）。
         $e = New-HealthEnvironment 'h02'
         Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit' -ExpiresUtc '2026-12-04T05:00:00Z'), (New-HealthEntry $e 'acct-b' 'usage-limit' -ExpiresUtc '2026-12-04T03:00:00Z'))
         $r = Invoke-HealthSelect $e
         $skip = @($r.Json.skipped)
-        $r.ExitCode -eq 0 -and $r.Json.executor.platform -ceq 'claude' -and $skip.Count -eq 1 -and $skip[0].id -ceq 'codex-review' -and $skip[0].reason -ceq 'account-health' -and
+        $r.ExitCode -eq 21 -and $r.Json.status -ceq 'omitted' -and $null -eq $r.Json.executor -and $skip.Count -eq 1 -and $skip[0].id -ceq 'codex-review' -and $skip[0].reason -ceq 'account-health' -and
         (@($skip[0].kinds) -join ',') -ceq 'usage-limit' -and $r.StdOut -match '"until_utc":\s*"2026-12-04T03:00:00Z"' -and $r.Json.labels.health.state -ceq 'ok' -and
         $r.Json.dispatchLine.Contains('已略過 codex-review（帳號額度用完，記錄至 ') -and $r.Json.dispatchLine -notmatch '離線'
     }
@@ -1248,7 +1246,7 @@ try {
         Write-HealthEntries $later @((New-HealthEntry $later 'acct-a' 'usage-limit' -ExpiresUtc '2026-12-04T00:00:01Z'), (New-HealthEntry $later 'acct-b' 'usage-limit' -ExpiresUtc '2026-12-04T00:00:01Z'))
         $rEdge = Invoke-HealthSelect $edge
         $rLater = Invoke-HealthSelect $later
-        $rEdge.Json.executor.id -ceq 'codex-review' -and @($rEdge.Json.skipped).Count -eq 0 -and @($rLater.Json.skipped).Count -eq 1 -and $rLater.Json.executor.platform -ceq 'claude'
+        $rEdge.Json.executor.id -ceq 'codex-review' -and @($rEdge.Json.skipped).Count -eq 0 -and @($rLater.Json.skipped).Count -eq 1 -and $rLater.Json.status -ceq 'omitted'
     }
     Test-Case H05 {
         # model-not-supported：主要 model 被擋但備援 model 可用時不略過；兩個 model 都被擋才略過，判定行寫不支援檔位 model。
@@ -1282,7 +1280,7 @@ try {
     }
     Test-Case H08 {
         # machine.json 不存在或沒有登記帳號：視為沒有記錄，state 為 machine-unreadable，結束碼仍為 0。
-        $missing = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
+        $missing = Invoke-Selector -Arguments (Split-Args '-Type review -Tags external-review')
         $noAccount = New-HealthEnvironment 'h08' -AccountName @()
         $empty = Invoke-HealthSelect $noAccount
         $missing.ExitCode -eq 0 -and $missing.Json.labels.health.state -ceq 'machine-unreadable' -and $missing.Json.executor.id -ceq 'codex-review' -and
@@ -1307,7 +1305,7 @@ try {
     Test-Case H11 {
         # -NowUtc 無法解析：結束碼 2，錯誤碼 SelectorNowInvalid，stdout 為空。
         $e = New-HealthEnvironment 'h11'
-        $r = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-MachineConfigPath', $e.Machine, '-NowUtc', 'not-a-time'))
+        $r = Invoke-Selector -Arguments ((Split-Args '-Type review -Tags external-review') + @('-MachineConfigPath', $e.Machine, '-NowUtc', 'not-a-time'))
         $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorNowInvalid') -and [string]::IsNullOrWhiteSpace($r.StdOut)
     }
     Test-Case H12 {
@@ -1346,7 +1344,7 @@ try {
         Copy-Item -LiteralPath $e.Machine -Destination (Join-Path $main '.local\machine.json')
         $saved = $script:scriptPath
         try {
-            $arguments = @('-Type', 'review', '-ImplementerFamily', 'claude', '-NowUtc', $healthNow)
+            $arguments = @('-Type', 'review', '-Tags', 'external-review', '-NowUtc', $healthNow)
             $script:scriptPath = $mainScript
             $inMain = Invoke-Selector -Arguments $arguments -Registry $registryPath -NoDefaultMachine
             $script:scriptPath = $linkedScript
@@ -1364,12 +1362,12 @@ try {
         # -MachineConfigPath 為裸檔名（工作目錄即 machine.json 所在目錄）：解析成完整路徑後讀同目錄狀態檔，正常選派；指向磁碟機根目錄（沒有父目錄）時降級為 machine-unreadable，不中止。
         $e = New-HealthEnvironment 'h14'
         Write-HealthEntries $e @((New-HealthEntry $e 'acct-a' 'usage-limit'), (New-HealthEntry $e 'acct-b' 'usage-limit'))
-        $bare = Invoke-Selector -Arguments (@('-Type', 'review', '-ImplementerFamily', 'claude', '-MachineConfigPath', 'machine.json', '-NowUtc', $healthNow)) -WorkingDirectory $e.Root
-        $dotted = Invoke-Selector -Arguments (@('-Type', 'review', '-ImplementerFamily', 'claude', '-MachineConfigPath', '.\machine.json', '-NowUtc', $healthNow)) -WorkingDirectory $e.Root
-        $driveRoot = Invoke-Selector -Arguments (@('-Type', 'review', '-ImplementerFamily', 'claude', '-MachineConfigPath', [IO.Path]::GetPathRoot($e.Root), '-NowUtc', $healthNow))
-        $bare.ExitCode -eq 0 -and $bare.Json.executor.platform -ceq 'claude' -and @($bare.Json.skipped).Count -eq 1 -and $bare.Json.skipped[0].reason -ceq 'account-health' -and
+        $bare = Invoke-Selector -Arguments (@('-Type', 'review', '-Tags', 'external-review', '-MachineConfigPath', 'machine.json', '-NowUtc', $healthNow)) -WorkingDirectory $e.Root
+        $dotted = Invoke-Selector -Arguments (@('-Type', 'review', '-Tags', 'external-review', '-MachineConfigPath', '.\machine.json', '-NowUtc', $healthNow)) -WorkingDirectory $e.Root
+        $driveRoot = Invoke-Selector -Arguments (@('-Type', 'review', '-Tags', 'external-review', '-MachineConfigPath', [IO.Path]::GetPathRoot($e.Root), '-NowUtc', $healthNow))
+        $bare.ExitCode -eq 21 -and $bare.Json.status -ceq 'omitted' -and @($bare.Json.skipped).Count -eq 1 -and $bare.Json.skipped[0].reason -ceq 'account-health' -and
         $bare.Json.labels.health.state -ceq 'ok' -and $bare.Json.labels.health.source -ceq 'param' -and ([IO.Path]::GetFullPath($bare.Json.labels.health.path) -ieq [IO.Path]::GetFullPath($e.Health)) -and
-        $dotted.ExitCode -eq 0 -and $dotted.Json.labels.health.state -ceq 'ok' -and @($dotted.Json.skipped).Count -eq 1 -and
+        $dotted.ExitCode -eq 21 -and $dotted.Json.status -ceq 'omitted' -and $dotted.Json.labels.health.state -ceq 'ok' -and @($dotted.Json.skipped).Count -eq 1 -and
         $driveRoot.ExitCode -eq 0 -and $driveRoot.Json.labels.health.state -ceq 'machine-unreadable' -and $driveRoot.Json.executor.id -ceq 'codex-review' -and
         $null -eq $driveRoot.Json.labels.health.path -and $driveRoot.StdOut -match '"health":\s*\{[^}]*"path":\s*null'
     }
@@ -1389,7 +1387,7 @@ try {
         $e = New-HealthEnvironment 'h16'
         $injected = Invoke-HealthSelect $e
         $clockBefore = [DateTimeOffset]::UtcNow
-        $clock = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-MachineConfigPath', $e.Machine))
+        $clock = Invoke-Selector -Arguments ((Split-Args '-Type review -Tags external-review') + @('-MachineConfigPath', $e.Machine))
         $clockAfter = [DateTimeOffset]::UtcNow
         # ConvertFrom-Json 會把時間字串轉成 DateTime，注入值以原始 stdout 文字比對。
         $clockNow = [DateTimeOffset]$clock.Json.labels.health.nowUtc
@@ -1560,8 +1558,8 @@ try {
     }
     $agyNow = @('-NowUtc', '2026-12-04T00:00:00Z')
     Test-Case AG01 {
-        # 同類任務的 antigravity 執行者排序在 Codex 之前：review 與 factcheck 先選 antigravity
-        $review = Invoke-ShippedSelect '-Type review -ImplementerFamily claude'
+        # 同類任務的 antigravity 執行者排序在 Codex 之前：外部審查與 factcheck 先選 antigravity；不帶 external-review 的 review 由 Claude 審查者承接
+        $review = Invoke-ShippedSelect '-Type review -Tags external-review'
         $factcheck = Invoke-ShippedSelect '-Type factcheck'
         $review.ExitCode -eq 0 -and $review.Json.executor.id -ceq 'agy-review' -and $review.Json.executor.platform -ceq 'antigravity' -and $review.Json.executor.model -ceq 'gemini-4-neon' -and $review.Json.executor.effort -ceq 'high' -and
         $null -eq $review.Json.executor.PSObject.Properties['profile'] -and $review.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and
@@ -1576,29 +1574,27 @@ try {
         $design = Invoke-ShippedSelect '-Type design'
         $test.Json.executor.id -ceq 'agy-test' -and $test.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and (@($test.Json.candidates) -join ',') -ceq 'agy-test,codex-test,sonnet' -and
         $offline.Json.executor.id -ceq 'codex-test' -and $claude.Json.executor.id -ceq 'sonnet' -and
-        $edit.Json.executor.id -ceq 'haiku' -and $design.Json.executor.id -ceq 'sonnet'
+        $edit.Json.executor.id -ceq 'haiku' -and $design.Json.executor.id -ceq 'opus'
     }
     Test-Case AG03 {
-        # 實作者為 codex 家族時，gemini 家族的 agy-review 滿足 family 優先條件，排序值最小而被選出；Codex 審查者因同家族排在其後
-        $r = Invoke-ShippedSelect '-Type review -ImplementerFamily codex'
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'agy-review,sonnet,opus,codex-review'
-    }
-    Test-Case FM06 {
-        # gemini 是出貨登錄表出現過的家族，可作為 -ImplementerFamily；agy-review 同家族排在最後，由 codex-review 承接。
-        $r = Invoke-ShippedSelect '-Type review -ImplementerFamily gemini'
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and (@($r.Json.candidates) -join ',') -ceq 'codex-review,sonnet,opus,agy-review'
+        # 外部審查的候選只有兩位外部審查者（agy-review 先於 codex-review），Claude 審查者因缺少 external-review 標籤排除；實作者家族不參與排序
+        $r = Invoke-ShippedSelect '-Type review -Tags external-review'
+        $reasons = @{}
+        foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'agy-review,codex-review' -and
+        $reasons['sonnet'] -ceq 'tag-missing:external-review' -and $reasons['opus'] -ceq 'tag-missing:external-review'
     }
     Test-Case AG04 {
-        # antigravity 離線時改派同類 Codex，再離線改派 Claude
-        $codex = Invoke-ShippedSelect '-Type review -ImplementerFamily claude -Offline agy-review'
-        $claude = Invoke-ShippedSelect '-Type review -ImplementerFamily claude -Offline agy-review,codex-review'
+        # 外部審查的 antigravity 離線時改派同類 Codex，兩者都離線時略過（omitted，不改由 Claude 補審）
+        $codex = Invoke-ShippedSelect '-Type review -Tags external-review -Offline agy-review'
+        $none = Invoke-ShippedSelect '-Type review -Tags external-review -Offline agy-review,codex-review'
         $factcheck = Invoke-ShippedSelect '-Type factcheck -Offline agy-factcheck'
-        $codex.Json.executor.id -ceq 'codex-review' -and $claude.Json.executor.id -ceq 'sonnet' -and (@($claude.Json.unmetPreferences) -join ',') -ceq 'family' -and
+        $codex.Json.executor.id -ceq 'codex-review' -and $none.ExitCode -eq 21 -and $none.Json.status -ceq 'omitted' -and $null -eq $none.Json.executor -and
         $factcheck.Json.executor.id -ceq 'codex-factcheck'
     }
     Test-Case AG05 {
         # 未完成次數達上限的 antigravity 執行者略過，改選下一位
-        $r = Invoke-ShippedSelect ('-Type review -ImplementerFamily claude -Incomplete agy-review:' + $shippedRegistryRaw.maxIncomplete)
+        $r = Invoke-ShippedSelect ('-Type review -Tags external-review -Incomplete agy-review:' + $shippedRegistryRaw.maxIncomplete)
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review'
     }
     Test-Case AG06 {
@@ -1613,15 +1609,15 @@ try {
     Test-Case AG07 {
         # 健康記錄檔不存在時 labels.agyHealth.state 為 absent，仍選 antigravity
         $env1 = New-AgyHealthEnvironment 'absent'
-        $r = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $r = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and $r.Json.labels.agyHealth.state -ceq 'absent' -and $r.Json.labels.agyHealth.path -ceq $env1.Health -and @($r.Json.skipped).Count -eq 0
     }
     Test-Case AG08 {
         # usage-limit 有效時全部 antigravity 執行者都略過，原因為 agy-health，改選 Codex；到期後恢復
         $env1 = New-AgyHealthEnvironment 'usage' -Entry @(New-AgyHealthEntry 'usage-limit' -ExpiresUtc '2026-12-04T01:00:00Z')
-        $blocked = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $blocked = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
         $factcheck = Invoke-ShippedSelect '-Type factcheck' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
-        $expired = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $env1.Machine, '-NowUtc', '2026-12-04T01:00:00Z'))
+        $expired = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $env1.Machine, '-NowUtc', '2026-12-04T01:00:00Z'))
         $row = @($blocked.Json.skipped | Where-Object { $_.id -ceq 'agy-review' })[0]
         $blocked.Json.executor.id -ceq 'codex-review' -and $blocked.Json.labels.agyHealth.state -ceq 'ok' -and $row.reason -ceq 'agy-health' -and (@($row.kinds) -join ',') -ceq 'usage-limit' -and
         $factcheck.Json.executor.id -ceq 'codex-factcheck' -and @($factcheck.Json.skipped | Where-Object { $_.id -ceq 'agy-factcheck' }).Count -eq 1 -and
@@ -1631,8 +1627,8 @@ try {
         # model-not-supported 只擋 model 相同的執行者
         $same = New-AgyHealthEnvironment 'unsupported-same' -Entry @(New-AgyHealthEntry 'model-not-supported' -Model 'gemini-4-neon')
         $other = New-AgyHealthEnvironment 'unsupported-other' -Entry @(New-AgyHealthEntry 'model-not-supported' -Model 'gemini-other')
-        $blocked = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $same.Machine) + $agyNow)
-        $free = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $other.Machine) + $agyNow)
+        $blocked = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $same.Machine) + $agyNow)
+        $free = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $other.Machine) + $agyNow)
         $row = @($blocked.Json.skipped | Where-Object { $_.id -ceq 'agy-review' })[0]
         $blocked.Json.executor.id -ceq 'codex-review' -and (@($row.kinds) -join ',') -ceq 'model-not-supported' -and $blocked.Json.dispatchLine -match 'Antigravity 不支援該 model' -and
         $free.Json.executor.id -ceq 'agy-review' -and @($free.Json.skipped).Count -eq 0
@@ -1641,8 +1637,8 @@ try {
         # 健康記錄檔毀損時 state 為 invalid，不擋任何 antigravity 執行者
         $bad = New-AgyHealthEnvironment 'invalid' -RawText '{ not json'
         $wrongSchema = New-AgyHealthEnvironment 'wrong-schema' -RawText '{"schema":"other","entries":[]}'
-        $a = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $bad.Machine) + $agyNow)
-        $b = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $wrongSchema.Machine) + $agyNow)
+        $a = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $bad.Machine) + $agyNow)
+        $b = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $wrongSchema.Machine) + $agyNow)
         $a.ExitCode -eq 0 -and $a.Json.executor.id -ceq 'agy-review' -and $a.Json.labels.agyHealth.state -ceq 'invalid' -and $b.Json.labels.agyHealth.state -ceq 'invalid' -and $b.Json.executor.id -ceq 'agy-review'
     }
     Test-Case AG11 {
@@ -1651,23 +1647,23 @@ try {
         $before = [IO.File]::ReadAllText($env1.Health)
         $r = Invoke-ShippedSelect '-Type test' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
         $absent = New-AgyHealthEnvironment 'readonly-absent'
-        $null = Invoke-ShippedSelect '-Type review -ImplementerFamily claude' (@('-MachineConfigPath', $absent.Machine) + $agyNow)
+        $null = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $absent.Machine) + $agyNow)
         $r.Json.executor.id -ceq 'codex-test' -and (@($r.Json.skipped | ForEach-Object { $_.id }) -join ',') -ceq 'agy-test' -and [IO.File]::ReadAllText($env1.Health) -ceq $before -and -not (Test-Path -LiteralPath $absent.Health)
     }
     Test-Case AG12 {
-        # UIUX 分流：帶 uiux 標籤的 design 選中 agy-design，離線改選 sonnet；未帶標籤的 design 候選清單不含 agy-design，原因為 tag-required:uiux
+        # UIUX 分流：帶 uiux 標籤的 design 選中 agy-design，離線改選 opus（design 的 Claude 順序為 Opus 先）；未帶標籤的 design 候選清單不含 agy-design，原因為 tag-required:uiux
         $tagged = Invoke-ShippedSelect '-Type design -Tags uiux'
         $offline = Invoke-ShippedSelect '-Type design -Tags uiux -Offline agy-design'
         $plain = Invoke-ShippedSelect '-Type design'
         $plainRow = @($plain.Json.considered | Where-Object { $_.id -ceq 'agy-design' })[0]
-        $tagged.Json.executor.id -ceq 'agy-design' -and $tagged.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and (@($tagged.Json.candidates) -join ',') -ceq 'agy-design,sonnet,opus' -and
-        $offline.Json.executor.id -ceq 'sonnet' -and
-        $plain.Json.executor.id -ceq 'sonnet' -and (@($plain.Json.candidates) -join ',') -ceq 'sonnet,opus' -and $plainRow.reason -ceq 'tag-required:uiux'
+        $tagged.Json.executor.id -ceq 'agy-design' -and $tagged.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and (@($tagged.Json.candidates) -join ',') -ceq 'agy-design,opus,sonnet' -and
+        $offline.Json.executor.id -ceq 'opus' -and
+        $plain.Json.executor.id -ceq 'opus' -and (@($plain.Json.candidates) -join ',') -ceq 'opus,sonnet' -and $plainRow.reason -ceq 'tag-required:uiux'
     }
     Test-Case AG13 {
         # agy-design 的其他類型與其他標籤：不受理 review，帶 uiux 的 test 與 edit 不選 agy-design；Claude 執行者帶 uiux 標籤（opus 與 sonnet 受理 design 時皆可滿足）
         $edit = Invoke-ShippedSelect '-Type edit -Tags uiux -E true -T false'
-        $review = Invoke-ShippedSelect '-Type review -Tags uiux -ImplementerFamily claude'
+        $review = Invoke-ShippedSelect '-Type review -Tags uiux'
         $rawDesign = @($shippedRegistryRaw.executors | Where-Object { $_.id -ceq 'agy-design' })[0]
         $claudeTags = @($shippedRegistryRaw.executors | Where-Object { $_.platform -ceq 'claude' -and $_.id -cne 'haiku' } | ForEach-Object { @($_.tags) -contains 'uiux' })
         $edit.ExitCode -eq 0 -and $edit.Json.executor.id -cne 'agy-design' -and $review.Json.executor.id -cne 'agy-design' -and
@@ -1706,6 +1702,202 @@ try {
         $free = Invoke-ShippedSelect '-Type test' (@('-MachineConfigPath', $model.Machine) + $agyNow)
         $incomplete = Invoke-ShippedSelect ('-Type test -Incomplete agy-test:' + $shippedRegistryRaw.maxIncomplete)
         $blocked.Json.executor.id -ceq 'codex-test' -and $free.Json.executor.id -ceq 'agy-test' -and $incomplete.Json.executor.id -ceq 'codex-test'
+    }
+    # RT 系列：審查分層（輕審、深審、外部審查）與其選派。出貨登錄表，未完成次數以 -Incomplete 傳入。
+    Test-Case RT01 {
+        # 輕審（預設）：sonnet，候選 sonnet,opus，沒有未滿足的優先條件，判定行不含家族說明；外部審查者因缺少 external-review 標籤排除。
+        $r = Invoke-ShippedSelect '-Type review'
+        $reasons = @{}
+        foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'sonnet' -and (@($r.Json.candidates) -join ',') -ceq 'sonnet,opus' -and @($r.Json.unmetPreferences).Count -eq 0 -and
+        $r.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：審查' -and $reasons['agy-review'] -ceq 'tag-required:external-review' -and $reasons['codex-review'] -ceq 'tag-required:external-review'
+    }
+    Test-Case RT02 {
+        # 輕審的 sonnet 未完成 1 次（review 上限為 1）或離線即由 opus 承接；兩者都用盡才需使用者決定，都離線為停止。
+        $incomplete = Invoke-ShippedSelect '-Type review -Incomplete sonnet:1'
+        $offline = Invoke-ShippedSelect '-Type review -Offline sonnet'
+        $both = Invoke-ShippedSelect '-Type review -Incomplete sonnet:1,opus:3'
+        $stopped = Invoke-ShippedSelect '-Type review -Offline sonnet,opus'
+        $row = @($incomplete.Json.skipped | Where-Object { $_.id -ceq 'sonnet' })[0]
+        $incomplete.ExitCode -eq 0 -and $incomplete.Json.executor.id -ceq 'opus' -and $row.reason -ceq 'incomplete-limit' -and
+        $offline.ExitCode -eq 0 -and $offline.Json.executor.id -ceq 'opus' -and
+        $both.ExitCode -eq 10 -and $both.Json.status -ceq 'needs-user-decision' -and
+        $stopped.ExitCode -eq 22 -and $stopped.Json.status -ceq 'stopped'
+    }
+    Test-Case RT03 {
+        # 深審（deep-audit）：只有 opus，沒有備援；opus 達上限為 needs-user-decision（候選仍只有 opus），離線為 stopped，sonnet 的次數不影響結果。
+        $r = Invoke-ShippedSelect '-Type review -Tags deep-audit'
+        $reasons = @{}
+        foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
+        $exhausted = Invoke-ShippedSelect '-Type review -Tags deep-audit -Incomplete opus:3'
+        $offline = Invoke-ShippedSelect '-Type review -Tags deep-audit -Offline opus'
+        $sonnetUsed = Invoke-ShippedSelect '-Type review -Tags deep-audit -Incomplete sonnet:3'
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'opus' -and (@($r.Json.candidates) -join ',') -ceq 'opus' -and $reasons['sonnet'] -ceq 'tag-missing:deep-audit' -and
+        $reasons['agy-review'] -ceq 'tag-required:external-review' -and $reasons['codex-review'] -ceq 'tag-required:external-review' -and
+        $exhausted.ExitCode -eq 10 -and $exhausted.Json.reason -ceq 'all-candidates-exhausted' -and (@($exhausted.Json.candidates) -join ',') -ceq 'opus' -and $null -eq $exhausted.Json.executor -and
+        $offline.ExitCode -eq 22 -and $offline.Json.reason -ceq 'offline' -and $null -eq $offline.Json.executor -and $sonnetUsed.Json.executor.id -ceq 'opus'
+    }
+    Test-Case RT04 {
+        # 外部審查（external-review）：agy-review 先、codex-review 次之；Claude 審查者排除；達未完成上限（3）換下一位。
+        $r = Invoke-ShippedSelect '-Type review -Tags external-review'
+        $reasons = @{}
+        foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
+        $next = Invoke-ShippedSelect '-Type review -Tags external-review -Offline agy-review'
+        $limit = Invoke-ShippedSelect '-Type review -Tags external-review -Incomplete agy-review:3'
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and (@($r.Json.candidates) -join ',') -ceq 'agy-review,codex-review' -and
+        $reasons['sonnet'] -ceq 'tag-missing:external-review' -and $reasons['opus'] -ceq 'tag-missing:external-review' -and
+        $next.Json.executor.id -ceq 'codex-review' -and $limit.Json.executor.id -ceq 'codex-review' -and @($limit.Json.skipped | Where-Object { $_.id -ceq 'agy-review' -and $_.reason -ceq 'incomplete-limit' }).Count -eq 1
+    }
+    Test-Case RT05 {
+        # 外部審查者全部不可用（離線、達上限、帳號或 agy 健康記錄）一律為 omitted、結束碼 21、不選 Claude 執行者；判定行以「不執行」開頭並列出略過原因。
+        $offline = Invoke-ShippedSelect '-Type review -Tags external-review -Offline agy-review,codex-review'
+        $limit = Invoke-ShippedSelect '-Type review -Tags external-review -Incomplete agy-review:3,codex-review:3'
+        $agyHealth = New-AgyHealthEnvironment 'rt05' -Entry @(New-AgyHealthEntry 'usage-limit' -ExpiresUtc '2026-12-04T01:00:00Z')
+        $health = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $agyHealth.Machine) + $agyNow)
+        $healthSkips = @($health.Json.skipped | ForEach-Object { $_.id + ':' + $_.reason }) -join ','
+        $offline.ExitCode -eq 21 -and $offline.Json.status -ceq 'omitted' -and $null -eq $offline.Json.executor -and $offline.Json.dispatchLine.StartsWith('[派工] 不執行，沒有可用的執行者，這項工作可以不做：審查；已略過 agy-review（離線）、codex-review（離線）') -and
+        $limit.ExitCode -eq 21 -and $limit.Json.status -ceq 'omitted' -and $limit.Json.reason -ceq 'all-candidates-exhausted' -and
+        $health.ExitCode -eq 21 -and $health.Json.status -ceq 'omitted' -and $healthSkips -ceq 'agy-review:agy-health,codex-review:offline'
+    }
+    Test-Case RT06 {
+        # 帶 -Label：判定行標示層級（深審、輕審、外部審查）。
+        $deep = Invoke-ShippedSelect '-Type review -Tags deep-audit -Label 深審'
+        $light = Invoke-ShippedSelect '-Type review -Label 輕審'
+        $external = Invoke-ShippedSelect '-Type review -Tags external-review -Label 外部審查'
+        $skipped = Invoke-ShippedSelect '-Type review -Tags external-review -Label 外部審查 -Offline agy-review,codex-review'
+        $deep.Json.dispatchLine -ceq '[派工] 交給 Opus subagent：深審，審查' -and $light.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：輕審，審查' -and
+        $external.Json.dispatchLine -ceq '[派工] 交給 Antigravity review：外部審查，審查' -and $skipped.Json.dispatchLine.StartsWith('[派工] 不執行，沒有可用的執行者，這項工作可以不做：外部審查，審查；已略過 ')
+    }
+    Test-Case RT07 {
+        # review 以外的類型上限不變：sonnet 在 edit 上的未完成上限仍為登錄表 maxIncomplete（3），1 次不略過；達 3 次才換 opus。
+        $one = Invoke-ShippedSelect '-Type edit -E true -T false -Incomplete haiku:3,sonnet:1'
+        $three = Invoke-ShippedSelect '-Type edit -E true -T false -Incomplete haiku:3,sonnet:3'
+        $one.ExitCode -eq 0 -and $one.Json.executor.id -ceq 'sonnet' -and $three.ExitCode -eq 0 -and $three.Json.executor.id -ceq 'opus'
+    }
+    Test-Case RT08 {
+        # -Describe：review 類型的 skippableWhenTags、sonnet 的 maxIncompleteByType（review 為 1）、opus 帶 deep-audit、兩位外部審查者帶 external-review 且 onlyForTags 相同。
+        $d = (Invoke-ShippedSelect '-Describe').Json
+        $review = @($d.types | Where-Object { $_.name -ceq 'review' })[0]
+        $byId = @{}
+        foreach ($row in $d.executors) { $byId[$row.id] = $row }
+        $review.skippable -eq $false -and (@($review.skippableWhenTags) -join ',') -ceq 'external-review' -and
+        $byId['sonnet'].maxIncompleteByType.review -eq 1 -and @($byId['sonnet'].maxIncompleteByType.PSObject.Properties).Count -eq 1 -and $null -eq $byId['opus'].PSObject.Properties['maxIncompleteByType'] -and
+        (@($byId['opus'].tags) -contains 'deep-audit') -and (@($byId['sonnet'].tags) -notcontains 'deep-audit') -and
+        (@($byId['agy-review'].onlyForTags) -join ',') -ceq 'external-review' -and (@($byId['codex-review'].onlyForTags) -join ',') -ceq 'external-review'
+    }
+    Test-Case RT09 {
+        # 標籤只限 review：其餘六個類型帶 external-review 或 deep-audit 以 SelectorTagNotAllowed、結束碼 2 拒絕。
+        $bad = @()
+        foreach ($case in @('-Type edit -E true -T false', '-Type survey', '-Type design', '-Type test', '-Type generate', '-Type factcheck')) {
+            foreach ($tag in @('external-review', 'deep-audit')) {
+                if (-not (Assert-Rejected ($case + ' -Tags ' + $tag) 'SelectorTagNotAllowed')) { $bad += ($case + ' / ' + $tag) }
+            }
+        }
+        if ($bad.Count -gt 0) { throw ('未被拒絕：' + ($bad -join '；')) }
+        $true
+    }
+    Test-Case RT10 {
+        # 同時帶 deep-audit 與 external-review 沒有任何執行者符合，因 skippableWhenTags 回報 omitted。
+        $r = Invoke-ShippedSelect '-Type review -Tags deep-audit,external-review'
+        $r.ExitCode -eq 21 -and $r.Json.status -ceq 'omitted' -and $r.Json.reason -ceq 'no-eligible-executor' -and @($r.Json.candidates).Count -eq 0
+    }
+    Test-Case RT11 {
+        # 舊登錄表沒有 external-review 標籤時：-Tags external-review 以 SelectorTagInvalid、結束碼 2 結束，stdout 無輸出。
+        $legacy = New-RegistryCopy 'rt11-legacy' {
+            param($r)
+            $r.tags.hard = @($r.tags.hard | Where-Object { $_ -cne 'external-review' })
+            foreach ($type in $r.types.PSObject.Properties) { $type.Value.forbiddenTags = @($type.Value.forbiddenTags | Where-Object { $_ -cne 'external-review' }) }
+            $r.types.review.skippableWhenTags = @()
+            foreach ($node in $r.executors) {
+                if ($node.PSObject.Properties['onlyForTags']) { $node.onlyForTags = @($node.onlyForTags | Where-Object { $_ -cne 'external-review' }) }
+                $node.tags = @($node.tags | Where-Object { $_ -cne 'external-review' })
+            }
+        }
+        Assert-Rejected '-Type review -Tags external-review' 'SelectorTagInvalid' 2 $legacy
+    }
+    Test-Case RT12 {
+        # -Prefer 只接受硬能力標籤：family 與未知值以 SelectorPreferInvalid 拒絕；硬能力標籤（uiux）仍可用。
+        (Assert-Rejected '-Type review -Prefer family' 'SelectorPreferInvalid') -and (Assert-Rejected '-Type review -Prefer telepathy' 'SelectorPreferInvalid') -and
+        (Invoke-ShippedSelect '-Type design -Prefer uiux').ExitCode -eq 0
+    }
+    Test-Case RT13 {
+        # maxIncompleteByType 以類型為單位：fixture 的 charlie 在 look 上限為 1、其餘類型沿用 maxIncomplete；其他執行者不受影響。
+        $path = New-FixtureRegistry 'rt13' { param($r) $r.executors[3] | Add-Member -NotePropertyName maxIncompleteByType -NotePropertyValue ([pscustomobject]@{ look = 1 }) }
+        $look = Invoke-Fixture '-Type look -Incomplete charlie:1' $path
+        $edit = Invoke-Fixture '-Type edit -E false -T true -Incomplete charlie:1' $path
+        $describe = Invoke-Selector -Arguments @('-Describe') -Registry $path
+        $charlie = @($describe.Json.executors | Where-Object { $_.id -ceq 'charlie' })[0]
+        $look.Json.executor.id -ceq 'delta' -and $edit.Json.executor.id -ceq 'charlie' -and $charlie.maxIncompleteByType.look -eq 1
+    }
+    Test-Case RT14 {
+        # skippableWhenTags 以任務標籤判定：fixture 的 look 類型宣告 skippableWhenTags=net 時，帶 net 的任務無候選為 omitted，不帶 net 為 stopped。
+        $path = New-FixtureRegistry 'rt14' { param($r) $r.types.look | Add-Member -NotePropertyName skippableWhenTags -NotePropertyValue @('net') }
+        $withTag = Invoke-Fixture '-Type look -Tags net -Offline delta' $path
+        $withoutTag = Invoke-Fixture '-Type look -Offline charlie,delta' $path
+        $withTag.ExitCode -eq 21 -and $withTag.Json.status -ceq 'omitted' -and $withoutTag.ExitCode -eq 22 -and $withoutTag.Json.status -ceq 'stopped'
+    }
+    # orderByType：只在該類型的候選排序使用的排序值
+    Test-Case OT01 {
+        # 出貨登錄表：design 的候選為 opus,sonnet 且選 opus；opus 離線或達上限改選 sonnet；兩者都不可用時分別為 stopped 與 needs-user-decision；uiux 的第一選擇維持 agy-design，離線後 Claude 順序為 opus 先。
+        $plain = Invoke-ShippedSelect '-Type design'
+        $offline = Invoke-ShippedSelect '-Type design -Offline opus'
+        $limit = Invoke-ShippedSelect '-Type design -Incomplete opus:3'
+        $bothOffline = Invoke-ShippedSelect '-Type design -Offline opus,sonnet'
+        $bothLimit = Invoke-ShippedSelect '-Type design -Incomplete opus:3,sonnet:3'
+        $uiux = Invoke-ShippedSelect '-Type design -Tags uiux'
+        $uiuxOffline = Invoke-ShippedSelect '-Type design -Tags uiux -Offline agy-design'
+        $plain.Json.executor.id -ceq 'opus' -and (@($plain.Json.candidates) -join ',') -ceq 'opus,sonnet' -and $plain.Json.executor.order -eq 90 -and
+        $offline.Json.executor.id -ceq 'sonnet' -and $limit.Json.executor.id -ceq 'sonnet' -and
+        $bothOffline.ExitCode -eq 22 -and $bothLimit.ExitCode -eq 10 -and
+        $uiux.Json.executor.id -ceq 'agy-design' -and (@($uiux.Json.candidates) -join ',') -ceq 'agy-design,opus,sonnet' -and $uiuxOffline.Json.executor.id -ceq 'opus'
+    }
+    Test-Case OT02 {
+        # -Describe：opus 的 orderByType 為 design 46，order 維持 90；沒有宣告 orderByType 的執行者不輸出該欄位。
+        $d = (Invoke-ShippedSelect '-Describe').Json
+        $byId = @{}
+        foreach ($row in $d.executors) { $byId[$row.id] = $row }
+        $byId['opus'].orderByType.design -eq 46 -and @($byId['opus'].orderByType.PSObject.Properties).Count -eq 1 -and $byId['opus'].order -eq 90 -and
+        $null -eq $byId['sonnet'].PSObject.Properties['orderByType'] -and $null -eq $byId['haiku'].PSObject.Properties['orderByType']
+    }
+    Test-Case OT03 {
+        # 其他類型的候選順序不受 orderByType 影響：survey、review、factcheck 的 Claude 順序仍為 sonnet,opus；edit 為 haiku,sonnet,opus。
+        $survey = Invoke-ShippedSelect '-Type survey'
+        $review = Invoke-ShippedSelect '-Type review'
+        $factcheck = Invoke-ShippedSelect '-Type factcheck'
+        $edit = Invoke-ShippedSelect '-Type edit -E true -T false'
+        $survey.Json.executor.id -ceq 'sonnet' -and (@($survey.Json.candidates) -join ',') -ceq 'sonnet,opus' -and
+        $review.Json.executor.id -ceq 'sonnet' -and (@($review.Json.candidates) -join ',') -ceq 'sonnet,opus' -and
+        (@($factcheck.Json.candidates) -join ',') -ceq 'agy-factcheck,codex-factcheck,sonnet,opus' -and
+        $edit.Json.executor.id -ceq 'haiku' -and (@($edit.Json.candidates) -join ',') -ceq 'haiku,sonnet,opus'
+    }
+    Test-Case OT04 {
+        # 假登錄表：delta 對 look 宣告 orderByType=5 時 look 的候選為 delta,charlie，edit 的候選順序不變；executor.order 維持 order。
+        $base = Invoke-Fixture '-Type look' $fixture
+        $path = New-FixtureRegistry 'ot04' { param($r) $r.executors[4] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = 5 }) }
+        $look = Invoke-Fixture '-Type look' $path
+        $editBase = Invoke-Fixture '-Type edit -E false -T true' $fixture
+        $edit = Invoke-Fixture '-Type edit -E false -T true' $path
+        $describe = Invoke-Selector -Arguments @('-Describe') -Registry $path
+        $delta = @($describe.Json.executors | Where-Object { $_.id -ceq 'delta' })[0]
+        (@($base.Json.candidates) -join ',') -ceq 'charlie,delta' -and (@($look.Json.candidates) -join ',') -ceq 'delta,charlie' -and $look.Json.executor.id -ceq 'delta' -and $look.Json.executor.order -eq 40 -and
+        (@($edit.Json.candidates) -join ',') -ceq (@($editBase.Json.candidates) -join ',') -and $delta.orderByType.look -eq 5
+    }
+    Test-Case OT05 {
+        # orderByType 無效的登錄表一律以 SelectorRegistryInvalid、結束碼 3 拒絕：非物件、鍵不在 accepts、值非整數、與 order 或其他 orderByType 值重複。
+        $invalid = [ordered]@{
+            'obt-scalar'    = { param($r) $r.executors[3] | Add-Member -NotePropertyName orderByType -NotePropertyValue 5 }
+            'obt-key'       = { param($r) $r.executors[0] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = 5 }) }
+            'obt-text'      = { param($r) $r.executors[3] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = '5' }) }
+            'obt-fraction'  = { param($r) $r.executors[3] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = 5.5 }) }
+            'obt-dup-order' = { param($r) $r.executors[3] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = 10 }) }
+            'obt-dup-other' = { param($r) $r.executors[3] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = 5 }); $r.executors[4] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = 5 }) }
+            'obt-dup-self'  = { param($r) $r.executors[3] | Add-Member -NotePropertyName orderByType -NotePropertyValue ([pscustomobject]@{ look = 5; check = 5 }) }
+        }
+        foreach ($name in $invalid.Keys) {
+            $path = New-FixtureRegistry $name $invalid[$name]
+            if (-not (Assert-Rejected '-Type look' 'SelectorRegistryInvalid' 3 $path)) { throw "登錄表應被判定無效：$name" }
+        }
+        $true
     }
     # 結束碼與 stderr 格式彙整
     Test-Case Z01 {

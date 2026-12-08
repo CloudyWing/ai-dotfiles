@@ -502,7 +502,7 @@ function Get-RunFallbackSelection {
     )
 
     # 全部帳號不可用時，以選派入口取得下一位執行者，協調者不必手動帶 -Offline 重新呼叫。
-    # 實作者家族固定為 claude（Codex 不承擔實作）。選派入口只讀不寫；健康記錄有效期間選派入口會略過被擋的執行者，到期或手動清除後才恢復選 Codex。
+    # review 以 -Tags external-review 重新選派：下一位是另一位外部審查者，沒有可用者時為 omitted（略過外部審查），不改由 Claude 補審。選派入口只讀不寫；健康記錄有效期間選派入口會略過被擋的執行者，到期或手動清除後才恢復選 Codex。
     # 帶入本次使用的 machine.json 路徑（與測試指定的現在時間），使選派入口讀到同一份帳號健康狀態，而不是另行解析路徑。
     # 選派入口無法執行或輸出不是 JSON 時回傳 $null，呼叫端照常回報原錯誤。
     try {
@@ -511,8 +511,9 @@ function Get-RunFallbackSelection {
         $hostPath = (Get-Process -Id $PID).Path
         # 經本入口的 test 只做 MCP 臨場操作（瀏覽器、桌面）。Codex 離線時帶 browse 標籤使選派入口改選 agy-test，agy-test 也不可用時選出 Sonnet（Sonnet 同時具 browse 與 desktop-control），由選出者以 MCP 工具承接。
         # 不含瀏覽器或桌面操作的測試（build-test）本來就不走本入口，由呼叫端以標籤選到 Claude 執行者。
-        $selectorArguments = @('-Type', $TaskType, '-ImplementerFamily', 'claude', '-Offline', $UnavailableExecutorId)
+        $selectorArguments = @('-Type', $TaskType, '-Offline', $UnavailableExecutorId)
         if ($TaskType -ceq 'test') { $selectorArguments += @('-Tags', 'browse') }
+        if ($TaskType -ceq 'review') { $selectorArguments += @('-Tags', 'external-review') }
         if (-not [string]::IsNullOrWhiteSpace($MachineConfigPath)) { $selectorArguments += @('-MachineConfigPath', $MachineConfigPath) }
         if (-not [string]::IsNullOrWhiteSpace($NowUtc)) { $selectorArguments += @('-NowUtc', $NowUtc) }
         $output = @(& $hostPath -NoProfile -NonInteractive -File $selectorPath @selectorArguments 2>$null)

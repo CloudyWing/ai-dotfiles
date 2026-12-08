@@ -105,7 +105,7 @@ finding 的觸發條件依賴目標條文沒有明列的輸入組合、設定或
 判定順序與使用者拍板條文見 `rules/claude/30-dispatch.md`「派工後的殘餘工作」，本節補充紀錄與處置細節。
 
 - 環境成因例示：sandbox 無法還原套件、缺外部前置條件、權限不足。
-- 改派對象：依登錄表選出的其他執行者。Codex 執行端的帳號由腳本自動更換；`Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時依 `rules/claude/30-dispatch.md`「離線改派」由選派入口回傳承接者，審查、事實查核與測試取證改由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由 Claude 執行者承接。改派不屬補做。協調者判定環境成因而改派時記為 exceptions「替代方案」；因外部執行者不可用而由選派入口選出承接者時不另記。
+- 改派對象：依登錄表選出的其他執行者。Codex 執行端的帳號由腳本自動更換；`Invoke-CodexRun.ps1` 回報 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時依 `rules/claude/30-dispatch.md`「離線改派」由選派入口回傳承接者。外部審查改由選派入口以 `-Tags external-review` 選出的另一位外部審查者承接，沒有時為 `omitted`，略過外部審查，不改由 Claude 補審；事實查核與測試取證改由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由 Claude 執行者承接。改派不屬補做。協調者判定環境成因而改派時記為 exceptions「替代方案」；因外部執行者不可用而由選派入口選出承接者時不另記。
 - 補做紀錄：完成補做的主 Agent 追加 exceptions「派工後補做」，固定四欄填寫如下。
   - 內容：補做範圍（檔案、行數、驗證命令）與來源 `dispatchSlug`。
   - 依據：派工端無法完成的原因，以及小型修改例外四項的實測值（檔案數、行數、命令數）。
