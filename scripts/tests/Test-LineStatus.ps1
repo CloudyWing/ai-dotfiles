@@ -175,7 +175,13 @@ try {
         }
         else { Write-Output 'SKIP C10Line 非 status-board-p2 worktree' }
     }
-    Test-Case C11 { @($actual.scannedRoots | Where-Object { $_ -match 'YunXin' }).Count -eq 0 }
+    # 預設掃描範圍只有主 checkout 與其 git worktree，不含其他專案。
+    $defaultMain = Join-Path $env:USERPROFILE '.ai-agents'
+    $allowedRoots = @($defaultMain)
+    if (Test-Path -LiteralPath $defaultMain -PathType Container) {
+        $allowedRoots += @(git -C $defaultMain worktree list --porcelain | Where-Object { $_.StartsWith('worktree ') } | ForEach-Object { $_.Substring(9).Replace('/', '\') })
+    }
+    Test-Case C11 { @($actual.scannedRoots | Where-Object { $allowedRoots -notcontains $_ }).Count -eq 0 }
     $executorLines = @($actual.lines | Where-Object { $_.NextStop -match '^`?\[(?:派工\] |派工判定: )|^(?:Developer 派工|P\d+[=＝:：])' })
     if ($executorLines.Count -eq 0) { Write-Output 'SKIP C12 樣本不足' }
     else { Test-Case C12 { @($executorLines | Where-Object { $_.NextStepSummary -match '^`?\[(?:派工\] |派工判定: )|^(?:Developer 派工|P\d+[=＝:：])' }).Count -eq 0 } }

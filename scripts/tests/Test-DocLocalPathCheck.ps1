@@ -57,10 +57,10 @@ function Assert-True {
 # ---------------------------------------------------------------------------
 
 $violationSamples = @(
-    'C:\Users\Alice\a.md',
-    'D:\Programming\Projects\X',
+    'C:\Users\Wing\a.md',
+    'D:\Repos\SampleApp',
     'c:/users/bob/x',
-    'C:\\Users\\Alice\\.codex',
+    'C:\\Users\\Wing\\.codex',
     'E:\Work\repo',
     'C:\專案\文件.md'
 )
@@ -94,9 +94,9 @@ foreach ($sample in $cleanSamples) {
 Assert-Equal @(Find-LocalPathViolation -Text $null).Count 0 '$null 不回報'
 
 # token 終點：反引號、全形標點與句尾標點不屬於路徑。
-$inline = @(Find-LocalPathViolation -Text '見 `C:\Users\Alice\a.md`，與（D:\x\y）。')
+$inline = @(Find-LocalPathViolation -Text '見 `C:\Users\Wing\a.md`，與（D:\x\y）。')
 Assert-Equal $inline.Count 2 '同一行的兩個路徑皆回報'
-Assert-Equal $inline[0] 'C:\Users\Alice\a.md' '反引號終止 token'
+Assert-Equal $inline[0] 'C:\Users\Wing\a.md' '反引號終止 token'
 Assert-Equal $inline[1] 'D:\x\y' '全形括號終止 token'
 
 $sentence = @(Find-LocalPathViolation -Text 'Open E:\Work\repo. Then see (D:\x\y).')
@@ -107,16 +107,16 @@ Assert-Equal $sentence[1] 'D:\x\y' '句尾括號與句點不計入 token'
 # 修剪後只剩磁碟機根目錄的 token 不回報；有實際路徑片段者仍回報。
 Assert-Equal @(Find-LocalPathViolation -Text '(C:\)').Count 0 '括號內的單純磁碟機根目錄不回報'
 Assert-Equal @(Find-LocalPathViolation -Text '見 C:\].').Count 0 '修剪句尾括號與句點後只剩磁碟機根目錄時不回報'
-$parenPath = @(Find-LocalPathViolation -Text '(C:\Users\Alice\x)')
+$parenPath = @(Find-LocalPathViolation -Text '(C:\Users\Wing\x)')
 Assert-Equal $parenPath.Count 1 '括號內的實際路徑仍回報'
-Assert-Equal $parenPath[0] 'C:\Users\Alice\x' '括號內的實際路徑去除句尾括號'
+Assert-Equal $parenPath[0] 'C:\Users\Wing\x' '括號內的實際路徑去除句尾括號'
 
 # 佔位符豁免只看開頭：佔位符之前出現真實片段仍為違規。
-$partial = @(Find-LocalPathViolation -Text 'D:\Programming\<x>')
+$partial = @(Find-LocalPathViolation -Text 'D:\Repos\<x>')
 Assert-Equal $partial.Count 1 '真實根目錄後接佔位符仍為違規'
 
 # 路徑內嵌於 JSON 跳脫字串。
-$json = @(Find-LocalPathViolation -Text '{"path":"C:\\Users\\Alice\\.codex"}')
+$json = @(Find-LocalPathViolation -Text '{"path":"C:\\Users\\Wing\\.codex"}')
 Assert-Equal $json.Count 1 'JSON 字串中的跳脫路徑回報'
 
 # 空白終止字元以明確列舉寫出：U+0085、U+00A0、U+3000、U+2028 終止 token，U+FEFF 不終止。這些輸入也進入第 6 節的兩份實作比對。
@@ -198,25 +198,25 @@ function Invoke-PathCheck {
 try {
     # 4.1 staged：新增行含路徑時阻擋，並輸出相對路徑與行號。
     $repo = New-TestRepo 'staged-bad'
-    Write-RepoFile $repo 'docs/bad.md' @('# 標題', '路徑 C:\Users\Alice\x 在此')
+    Write-RepoFile $repo 'docs/bad.md' @('# 標題', '路徑 C:\Users\Wing\x 在此')
     Invoke-TestGit $repo @('add', '--', 'docs/bad.md')
     $result = Invoke-PathCheck $repo
     Assert-Equal $result.ExitCode 1 'staged .md 含路徑應退出碼 1'
-    Assert-True ($result.Output -match 'docs/bad\.md:2: C:\\Users\\Alice\\x') "輸出應含 docs/bad.md:2 與 token：$($result.Output)"
+    Assert-True ($result.Output -match 'docs/bad\.md:2: C:\\Users\\Wing\\x') "輸出應含 docs/bad.md:2 與 token：$($result.Output)"
     Assert-True ($result.Output -match 'doc-placement') '輸出應含修正指引'
 
     # 4.2 staged：agents/*.toml 同樣檢查。
     $repo = New-TestRepo 'staged-toml'
-    Write-RepoFile $repo 'agents/x.toml' @('name = "x"', 'note = "see D:\Programming\x"')
+    Write-RepoFile $repo 'agents/x.toml' @('name = "x"', 'note = "see D:\Repos\x"')
     Invoke-TestGit $repo @('add', '--', 'agents/x.toml')
     $result = Invoke-PathCheck $repo
     Assert-Equal $result.ExitCode 1 'staged .toml 含路徑應退出碼 1'
-    Assert-True ($result.Output -match 'agents/x\.toml:2: D:\\Programming\\x') "輸出應含 agents/x.toml:2：$($result.Output)"
+    Assert-True ($result.Output -match 'agents/x\.toml:2: D:\\Repos\\x') "輸出應含 agents/x.toml:2：$($result.Output)"
 
     # 4.3 負向：.local 與 *.local.md 以 git add -f 加入，含真實路徑仍放行。
     $repo = New-TestRepo 'staged-excluded'
-    Write-RepoFile $repo '.local/x.md' @('C:\Users\Alice\secret')
-    Write-RepoFile $repo 'AGENTS.local.md' @('D:\Programming\Projects\X')
+    Write-RepoFile $repo '.local/x.md' @('C:\Users\Wing\secret')
+    Write-RepoFile $repo 'AGENTS.local.md' @('D:\Repos\SampleApp')
     Write-RepoFile $repo 'sub/CONTEXT.local.md' @('E:\Work\repo')
     Invoke-TestGit $repo @('add', '-f', '--', '.local/x.md', 'AGENTS.local.md', 'sub/CONTEXT.local.md')
     $result = Invoke-PathCheck $repo
@@ -226,8 +226,8 @@ try {
     # 4.4 負向：佔位符、URL、單純磁碟機不回報；非 .md/.toml 副檔名不檢查。
     $repo = New-TestRepo 'staged-ok'
     Write-RepoFile $repo 'docs/ok.md' @('# 無路徑', '設定位於 C:\Users\<使用者>\.x 與 C:\<專案目錄>\x', '見 https://a.b 與 C:\')
-    Write-RepoFile $repo 'scripts/run.ps1' @('$p = ''C:\Users\Alice\x''')
-    Write-RepoFile $repo 'src/app.ts' @('const p = "D:\\Programming\\x"')
+    Write-RepoFile $repo 'scripts/run.ps1' @('$p = ''C:\Users\Wing\x''')
+    Write-RepoFile $repo 'src/app.ts' @('const p = "D:\\Repos\\x"')
     Invoke-TestGit $repo @('add', '--', 'docs/ok.md', 'scripts/run.ps1', 'src/app.ts')
     $result = Invoke-PathCheck $repo
     Assert-Equal $result.ExitCode 0 '佔位符、URL 與 .ps1/.ts 路徑不阻擋'
@@ -257,8 +257,8 @@ try {
 
     # 4.7 -All 不檢查 .local 與 *.local.md，也不檢查 .ps1。
     $repo = New-TestRepo 'all-excluded'
-    Write-RepoFile $repo '.local/x.md' @('C:\Users\Alice\secret')
-    Write-RepoFile $repo 'AGENTS.local.md' @('D:\Programming\Projects\X')
+    Write-RepoFile $repo '.local/x.md' @('C:\Users\Wing\secret')
+    Write-RepoFile $repo 'AGENTS.local.md' @('D:\Repos\SampleApp')
     Write-RepoFile $repo 'a.ps1' @('E:\Work\repo')
     Write-RepoFile $repo 'docs/ok.md' @('乾淨')
     Invoke-TestGit $repo @('add', '-f', '--', '.local/x.md', 'AGENTS.local.md', 'a.ps1', 'docs/ok.md')
@@ -269,8 +269,8 @@ try {
 
     # 4.8 -Extension 限縮檢查範圍。
     $repo = New-TestRepo 'extension'
-    Write-RepoFile $repo 'docs/bad.md' @('C:\Users\Alice\x')
-    Write-RepoFile $repo 'agents/x.toml' @('p = "D:\Programming\x"')
+    Write-RepoFile $repo 'docs/bad.md' @('C:\Users\Wing\x')
+    Write-RepoFile $repo 'agents/x.toml' @('p = "D:\Repos\x"')
     Invoke-TestGit $repo @('add', '--', 'docs/bad.md', 'agents/x.toml')
     $result = Invoke-PathCheck $repo @('-Extension', '.toml')
     Assert-Equal $result.ExitCode 1 '-Extension .toml 仍回報 toml 違規'
@@ -288,7 +288,7 @@ try {
 
     # 4.10 刪除檔案不被掃描（--diff-filter=ACMR）。
     $repo = New-TestRepo 'deleted'
-    Write-RepoFile $repo 'docs/gone.md' @('C:\Users\Alice\x')
+    Write-RepoFile $repo 'docs/gone.md' @('C:\Users\Wing\x')
     Invoke-TestGit $repo @('add', '--', 'docs/gone.md')
     Invoke-TestGit $repo @('commit', '-q', '-m', 'add')
     Invoke-TestGit $repo @('rm', '-q', '--', 'docs/gone.md')
@@ -304,11 +304,11 @@ try {
 
     # 4.12 檔名含空白時 git 於 +++ 行尾附加 Tab，仍須正確解析並阻擋。
     $repo = New-TestRepo 'space-name'
-    Write-RepoFile $repo 'docs/my file.md' @('# 標題', '路徑 C:\Users\Alice\x 在此')
+    Write-RepoFile $repo 'docs/my file.md' @('# 標題', '路徑 C:\Users\Wing\x 在此')
     Invoke-TestGit $repo @('add', '--', 'docs/my file.md')
     $result = Invoke-PathCheck $repo
     Assert-Equal $result.ExitCode 1 '檔名含空白的 staged .md 含路徑應退出碼 1'
-    Assert-True ($result.Output -match 'docs/my file\.md:2: C:\\Users\\Alice\\x') "輸出應含檔名 docs/my file.md：$($result.Output)"
+    Assert-True ($result.Output -match 'docs/my file\.md:2: C:\\Users\\Wing\\x') "輸出應含檔名 docs/my file.md：$($result.Output)"
 
     # -----------------------------------------------------------------------
     # 5. doc-path 提醒 hook（PostToolUse，經 tests\run-hook.ts 以子行程送 stdin JSON）
@@ -381,7 +381,7 @@ try {
     Write-RepoFile $hookRepo 'AGENTS.local.md' @('x')
     Write-RepoFile $hookRepo 'ignored.md' @('x')
     Write-RepoFile $hookRepo 'scripts/run.ps1' @('x')
-    $dirty = 'C:\Users\Alice\x'
+    $dirty = 'C:\Users\Wing\x'
     Assert-HookSilent (Invoke-PathHook (New-HookInput -Tool 'Write' -FilePath (Join-Path $hookRepo '.local\x.md') -Content $dirty)) '.local 不提醒'
     Assert-HookSilent (Invoke-PathHook (New-HookInput -Tool 'Write' -FilePath (Join-Path $hookRepo 'AGENTS.local.md') -Content $dirty)) '*.local.md 不提醒'
     Assert-HookSilent (Invoke-PathHook (New-HookInput -Tool 'Write' -FilePath (Join-Path $hookRepo 'ignored.md') -Content $dirty)) '被 .gitignore 忽略的 .md 不提醒'

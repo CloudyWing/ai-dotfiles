@@ -547,7 +547,7 @@ test('P2-b directory boundary', () => {
   expect(isUnder('C:\\Users\\X\\.ai-agents.wt\\a', root)).toBe(false)
 })
 test('P2-c filter cwd', () => {
-  expect(filterSessions([{ cwd: 'D:\\Programming\\Projects\\YunXin' }, {}, { cwd: 7 }, { cwd: root }], doc.scannedRoots).length).toBe(1)
+  expect(filterSessions([{ cwd: 'D:\\Repos\\SampleApp' }, {}, { cwd: 7 }, { cwd: root }], doc.scannedRoots).length).toBe(1)
 })
 test('P2-d named line', () => {
   expect(mapSessionToLine({ cwd: root, name: 'line-one' }, doc)).toBe('line-one')
