@@ -111,6 +111,7 @@
   - 正文結尾以連結列出同線的 `exceptions.md`、審查報告、過度設計評估表、執行端的結案報告或回報、文件同步報告與操作手冊，存在者才列。審查報告在正文只寫結論與未解 finding 數。其餘自行決定與不需要使用者動作的事項留在這些檔案，正文不列。完整 diff 不貼入正文，也不另存檔案。
   - 第 2 至 4 區的內容取自執行端回報的「結案確認資料」與同線 `exceptions.md` 中符合第 2 區條件的條目，協調者以實際 diff 覆核後彙整。改到程式碼檔的回報缺少「結案確認資料」時，於回收時依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」處理。主 Agent 自理的工作由協調者自行整理。
   - 結案報告寫在收尾訊息正文；工具提供的收尾摘要只寫現況，不重複正文各區的內容，分工見 `instructions.md` §2「規則與工具內建行為」。
+  - **結案標記檔**：已登記線（同線 `line.json` 存在）的協調者在該線結案、輸出結案報告的同一回合，把同一份正文寫入 `<work-root>/.local/ai-sessions/report/<lineSlug>/closure-report.md`，由協調者自行寫入，不派工。寫入前取得已驗證的 `LineContext`，檔案已存在時先依 `session-artifacts` skill「覆寫前備份」處理。`kind` 為 `adhoc` 的線與 bug 線同樣適用；保留 slug `coordination` 的全貌文件線不適用。未登記線的工作不為寫標記而登記線。此檔是工作總覽面板判定線已結案的訊號，檔名固定為 `closure-report.md`，與 Developer 的 `implement-closure-report.md` 是不同檔案。結案報告只是線仍在進行中的中途總結時不寫。結案報告涵蓋多條線時，每條已登記且已結案的線各寫一份，內容只含該線的部分；由子 Session 擔任 `Analyst` 的子線由該子 Session 自行寫入，主 Session 不代寫。已結案的線再度派工、開始新一輪修正或收到使用者在同線追加的需求時，協調者先把 `closure-report.md` 依覆寫前備份移入 `history/<lineSlug>/`，使進行中的線不被面板判為已結案。
 
 ## 規則、本機檔案與自動記憶的分界
 
