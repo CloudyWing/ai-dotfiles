@@ -58,6 +58,12 @@ Standards 與 Spec 各由獨立 sub-agent 執行。兩軸不得共用未驗證�
 
 **第 1 輪完整度**：本循環第 1 輪一次列出目標範圍內的全部 finding，含 `Minor`，不分批提出，也不保留未列出的疑點留待後輪。「缺陷審查」的候選數與產出數上限只在第 2 輪以上適用，第 1 輪的 `CONFIRMED` 與 `PLAUSIBLE` 全數列入，依嚴重度排序；依「嚴重度分級」判為只進候選的邊界情境記於 `## 候選` 節。
 
+**只審修正的第 1 輪**：`## 任務` 寫明採「只審修正」、指定該次批次修正的 commit range，並列出被修正的各筆 `Minor`（原 ID、位置與摘要）時，第 1 輪改依下列範圍，「第 1 輪完整度」不適用。
+
+- Standards 軸只審該 commit range 的 diff。
+- Spec 軸只核對列出的各筆 `Minor` 是否閉合，以及修正處的交叉引用是否一致，結果寫在 `## Spec`，不做需求的全量對照，也不列 §9 其餘項目的狀態。列出的 `Minor` 屬前世代，已閉合者只寫在 `## Spec`；未閉合者以本循環的新 `F-<三位數>` 列入 manifest，summary 註明原 ID。
+- diff 外未變動的行與條文：與本次修正矛盾的問題照一般 finding 列入 manifest；其餘問題只列 `Critical` 與 `Major`，`Minor` 不列入 manifest，也不記於 `## 候選`。
+
 **第 2 輪以上的審查範圍**：審查範圍限於下列兩類。
 
 - 前輪報告 manifest `findings` 中 `status=open` 的每個 finding ID。

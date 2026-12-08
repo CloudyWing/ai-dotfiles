@@ -126,7 +126,7 @@ Workflow 的 Phase 由 Claude subagent 承接時的契約見 `references/claude-
 
 ### 循環識別與重新起算
 
-Review 與實作修正循環範圍變動時的重新起算規則（3 類變動、6 步程序、`c3` 停止）見 `references/convergence.md`。
+Review 與實作修正循環另起新循環的規則（變動類型、6 步程序、世代將達 `c3` 時的「世代上限的整體檢視」）見 `references/convergence.md`。
 
 ## 驗證分層
 
