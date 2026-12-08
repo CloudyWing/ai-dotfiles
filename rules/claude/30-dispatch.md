@@ -70,9 +70,9 @@
 
 ### 派工的額度查詢與範圍
 
-額度查詢只供顯示與紀錄，不作派工的放行條件，也不參與執行者選擇。主 Agent 不因額度向使用者詢問是否派工或實測，advisor 授權除外。派工腳本不自動查詢額度，由主 Agent 以 `Get-CodexQuota.ps1` 手動查詢，時點為派工前、advisor 諮詢前、結案時，以及按需查詢。查詢失敗、快照過期或視窗重設時記為 unknown，派工照常進行，不推算餘額。
+額度查詢只供顯示與紀錄，不作派工的放行條件，也不參與執行者選擇。主 Agent 不因額度向使用者詢問是否派工或實測。派工腳本不自動查詢額度，由主 Agent 以 `Get-CodexQuota.ps1` 手動查詢，時點為派工前、結案時，以及按需查詢。查詢失敗、快照過期或視窗重設時記為 unknown，派工照常進行，不推算餘額。
 
-派工範圍由派遣契約明確宣告，額度不改寫範圍。派遣檔以 `targets` 的目標物件為範圍，顧問以派遣檔的 `question_ids` 為範圍，執行端不得自行拆分、增加或改變單位。
+派工範圍由派遣契約明確宣告，額度不改寫範圍。派遣檔以 `targets` 的目標物件為範圍，執行端不得自行拆分、增加或改變單位。
 
 低額度或 unknown 都不縮小範圍、不停止執行中的派工。服務端明確拒絕（例如 usage-limit）時，換 model、換帳號與整筆重跑由 Codex 入口依 `codex-dispatch` skill `references/run.md`「帳號」處理，Antigravity 入口依 `agy-dispatch` skill `references/run.md`「健康記錄與改派」處理，帳號用完時依「離線改派」；兩個入口以結束碼 1 回報的執行都記為失敗，依各自 `references/run.md` 的「重跑」整筆重跑。不論由入口換帳號重跑或由協調者重跑，都不以未執行的單位補寫結論。所有派工保存 usage，作為成本紀錄。
 
@@ -86,29 +86,6 @@ Codex 執行者的拒絕依下列步驟處置。
 2. 全數確認不可用後，依選派入口選出的下一位處置（審查與事實查核由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由同家族執行者審查、由 Claude 執行者承接事實查核，或依 `omitted` 與 `stopped` 的處置略過或停止；經 `Invoke-CodexRun.ps1` 的 `test` 只做瀏覽器與桌面的 MCP 臨場操作，`fallback.selection` 是選派入口在該執行者離線下重新選出的執行者，選出外部執行者時依其派工 skill 發動，沒有可用的外部執行者時選出 Claude 執行者，依 `executor-selection` skill「Claude 測試取證者派生契約」以 Claude 端登記的 MCP 承接；不含這兩類操作的測試取證本來就不走外部測試取證執行者，由呼叫端以 `build-test` 標籤選到 Claude 執行者），各狀態的處置見 `executor-selection` skill「狀態處置」。`Invoke-CodexRun.ps1` 已在結果 JSON 的 `fallback.selection` 附上選派入口的輸出，直接採用，不必重新呼叫。`fallback` 為 `null` 時，由主 Agent 把不可用的執行者以 `-Offline` 傳入（多個 id 以逗號連接，例如 `-Offline <執行者 id>,<執行者 id>`）重新呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔判定；帳號重新訂閱或額度提前恢復時，以 `scripts/Clear-CodexAccountHealth.ps1` 清除記錄，用法見 `codex-dispatch` skill `references/run.md`「帳號」。
 3. 依選派結果改由其他執行者承接，是登錄表比對的正常結果，不追加 exceptions；在報告或回報中註明實際執行者與原應承接者。主 Agent 不自行頂替，硬能力（影像產生）沒有替代者時停止並回報使用者。登入測試只在該契約的登入測試邊界內由 Claude 承接，超出邊界時停止並回報使用者。
 
-### advisor consult 的不限階段掛載點
+### 事實查核
 
-`advisor` 是意見評估角色。`advise` 由選派入口選出的執行者的入口（`executor.entry` 指定的入口腳本）發動，是 evidence-only 的唯讀諮詢，可由 `Analyst`、`Maintainer` 或主 Agent 在任一站作為詢問討論的對象。適用條件是推理密集，且判斷資料可事先整理成 evidence pack；大量讀寫、掃描、建置、測試與命令執行類工作不使用 advisor。evidence pack 的內容、執行端讀取邊界、檔位綁定、hash 檢查、題號檢查與報告落點依 `codex-dispatch` skill `references/run.md`「顧問（advise）」，經 `scripts\Invoke-AgyRun.ps1` 發動者的差異見 `agy-dispatch` skill `references/run.md`「依 task_type 的差異」。
-
-**諮詢類型**：諮詢分為下列兩類，執行者由登錄表依類型選出，授權要求不同。
-
-| 類別 | 適用條件 | 類型與執行者 | 授權 |
-| --- | --- | --- | --- |
-| 高風險決策的跨家族交叉檢查 | 符合任一項即屬高風險決策。改變公開契約、資料結構或安全邊界；不可逆操作（刪除、發版、force push） | `type=advise`，執行者由選派入口選出（受理 `advise` 的 `gated` 執行者，順序見 `candidates`） | 沿用 `[advisor 諮詢授權]` 與 `advisor_request_source=user-explicit` |
-| 事實查核 | 版本、API 行為、外部規格等須上網查證的事實 | `type=factcheck`，由選派入口選出（順序見 `candidates`）；沒有可用的外部執行者時改由選派入口選出的 Claude subagent 承接 | 不需使用者授權 |
-
-advisor 只在使用者授權後啟動，派遣檔的 `advisor_request_source` 填 `user-explicit`。主 Agent 判斷值得諮詢時先向使用者提出請求，請求本身不構成授權。使用者在當下 Session 已明確授權「送顧問不必詢問」時，同一 Session 內直接以 `user-explicit` 填寫派遣檔；該授權不延續到其他 Session。請求原文依選派入口回傳 `needs-authorization` 時的執行者固定如下。
-
-執行者為 Codex 時，附上當下查詢到的額度供使用者判斷：
-
-```text
-[advisor 諮詢授權] primary 剩餘 <n>%、secondary <剩餘 <m>% 或 無週視窗>；<推理密集點與資料已整理成 evidence pack 的理由>。是否執行 advisor 諮詢？
-```
-
-執行者為 Antigravity 時，派工腳本不查詢 agy 額度，不附額度欄位：
-
-```text
-[advisor 諮詢授權] 執行者 <executor.display>；<推理密集點與資料已整理成 evidence pack 的理由>。是否執行 advisor 諮詢？
-```
-
-授權後使用 evidence pack 的完整題號清單，不依額度縮小。授權不略過 service rejection、evidence pack hash 與唯讀邊界檢查。
+版本、API 行為、外部規格等須上網查證的事實，以 `type=factcheck` 呼叫選派入口，由選出的執行者查證（順序見 `candidates`）；沒有可用的外部執行者時改由選派入口選出的 Claude subagent 承接。事實查核不需使用者授權。

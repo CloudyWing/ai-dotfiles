@@ -11,7 +11,6 @@ function Get-AgyTaskTypeSetting {
     # 入口受理的 task_type 與各自的差異。不帶參數時回傳全部設定，帶參數且不受理時回傳 $null。
     # executor_label：prompt 中標明實際執行者那一行的標籤，由 agy 照抄到報告「## 總覽」第一行。
     # report_check：成功後對報告做的結構檢查，review-manifest 為 Test-RunReviewReport，$null 為只檢查報告存在且非空。
-    # evidence_only：evidence 全文內嵌 prompt、agy 不讀任何檔、輸出目錄為工作目錄；派遣檔須宣告 advisor_request_source、evidence_file、question_ids，結束時檢查報告含每個題號。
     # add_dir_roots：--add-dir 的範圍，ai-agents 為 ~\.ai-agents，report_line_root 為派遣檔的 report_line_root。
     # read_instructions：prompt 要求先以讀檔工具讀完 ~\.ai-agents\instructions.md 全文（全域規則載入時被截斷，見 design 7 B12）。
     # inventory：沙盒外產生 worktree-inventory.md（審查）。
@@ -19,12 +18,11 @@ function Get-AgyTaskTypeSetting {
     # images：影像產生。agy 的影像子代理把影像存在 agy 對話目錄（~\.gemini\antigravity-cli\brain\<conversation_id>），入口成功後複製到輸出目錄的 images；沒有取得影像為 failed image-missing。
     # structured：以 --json-schema 取得結構化輸出（design：{files:[{path,content}],summary}），入口把 files 寫入 Demo 目的地、summary 存成報告。
     $settings = [ordered]@{
-        review = [pscustomobject]@{ report_check = 'review-manifest'; executor_label = '審查者'; evidence_only = $false; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $true; structured = $false; images = $false; mcp = $false }
-        factcheck = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; evidence_only = $false; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $false }
-        advise = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; evidence_only = $true; add_dir_roots = @(); read_instructions = $false; inventory = $false; structured = $false; images = $false; mcp = $false }
-        design = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; evidence_only = $false; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $false; inventory = $false; structured = $true; images = $false; mcp = $false }
-        generate = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; evidence_only = $false; add_dir_roots = @(); read_instructions = $false; inventory = $false; structured = $false; images = $true; mcp = $false }
-        test = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; evidence_only = $false; add_dir_roots = @('execution_root', 'ai-agents', 'report_line_root'); read_instructions = $false; inventory = $false; structured = $false; images = $false; mcp = $true }
+        review = [pscustomobject]@{ report_check = 'review-manifest'; executor_label = '審查者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $true; structured = $false; images = $false; mcp = $false }
+        factcheck = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $false }
+        design = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $false; inventory = $false; structured = $true; images = $false; mcp = $false }
+        generate = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @(); read_instructions = $false; inventory = $false; structured = $false; images = $true; mcp = $false }
+        test = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('execution_root', 'ai-agents', 'report_line_root'); read_instructions = $false; inventory = $false; structured = $false; images = $false; mcp = $true }
     }
     if (-not $PSBoundParameters.ContainsKey('TaskType')) { return $settings }
     # OrderedDictionary 的鍵查詢不分大小寫，先以區分大小寫的比對確認受理。
@@ -104,9 +102,8 @@ function Read-AgyDispatchFile {
     }
 
     $errors = New-Object 'System.Collections.Generic.List[string]'
-    $knownKeys = @('schema', 'line_slug', 'dispatch_slug', 'task_type', 'profile', 'role_file', 'execution_root', 'report_line_root', 'report_name', 'targets', 'required_reads', 'cycle', 'advisor_request_source', 'evidence_file', 'question_ids', 'test_context_file')
-    $evidenceKeys = @('advisor_request_source', 'evidence_file', 'question_ids')
-    $requiredKeys = @($knownKeys | Where-Object { $_ -cne 'cycle' -and $_ -cne 'test_context_file' -and $evidenceKeys -cnotcontains $_ })
+    $knownKeys = @('schema', 'line_slug', 'dispatch_slug', 'task_type', 'profile', 'role_file', 'execution_root', 'report_line_root', 'report_name', 'targets', 'required_reads', 'cycle', 'test_context_file')
+    $requiredKeys = @($knownKeys | Where-Object { $_ -cne 'cycle' -and $_ -cne 'test_context_file' })
     $presentKeys = @($document.PSObject.Properties | ForEach-Object { $_.Name })
     foreach ($key in $presentKeys) {
         if ($knownKeys -cnotcontains $key) { $errors.Add('未知欄位：' + $key) }
@@ -204,36 +201,6 @@ function Read-AgyDispatchFile {
     }
     $executor = [pscustomobject]@{ id = [string]$matched[0].Id; display = [string]$matched[0].Display; model = [string]$matched[0].Model; effort = [string]$matched[0].Effort; mcp_servers = $matched[0].McpServers }
 
-    if ($taskSetting.evidence_only) {
-        # 授權：顧問每次都要使用者當輪授權，缺少或不是 user-explicit 時停止，不啟動 agy。
-        $source = Get-FieldValue 'advisor_request_source'
-        if ($presentKeys -cnotcontains 'advisor_request_source' -or $source -isnot [string] -or $source -cne 'user-explicit') {
-            throw (New-RunError -Code 'RunAdvisorAuthorizationRequired' -Message ('task_type ' + $taskType + ' 須由使用者當輪授權：advisor_request_source 必須是 user-explicit。') -ExitCode 2)
-        }
-        $evidenceErrors = New-Object 'System.Collections.Generic.List[string]'
-        foreach ($key in @('evidence_file', 'question_ids')) {
-            if ($presentKeys -cnotcontains $key) { $evidenceErrors.Add('缺少欄位：' + $key) }
-        }
-        $evidenceFile = Get-FieldValue 'evidence_file'
-        if ($presentKeys -ccontains 'evidence_file' -and ($evidenceFile -isnot [string] -or [string]::IsNullOrWhiteSpace($evidenceFile))) { $evidenceErrors.Add('evidence_file 必須是非空字串。') }
-        $questionValue = Get-FieldValue 'question_ids'
-        if ($presentKeys -ccontains 'question_ids') {
-            if ($questionValue -isnot [array] -or @($questionValue).Count -eq 0 -or @($questionValue | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) -or $_ -match '\s' }).Count -gt 0) {
-                $evidenceErrors.Add('question_ids 必須是非空陣列，每個元素是不含空白的非空字串。')
-            }
-        }
-        if (@($document.required_reads).Count -gt 0) { $evidenceErrors.Add('task_type ' + $taskType + ' 不開放讀檔，required_reads 必須是空陣列。') }
-        if ($evidenceErrors.Count -gt 0) {
-            throw (New-RunError -Code 'RunDispatchFileInvalid' -Message ('派遣檔無效：' + ($evidenceErrors -join '；')) -ExitCode 2 -Details @($evidenceErrors.ToArray()))
-        }
-    }
-    else {
-        $strayKeys = @($evidenceKeys | Where-Object { $presentKeys -ccontains $_ })
-        if ($strayKeys.Count -gt 0) {
-            throw (New-RunError -Code 'RunDispatchFileInvalid' -Message ('派遣檔無效：task_type ' + $taskType + ' 不得出現欄位 ' + ($strayKeys -join '、') + '。') -ExitCode 2 -Details @($strayKeys | ForEach-Object { '不適用欄位：' + $_ }))
-        }
-    }
-
     $testContextFile = $null
     if ($presentKeys -ccontains 'test_context_file') {
         $contextValue = Get-FieldValue 'test_context_file'
@@ -259,9 +226,6 @@ function Read-AgyDispatchFile {
         targets = [string[]]@($document.targets)
         required_reads = [string[]]@($document.required_reads)
         cycle = $cycle
-        advisor_request_source = if ($taskSetting.evidence_only) { [string](Get-FieldValue 'advisor_request_source') } else { $null }
-        evidence_file = if ($taskSetting.evidence_only) { [string](Get-FieldValue 'evidence_file') } else { $null }
-        question_ids = if ($taskSetting.evidence_only) { [string[]]@($document.question_ids) } else { [string[]]@() }
         test_context_file = $testContextFile
         dispatch_file_path = $Path
         task_setting = $taskSetting
@@ -320,12 +284,6 @@ function Test-AgyPreStart {
     foreach ($read in @($Order.required_reads)) { $checkedPaths.Add([string]$read) }
     foreach ($target in @($Order.targets)) { $checkedPaths.Add([string]$target) }
     $checkedPaths.Add([string]$Order.dispatch_file_path)
-    if ($Order.task_setting.evidence_only) {
-        # evidence 檔只檢查存在且非空，不驗證內容格式。
-        $evidencePath = [string]$Order.evidence_file
-        $checkedPaths.Add($evidencePath)
-        if ((Test-Absolute $evidencePath) -and [IO.File]::Exists($evidencePath) -and (New-Object System.IO.FileInfo -ArgumentList @($evidencePath)).Length -eq 0) { Add-Problem $evidencePath 'empty' }
-    }
     # 測試環境資料檔位於專案層固定位置（通常在主 checkout，線工作樹與 ~\.ai-agents 之外），不受可讀根目錄限制，改檢查固定的路徑形態。
     # agy 沒有檔案單位的授權，入口把它所在的目錄（只放測試環境資料）加入 --add-dir，見 Invoke-AgyAttempt。
     if (-not [string]::IsNullOrWhiteSpace([string]$Order.test_context_file)) {

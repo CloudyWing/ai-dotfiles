@@ -732,7 +732,7 @@ export function parseDispatch(value: unknown): Dispatch | null {
     errorDetail: typeof value.errorDetail === 'string' && value.errorDetail.trim() ? value.errorDetail : null }
 }
 
-const TASK_LABELS: Record<string, string> = { review: '審查', test: '測試', advise: '顧問', factcheck: '事實查核', image: '影像' }
+const TASK_LABELS: Record<string, string> = { review: '審查', test: '測試', factcheck: '事實查核', image: '影像' }
 export function dispatchTaskLabel(run: DispatchRun): string {
   return (run.TaskType && TASK_LABELS[run.TaskType]) || '派工'
 }

@@ -23,7 +23,7 @@ what_if：為 true 時只列出將清除的記錄，不寫檔。
 清除全部有效記錄。與 -ExecutorId 擇一。
 
 .PARAMETER ExecutorId
-只清除這些執行者 id 記錄的項目，多個以逗號連接（例如 agy-review,agy-advisor）。
+只清除這些執行者 id 記錄的項目，多個以逗號連接（例如 agy-review,agy-factcheck）。
 
 .PARAMETER MachineConfigPath
 machine.json 的絕對路徑，測試與診斷用。健康狀態檔取同目錄的 agy-health.json。預設為主 checkout 的 .local\machine.json。

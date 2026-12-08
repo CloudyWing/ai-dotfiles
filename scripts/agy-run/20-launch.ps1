@@ -102,9 +102,6 @@ function New-AgyPrompt {
         [AllowEmptyString()]
         [string]$ExecutorLine,
 
-        [AllowNull()]
-        [object]$Evidence,
-
         # 審查在沙盒外產生的工作樹盤點檔路徑；空值時 prompt 不列該行。
         [AllowNull()]
         [AllowEmptyString()]
@@ -136,23 +133,6 @@ function New-AgyPrompt {
     if ($Order.task_setting.structured) {
         # design：Demo 檔以結構化輸出回傳，由入口驗證後寫入目的地；summary 由入口存成報告檔。
         $outputRule = '輸出方式：不寫任何檔案、不執行任何命令。所有 Demo 檔以結構化輸出回傳，格式為 files（每筆含相對 Demo 根目錄的 path 與完整 content）加 summary；path 的副檔名限 .html、.css、.js、.json、.svg、.md，最多 20 檔、內容合計不超過 2 MiB。summary 寫成一段說明（做了什麼、沿用的範本與基準、尚未確認的事項），入口把它存成報告檔。'
-    }
-    if ($Order.task_setting.evidence_only) {
-        # evidence-only：不讀任何檔，evidence 全文內嵌，最終回答由入口存成報告檔。
-        $adviseLines = @(
-            'LineContext'
-            ('- lineSlug: ' + $Order.line_slug)
-            ('輸出目錄: ' + $OutputDirectory)
-            ('報告檔: ' + $ReportPath)
-            if (-not [string]::IsNullOrWhiteSpace($ExecutorLine)) { $executorLabel + ': ' + $ExecutorLine }
-            ''
-            '你只依下列 evidence 內容回答，不讀取任何檔案，不執行命令。'
-            $outputRule
-            '請在最終回答中，對題號清單的每一個題號各用一個標題（例如 `## <題號>`）回答；入口把最終回答存成報告檔，並檢查報告含每一個題號。'
-            ('題號: ' + (@($Order.question_ids) -join ', '))
-            ($script:AgyEvidenceBeginPrefix + ' sha256=' + $Evidence.sha256 + ' bytes=' + $Evidence.bytes + '>>>')
-        )
-        return (($adviseLines -join "`n") + "`n" + $Evidence.text + "`n" + $script:AgyEvidenceEndMarker + "`n")
     }
     $lines = @(
         'LineContext'

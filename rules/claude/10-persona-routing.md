@@ -32,7 +32,7 @@
 
 | 觸發條件 | 必載 skill |
 | --- | --- |
-| 發動 `codex exec` 或 advisor consult、撰寫派遣單、執行派遣回收判定 | `codex-dispatch` |
+| 發動 `codex exec`、撰寫派遣單、執行派遣回收判定 | `codex-dispatch` |
 | 發動 `scripts/Invoke-AgyRun.ps1`、處理 agy 健康記錄 | `agy-dispatch`（回收判定另載 `codex-dispatch`） |
 | 需要主 Agent 以外的執行者：判定派工執行者、標註任務類型與標籤、發動選派入口、處理外部執行者離線或執行者轉移 | `executor-selection` |
 | 執行或回收 `Clarify => Design => Implement => Review => Accept` Workflow、判定其共同收斂循環、執行結案前文件同步（含 bug 線），或規劃 Workflow 驗證與交付 | `workflow-orchestration` |
@@ -40,7 +40,7 @@
 
 ## 執行型 Agent
 
-以下 Agent 負責實際執行任務，不以 Persona 切換方式運作。Claude 端承接實作、掃描、盤點、取證與診斷；外部執行者只承接 Claude 端以外的類型，即測試（煙霧驗證的瀏覽器與桌面取證）、審查、顧問、事實校閱、影像產生與帶 `uiux` 標籤的 Demo 起草，同類型的先後由登錄表排序值與優先條件決定。執行者由執行者登錄表選出，見「跨平台派工掛載點」。使用者也可直接在 Codex 端觸發 `agents/codex/` 下的審查角色。
+以下 Agent 負責實際執行任務，不以 Persona 切換方式運作。Claude 端承接實作、掃描、盤點、取證與診斷；外部執行者只承接 Claude 端以外的類型，即測試（煙霧驗證的瀏覽器與桌面取證）、審查、事實校閱、影像產生與帶 `uiux` 標籤的 Demo 起草，同類型的先後由登錄表排序值與優先條件決定。執行者由執行者登錄表選出，見「跨平台派工掛載點」。使用者也可直接在 Codex 端觸發 `agents/codex/` 下的審查角色。
 
 | Agent | 觸發方式 | 規則來源 |
 | --- | --- | --- |

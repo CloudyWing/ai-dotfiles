@@ -1,55 +1,5 @@
 ﻿#Requires -Version 7.0
-# agy 入口由輸出產生報告與 evidence-only 的雜湊與題號檢查。依賴 codex-run\00-common.ps1。
-# Get-AgyEvidenceSnapshot、Get-AgyMissingQuestionId 與 codex-run\70-run.ps1 的同名邏輯各自維護，不共用（Codex 入口不改）。
-
-$script:AgyEvidenceBeginPrefix = '<<<EVIDENCE-BEGIN'
-$script:AgyEvidenceEndMarker = '<<<EVIDENCE-END>>>'
-
-function Get-AgyEvidenceSnapshot {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
-
-    # 一次讀入 evidence 檔：位元組長度、SHA-256 與解碼後的全文（去除 BOM）。內嵌與雜湊用同一份位元組，避免兩次讀取之間檔案被改。
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $text = (New-Object System.Text.UTF8Encoding -ArgumentList @($false)).GetString($bytes)
-    if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-    return [pscustomobject]@{
-        path = $Path
-        bytes = [long]$bytes.Length
-        sha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-        text = $text
-    }
-}
-
-function Test-AgyEvidenceInline {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$Prompt,
-        [Parameter(Mandatory)][object]$Evidence
-    )
-
-    # 取出 prompt 內嵌的 evidence 區段，與 evidence 檔全文逐字比對。
-    $begin = $Prompt.IndexOf($script:AgyEvidenceBeginPrefix, [StringComparison]::Ordinal)
-    if ($begin -lt 0) { return $false }
-    $lineEnd = $Prompt.IndexOf("`n", $begin, [StringComparison]::Ordinal)
-    if ($lineEnd -lt 0) { return $false }
-    $end = $Prompt.LastIndexOf("`n" + $script:AgyEvidenceEndMarker, [StringComparison]::Ordinal)
-    if ($end -lt $lineEnd) { return $false }
-    $embedded = $Prompt.Substring($lineEnd + 1, $end - $lineEnd - 1)
-    return $embedded -ceq [string]$Evidence.text
-}
-
-function Get-AgyMissingQuestionId {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$ReportPath,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$QuestionId
-    )
-
-    # 報告須含每一個題號（整個詞，前後不是字母數字、底線或連字號）。報告不存在時全部視為缺少。
-    $text = if ([IO.File]::Exists($ReportPath)) { [IO.File]::ReadAllText($ReportPath, (New-Object System.Text.UTF8Encoding -ArgumentList @($false))) } else { '' }
-    return [string[]]@($QuestionId | Where-Object { $text -cnotmatch ('(?<![A-Za-z0-9_-])' + [regex]::Escape($_) + '(?![A-Za-z0-9_-])') })
-}
+# agy 入口由輸出產生報告。依賴 codex-run\00-common.ps1。
 
 function Write-AgyReport {
     [CmdletBinding()]

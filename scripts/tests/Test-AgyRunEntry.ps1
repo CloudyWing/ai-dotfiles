@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param()
 
-# agy 入口（scripts\Invoke-AgyRun.ps1）的端對端測試：以假 agy 執行，涵蓋審查、事實校閱、顧問、各種失敗與拒絕。不呼叫服務端。
+# agy 入口（scripts\Invoke-AgyRun.ps1）的端對端測試：以假 agy 執行，涵蓋審查、事實校閱、各種失敗與拒絕。不呼叫服務端。
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
@@ -29,7 +29,6 @@ function New-EntryEnvironment {
     Write-TestUtf8 -Path (Join-Path $exec 'src\a.txt') -Text "alpha`n"
     Write-TestUtf8 -Path (Join-Path $exec 'role.md') -Text '# role'
     Write-TestUtf8 -Path (Join-Path $exec 'design.md') -Text '# design'
-    Write-TestUtf8 -Path (Join-Path $exec 'evidence.md') -Text "# 證據`n問題 Q1 與 Q2 的背景資料`n"
     Write-TestUtf8 -Path (Join-Path $aiRoot 'instructions.md') -Text '# rules'
     $reportRoot = Join-Path $exec '.local\ai-sessions\report\line-a'
     $null = [IO.Directory]::CreateDirectory($reportRoot)
@@ -52,10 +51,6 @@ function New-OrderFile {
         role_file = (Join-Path $Environment.Exec 'role.md'); execution_root = $Environment.Exec; report_line_root = $Environment.ReportRoot
         report_name = 'review-report.md'; targets = @(($Environment.Exec + '\src\')); required_reads = @((Join-Path $Environment.Exec 'design.md'))
         cycle = [ordered]@{ id = 'line-a-review'; round = 1; role = 'review' }
-    }
-    if ($TaskType -ceq 'advise') {
-        $setting['advisor_request_source'] = 'user-explicit'; $setting['evidence_file'] = (Join-Path $Environment.Exec 'evidence.md'); $setting['question_ids'] = @('Q1', 'Q2')
-        $setting['required_reads'] = @(); $setting['targets'] = @((Join-Path $Environment.Exec 'evidence.md')); $setting['report_name'] = 'advise-report.md'
     }
     if ($TaskType -ceq 'factcheck') { $setting['report_name'] = 'factcheck-report.md' }
     foreach ($key in $Override.Keys) { $setting[$key] = $Override[$key] }
@@ -317,52 +312,16 @@ try {
         Assert-Equal 0 @($health.entries).Count
     }
 
-    # ---------- 顧問 ----------
-    $e14 = New-EntryEnvironment -Name 'advise'
-    Set-Scenario -Environment $e14 -Scenario @{ response = "## Q1`n答案一`n`n## Q2`n答案二`n" }
-    $run14 = Invoke-Entry -Environment $e14 -OrderPath (New-OrderFile -Environment $e14 -TaskType 'advise' -Profile 'agy-advisor' -Slug 'advise-p1')
-    Test-Case 'AE22 顧問成功：evidence 全文內嵌於 prompt、工作目錄為輸出目錄、沒有 --add-dir、紀錄含 evidence 雜湊與題號檢查' {
+    # ---------- 已移除的 advise ----------
+    $e14 = New-EntryEnvironment -Name 'type-removed'
+    Set-Scenario -Environment $e14 -Scenario @{ response = 'x' }
+    $run14 = Invoke-Entry -Environment $e14 -OrderPath (New-OrderFile -Environment $e14 -TaskType 'advise' -Profile 'agy-factcheck' -Slug 'removed-p1')
+    Test-Case 'AE22 task_type advise 已移除：結束碼 2、RunTaskTypeUnsupported，沒有啟動 agy、沒有輸出目錄' {
         Assert-Json $run14
-        Assert-Equal 0 $run14.ExitCode
-        $call = @(Get-AgyCall -Directory $e14.Scenarios)[0]
-        $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
-        Assert-True $prompt.Contains("# 證據`n問題 Q1 與 Q2 的背景資料") 'evidence 全文應內嵌'
-        Assert-True $prompt.Contains('題號: Q1, Q2') '題號清單'
-        Assert-Equal (Split-Path -Parent $run14.Document.attempt.report_path) $call.cwd
-        Assert-True (@($call.args) -notcontains '--add-dir') '顧問不開放任何目錄'
-        $record = Get-Record -Path $run14.Document.attempt.record_path
-        Assert-Equal (Get-RunSha256File -Path (Join-Path $e14.Exec 'evidence.md')) $record.evidence.sha256
-        Assert-Equal $record.evidence.sha256 $record.evidence.sha256_end
-        Assert-Equal $true $record.evidence.inline_verified
-        Assert-Equal 'checked' $record.question_check
-        Assert-Equal 0 @($record.missing_question_ids).Count
-    }
-    $e15 = New-EntryEnvironment -Name 'advise-missing'
-    Set-Scenario -Environment $e15 -Scenario @{ response = "## Q1`n只回答一題`n" }
-    $run15 = Invoke-Entry -Environment $e15 -OrderPath (New-OrderFile -Environment $e15 -TaskType 'advise' -Profile 'agy-advisor' -Slug 'advise-p1')
-    Test-Case 'AE23 顧問報告缺題號：failed、questions-missing，紀錄列出缺漏題號，報告仍保留供查看' {
-        Assert-Equal 1 $run15.ExitCode
-        Assert-Equal 'questions-missing' $run15.Document.attempt.failure_reason
-        Assert-Equal @('Q2') @($run15.Document.attempt.missing_question_ids)
-        Assert-True (Test-Path -LiteralPath $run15.Document.attempt.report_path) '報告應保留'
-    }
-    $e16 = New-EntryEnvironment -Name 'advise-evidence-changed'
-    Set-Scenario -Environment $e16 -Scenario @{ response = "## Q1`na`n## Q2`nb`n"; modify_target = (Join-Path $e16.Exec 'evidence.md') }
-    $run16 = Invoke-Entry -Environment $e16 -OrderPath (New-OrderFile -Environment $e16 -TaskType 'advise' -Profile 'agy-advisor' -Slug 'advise-p1')
-    Test-Case 'AE24 顧問執行期間 evidence 被改：failed、source-changed' {
-        Assert-Equal 'source-changed' $run16.Document.attempt.failure_reason
-        $record = Get-Record -Path $run16.Document.attempt.record_path
-        Assert-True ($record.evidence.sha256 -cne $record.evidence.sha256_end) 'evidence 前後雜湊應不同'
-    }
-    $e17 = New-EntryEnvironment -Name 'advise-noauth'
-    Set-Scenario -Environment $e17 -Scenario @{ response = 'x' }
-    $run17 = Invoke-Entry -Environment $e17 -OrderPath (New-OrderFile -Environment $e17 -TaskType 'advise' -Profile 'agy-advisor' -Slug 'advise-p1' -Override @{ advisor_request_source = 'auto' })
-    Test-Case 'AE25 顧問沒有 user-explicit 授權：結束碼 2、RunAdvisorAuthorizationRequired，沒有啟動 agy、沒有輸出目錄' {
-        Assert-Json $run17
-        Assert-Equal 2 $run17.ExitCode
-        Assert-Equal 'RunAdvisorAuthorizationRequired' $run17.Document.error.code
-        Assert-Equal 0 @(Get-AgyCall -Directory $e17.Scenarios).Count
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $e17.ReportRoot 'runs'))) '不得建立 runs 目錄'
+        Assert-Equal 2 $run14.ExitCode
+        Assert-Equal 'RunTaskTypeUnsupported' $run14.Document.error.code
+        Assert-Equal 0 @(Get-AgyCall -Directory $e14.Scenarios).Count
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $e14.ReportRoot 'runs'))) '不得建立 runs 目錄'
     }
 
     # ---------- 啟動前停止 ----------

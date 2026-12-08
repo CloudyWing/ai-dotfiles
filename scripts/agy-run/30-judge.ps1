@@ -159,12 +159,8 @@ function Get-AgyRunResult {
 
         [switch]$TimedOut,
 
-        # 來源狀態前後不同（advise 為 evidence 雜湊不同）。
+        # 來源狀態前後不同。
         [switch]$SourceChanged,
-
-        # advise 報告缺少的題號；其他類型傳空陣列。
-        [AllowEmptyCollection()]
-        [string[]]$MissingQuestionId = @(),
 
         # design 的結構化輸出 files 筆數；不適用時為 $null。
         [Nullable[int]]$StructuredFileCount = $null,
@@ -223,8 +219,6 @@ function Get-AgyRunResult {
     if ([string]::IsNullOrWhiteSpace($response)) { return (& $finish 'failed' 'response-empty' $null $null $null $null) }
     # 7. 來源狀態改變。
     if ($SourceChanged) { return (& $finish 'failed' 'source-changed' $null $null $null $null) }
-    # 8. advise 缺題號。
-    if (@($MissingQuestionId).Count -gt 0) { return (& $finish 'failed' 'questions-missing' $null $null $null $null) }
-    # 9. 其餘。
+    # 8. 其餘。
     return (& $finish 'success' $null $null $null $null $null)
 }

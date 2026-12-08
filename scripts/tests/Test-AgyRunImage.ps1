@@ -98,7 +98,7 @@ function New-GenerateEnvironment {
     Write-TestUtf8 -Path (Join-Path $aiRoot 'instructions.md') -Text '# rules'
     $reportRoot = Join-Path $exec '.local\ai-sessions\report\line-a'
     $null = [IO.Directory]::CreateDirectory($reportRoot)
-    $registry = New-AgyTestRegistry -Directory (Join-Path $envBase 'registry') -Executor @(@{ id = 'agy-generate'; accepts = @('generate'); order = 34; model = 'gemini-fake-model'; effort = 'medium'; gated = $false; tags = @('image-gen') })
+    $registry = New-AgyTestRegistry -Directory (Join-Path $envBase 'registry') -Executor @(@{ id = 'agy-generate'; accepts = @('generate'); order = 34; model = 'gemini-fake-model'; effort = 'medium'; tags = @('image-gen') })
     $settingsPath = Join-Path $envBase 'gemini\antigravity-cli\settings.json'
     return [pscustomobject]@{
         Base = $envBase; Exec = $exec; AiRoot = $aiRoot; ReportRoot = $reportRoot; Machine = (New-TestMachineConfig -Directory (Join-Path $envBase 'machine')); Registry = $registry
@@ -182,7 +182,7 @@ try {
         Assert-True (-not [IO.Directory]::Exists((Join-Path (Split-Path -Parent $run3.Document.attempt.report_path) 'images'))) '不得建立 images'
     }
     Test-Case 'IE05 只有 generate 啟用影像取得，其他類型沒有 images 欄位' {
-        foreach ($type in @('review', 'factcheck', 'advise', 'design')) { Assert-True (-not (Get-AgyTaskTypeSetting -TaskType $type).images) ($type + ' 不取影像') }
+        foreach ($type in @('review', 'factcheck', 'design')) { Assert-True (-not (Get-AgyTaskTypeSetting -TaskType $type).images) ($type + ' 不取影像') }
         Assert-True (Get-AgyTaskTypeSetting -TaskType 'generate').images 'generate 取影像'
         Assert-True (-not (Get-AgyTaskTypeSetting -TaskType 'generate').structured) 'generate 不是 structured'
     }

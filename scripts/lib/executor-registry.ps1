@@ -149,7 +149,12 @@ function ConvertTo-ExecutorRegistry {
     $modelPattern = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
     # 已移除的欄位。出現時登錄表無效，避免舊設定被靜默忽略。
     $removedTypeKeys = @('crossFamily', 'degradable')
-    $removedExecutorKeys = @('escalationOnly', 'escalatesTo', 'onOffline')
+    $removedExecutorKeys = [ordered]@{
+        escalationOnly = '下一位執行者由候選排序決定'
+        escalatesTo    = '下一位執行者由候選排序決定'
+        onOffline      = '下一位執行者由候選排序決定'
+        gated          = '執行者不再有授權門檻'
+    }
     # 類型的優先條件可用的約束名稱：執行者家族不等於實作者家族。
     $preferenceConstraints = @('family')
     $maxTagVocabulary = 9
@@ -236,7 +241,7 @@ function ConvertTo-ExecutorRegistry {
         $id = Get-ExecutorRegistryProperty $node 'id'
         if ($id -isnot [string] -or $id -cnotmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$') { & $fail 'executors[].id 必須為符合 ^[a-z0-9]+(?:-[a-z0-9]+)*$ 的字串' }
         if ($ids.ContainsKey($id)) { & $fail ('執行者 id 重複：{0}' -f $id) }
-        foreach ($removedKey in $removedExecutorKeys) { if ($null -ne $node.PSObject.Properties[$removedKey]) { & $fail ('執行者 {0} 的 {1} 已移除；下一位執行者由候選排序決定' -f $id, $removedKey) } }
+        foreach ($removedKey in $removedExecutorKeys.Keys) { if ($null -ne $node.PSObject.Properties[$removedKey]) { & $fail ('執行者 {0} 的 {1} 已移除；{2}' -f $id, $removedKey, $removedExecutorKeys[$removedKey]) } }
         $ids[$id] = $true
         $order = Get-ExecutorRegistryProperty $node 'order'
         if ($order -isnot [int] -and $order -isnot [long]) { & $fail ('執行者 {0} 的 order 必須為整數' -f $id) }
@@ -342,8 +347,6 @@ function ConvertTo-ExecutorRegistry {
                 $when[$property.Name] = $property.Value
             }
         }
-        $gated = Get-ExecutorRegistryProperty $node 'gated'
-        if ($gated -isnot [bool]) { & $fail ('執行者 {0} 的 gated 必須為布林' -f $id) }
         $executors.Add([pscustomobject]@{
                 Id              = $id
                 Display         = $display
@@ -361,7 +364,6 @@ function ConvertTo-ExecutorRegistry {
                 Tags            = $tags
                 When            = $when
                 Order           = [long]$order
-                Gated           = $gated
             })
     }
 

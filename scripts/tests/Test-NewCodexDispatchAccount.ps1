@@ -58,7 +58,7 @@ function NcCanSymlink {
     catch { return $false }
 }
 
-# 建立來源 Codex home（四個檔位設定檔）。
+# 建立來源 Codex home（登錄表的各檔位設定檔）。
 function NcNewEnv {
     param([string]$Name, [bool]$MachineDirectory)
     $root = NcNewDir -Name $Name

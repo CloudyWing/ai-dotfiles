@@ -150,10 +150,6 @@ Test-Case 'J18 來源狀態改變：failed、source-changed' {
     $verdict = Get-AgyRunResult -Output (New-SyntheticOutput -Result $okResult) -ExitCode 0 -SourceChanged -NowUtc $now
     Assert-Equal 'source-changed' $verdict.failure_reason
 }
-Test-Case 'J19 advise 缺題號：failed、questions-missing' {
-    $verdict = Get-AgyRunResult -Output (New-SyntheticOutput -Result $okResult) -ExitCode 0 -MissingQuestionId @('Q2') -NowUtc $now
-    Assert-Equal 'questions-missing' $verdict.failure_reason
-}
 Test-Case 'J20 全部條件通過：success，usage 轉成成本列欄位' {
     $verdict = Get-AgyRunResult -Output (New-SyntheticOutput -Result $okResult) -ExitCode 0 -NowUtc $now
     Assert-Equal 'success' $verdict.result
@@ -169,7 +165,7 @@ Test-Case 'J21 判定表順序：逾時先於其他、權限訊號先於非零�
     Assert-Equal 'permission-skipped' (Get-AgyRunResult -Output (New-SyntheticOutput -Result $both) -ExitCode 1 -NowUtc $now).failure_reason
     Assert-Equal 'nonzero-exit' (Get-AgyRunResult -Output (New-SyntheticOutput -Result @{ status = 'SUCCESS'; response = '' }) -ExitCode 1 -NowUtc $now).failure_reason
     Assert-Equal 'response-empty' (Get-AgyRunResult -Output (New-SyntheticOutput -Result @{ status = 'SUCCESS'; response = '' }) -ExitCode 0 -SourceChanged -NowUtc $now).failure_reason
-    Assert-Equal 'source-changed' (Get-AgyRunResult -Output (New-SyntheticOutput -Result $okResult) -ExitCode 0 -SourceChanged -MissingQuestionId @('Q1') -NowUtc $now).failure_reason
+    Assert-Equal 'source-changed' (Get-AgyRunResult -Output (New-SyntheticOutput -Result $okResult) -ExitCode 0 -SourceChanged -NowUtc $now).failure_reason
 }
 Test-Case 'J22 沒有 result 事件但 stderr 含 model 不支援（參數階段拒絕）：rejected' {
     $output = New-SyntheticOutput -Stderr 'error: invalid model selection (--model "x"): model x is not recognized as a known model or custom model in settings'

@@ -1,11 +1,11 @@
 ﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
-對一份派遣檔執行一次一次性的 agy（Antigravity CLI）呼叫（task_type 為 review、factcheck、advise、design、generate 或 test），固定使用 plan 模式與每次注入的 deny 設定檔。
+對一份派遣檔執行一次一次性的 agy（Antigravity CLI）呼叫（task_type 為 review、factcheck、design、generate 或 test），固定使用 plan 模式與每次注入的 deny 設定檔。
 
 .DESCRIPTION
 stdout 輸出單一 ASCII 跳脫的 JSON 結果文件（schema ai-agents.agy-run-result.v1），stderr 輸出診斷行。入口只啟動一次 agy，不自動重試。
-結束碼：0 成功；1 執行完成但結果為失敗（含逾時、permission-skipped、輸出空白、來源被改、題號缺漏、design 的 demo-empty、demo-path-invalid、demo-locked，generate 的 image-missing、image-copy-failed）；2 派遣檔無效或啟動前檢查不合格；
+結束碼：0 成功；1 執行完成但結果為失敗（含逾時、permission-skipped、輸出空白、來源被改、design 的 demo-empty、demo-path-invalid、demo-locked，generate 的 image-missing、image-copy-failed）；2 派遣檔無效或啟動前檢查不合格；
 3 找不到 agy，agy 全域設定含寫入類 allow 規則（AgyPermissionRulesUnsafe），或 test 的全域 MCP 設定已有同名的 aia- 伺服器（AgyMcpNameConflict）；4 被服務端拒絕（額度用完或 model 不支援），結果文件的 fallback.selection 附選派入口的輸出。
 流程與契約見 skills\agy-dispatch\references\run.md。
 

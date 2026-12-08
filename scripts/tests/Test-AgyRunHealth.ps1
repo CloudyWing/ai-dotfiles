@@ -67,20 +67,20 @@ Test-Case 'AH03 model 不支援：到期為記錄時間加 24 小時，expires_b
 Test-Case 'AH04 同鍵覆蓋：額度用完只保留一筆；model 不支援依 model 各一筆（不分大小寫）' {
     $directory = New-HealthDirectory -Name 'h04'
     $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-review' -Model 'gemini-a' -ReasonCode 'usage-limit' -NowUtc $now
-    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-advisor' -Model 'gemini-b' -ReasonCode 'usage-limit' -NowUtc $now.AddMinutes(5)
+    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-factcheck' -Model 'gemini-b' -ReasonCode 'usage-limit' -NowUtc $now.AddMinutes(5)
     $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-review' -Model 'gemini-a' -ReasonCode 'model-not-supported' -NowUtc $now
     $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-review' -Model 'GEMINI-A' -ReasonCode 'model-not-supported' -NowUtc $now.AddMinutes(6)
-    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-advisor' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now
+    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-factcheck' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now
     $entries = @((Read-HealthFile -Directory $directory).entries)
     Assert-Equal 3 $entries.Count
     Assert-Equal 1 @($entries | Where-Object { $_.reason_code -ceq 'usage-limit' }).Count
-    Assert-Equal 'agy-advisor' @($entries | Where-Object { $_.reason_code -ceq 'usage-limit' })[0].executor_id
+    Assert-Equal 'agy-factcheck' @($entries | Where-Object { $_.reason_code -ceq 'usage-limit' })[0].executor_id
     Assert-Equal 2 @($entries | Where-Object { $_.reason_code -ceq 'model-not-supported' }).Count
 }
 Test-Case 'AH05 已到期的舊項目在重寫後不再保留' {
     $directory = New-HealthDirectory -Name 'h05'
     $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-review' -Model 'gemini-a' -ReasonCode 'model-not-supported' -NowUtc $now
-    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-advisor' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now.AddHours(30)
+    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-factcheck' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now.AddHours(30)
     Assert-Equal @('gemini-b') @((Read-HealthFile -Directory $directory).entries | ForEach-Object { $_.model })
 }
 
@@ -89,7 +89,7 @@ Test-Case 'AH06 成功時清除同鍵項目：額度用完與同 model 的 model
     $directory = New-HealthDirectory -Name 'h06'
     $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-review' -Model 'gemini-a' -ReasonCode 'usage-limit' -NowUtc $now
     $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-review' -Model 'gemini-a' -ReasonCode 'model-not-supported' -NowUtc $now
-    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-advisor' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now
+    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-factcheck' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now
     Assert-True (Clear-AgyHealthEntry -HealthDirectory $directory -Model 'gemini-a' -NowUtc $now.AddMinutes(1)) '有符合項目時回傳 true'
     Assert-Equal @('gemini-b') @((Read-HealthFile -Directory $directory).entries | ForEach-Object { $_.model })
 }
@@ -97,7 +97,7 @@ Test-Case 'AH07 沒有符合項目、檔案不存在、檔案無效時成功清�
     $directory = New-HealthDirectory -Name 'h07'
     Assert-Equal $false (Clear-AgyHealthEntry -HealthDirectory $directory -Model 'gemini-a' -NowUtc $now)
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $directory 'agy-health.json'))) '不應建立檔案'
-    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-advisor' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now
+    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-factcheck' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $now
     $before = Get-Fingerprint -Path (Join-Path $directory 'agy-health.json')
     Assert-Equal $false (Clear-AgyHealthEntry -HealthDirectory $directory -Model 'gemini-a' -NowUtc $now)
     Assert-Equal $before (Get-Fingerprint -Path (Join-Path $directory 'agy-health.json'))
@@ -161,7 +161,7 @@ function New-ClearFixture {
     $machine = New-TestMachineConfig -Directory $directory
     $future = [DateTimeOffset]::UtcNow
     $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-review' -Model 'gemini-a' -ReasonCode 'usage-limit' -NowUtc $future
-    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-advisor' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $future
+    $null = Register-AgyHealth -HealthDirectory $directory -ExecutorId 'agy-factcheck' -Model 'gemini-b' -ReasonCode 'model-not-supported' -NowUtc $future
     return [pscustomobject]@{ Directory = $directory; Machine = $machine; Health = (Join-Path $directory 'agy-health.json') }
 }
 Test-Case 'AH13 Clear-AgyHealth -All：清除全部有效記錄，輸出 JSON 含 removed 與 remaining' {
@@ -179,7 +179,7 @@ Test-Case 'AH14 Clear-AgyHealth -ExecutorId：只清除指定執行者記錄的�
     $run = Invoke-Clear -Arguments @('-ExecutorId', 'agy-review', '-MachineConfigPath', $fixture.Machine)
     Assert-Equal 0 $run.ExitCode
     Assert-Equal @('agy-review') @($run.Document.removed | ForEach-Object { $_.executor_id })
-    Assert-Equal @('agy-advisor') @((Read-HealthFile -Directory $fixture.Directory).entries | ForEach-Object { $_.executor_id })
+    Assert-Equal @('agy-factcheck') @((Read-HealthFile -Directory $fixture.Directory).entries | ForEach-Object { $_.executor_id })
 }
 Test-Case 'AH15 Clear-AgyHealth -WhatIf：列出將清除的項目但不改檔（雜湊與修改時間不變）' {
     $fixture = New-ClearFixture -Name 'h15'

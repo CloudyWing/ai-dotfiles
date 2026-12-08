@@ -22,7 +22,7 @@ agy 健康記錄（usage-limit 擋下全部 antigravity 執行者，model-not-su
 lib\agy-health.ps1，健康狀態檔取 machine.json 同目錄的 agy-health.json，與 Codex 的判定互不載入。
 腳本與這三個檔都不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程，輸出由輸入、登錄表、讀到的檔案與現在時間決定。
 
-結束碼：0 為 selected；10 為 needs-user-decision；20 為 needs-authorization；21 為 omitted（類型宣告 skippable 且沒有可選候選，含候選因未完成次數達上限而用盡）；22 為 stopped；
+結束碼：0 為 selected；10 為 needs-user-decision；21 為 omitted（類型宣告 skippable 且沒有可選候選，含候選因未完成次數達上限而用盡）；22 為 stopped；
 2 為標註無效；3 為登錄表不存在或無效；
 1 為內部錯誤，或 lib\executor-registry.ps1 不存在或無法載入（SelectorRegistryLibraryUnavailable），
 或 lib\codex-account-health.ps1 不存在或無法載入（SelectorHealthLibraryUnavailable），
@@ -52,9 +52,6 @@ lib\agy-health.ps1，健康狀態檔取 machine.json 同目錄的 agy-health.jso
 
 .PARAMETER ImplementerFamily
 實作者家族，值須為登錄表執行者的 family（-Describe 的 executors[].family 可查）。有效優先條件含 family 時必填。
-
-.PARAMETER Authorized
-使用者已授權 gated 執行者。
 
 .PARAMETER Offline
 經服務端拒絕且確認不可用的執行者 id，可用逗號分隔多個。帳號健康記錄有效期間內的略過由本腳本自行讀取，不必列入。
@@ -91,7 +88,6 @@ param(
     [string[]]$Tags,
     [string[]]$Prefer,
     [string]$ImplementerFamily,
-    [switch]$Authorized,
     [string[]]$Offline,
     [string[]]$Incomplete,
     [string]$EscalateFrom,
@@ -117,7 +113,7 @@ $script:MachineConfigPathProvided = $PSBoundParameters.ContainsKey('MachineConfi
 $script:FamilyPreference = 'family'
 $script:PreferenceCaptions = @{ family = '找不到不同模型家族的執行者，改由同家族審查' }
 # 判定行的白話對照（與 executor-selection skill「判定行的白話對照」一致）。登錄表未列的類型與旗標以原名顯示。
-$script:TypeVerbs = @{ edit = '改檔'; survey = '盤點取證'; design = '設計起草'; test = '測試取證'; generate = '產生影像'; factcheck = '事實查核'; review = '審查'; advise = '提供顧問意見' }
+$script:TypeVerbs = @{ edit = '改檔'; survey = '盤點取證'; design = '設計起草'; test = '測試取證'; generate = '產生影像'; factcheck = '事實查核'; review = '審查' }
 $script:FlagPhrases = @{ 'E=True' = '範圍已列明'; 'E=False' = '範圍需自行探索'; 'T=True' = '需要建置測試'; 'T=False' = '不需建置測試' }
 $script:SkipReasonPhrases = @{ offline = '離線'; 'incomplete-limit' = '未完成次數已達上限' }
 $script:HealthReasonCode = 'account-health'
@@ -241,7 +237,7 @@ function ConvertTo-HealthUntilText {
 }
 
 function Get-ExecutorSelection {
-    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string]$ImplementerFamily, [bool]$IsAuthorized, [string[]]$OfflineIds, $IncompleteCounts, $HealthContext, $AgyHealthContext = $null)
+    param($Registry, [string]$TypeName, $Flags, [string[]]$EffectiveTags, [string[]]$Preferences, [string]$ImplementerFamily, [string[]]$OfflineIds, $IncompleteCounts, $HealthContext, $AgyHealthContext = $null)
 
     $reasons = @{}
     $ranked = New-Object 'System.Collections.Generic.List[object]'
@@ -301,10 +297,7 @@ function Get-ExecutorSelection {
         $reasons[$id] = 'selected'
     }
 
-    if ($null -ne $chosen) {
-        if ($chosen.Executor.Gated -and -not $IsAuthorized) { $status = 'needs-authorization'; $reason = 'authorization-required' }
-        else { $status = 'selected'; $reason = 'best-match' }
-    }
+    if ($null -ne $chosen) { $status = 'selected'; $reason = 'best-match' }
     elseif ($candidates.Count -eq 0) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = 'no-eligible-executor' }
     elseif ($hitIncompleteLimit) { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'needs-user-decision' }); $reason = 'all-candidates-exhausted' }
     else { $status = $(if ($Registry.Types[$TypeName].Skippable) { 'omitted' } else { 'stopped' }); $reason = $(if ($hitHealth) { $script:HealthReasonCode } elseif ($hitAgyHealth) { $script:AgyHealthReasonCode } else { 'offline' }) }
@@ -352,7 +345,6 @@ function Get-DispatchLine {
     if ($null -ne $Selection.Executor) { $name = $Selection.Executor.Display }
     $head = switch ($Selection.Status) {
         'selected' { '交給 {0}' -f $name }
-        'needs-authorization' { '等你授權後交給 {0}' -f $name }
         'needs-user-decision' { '需你決定，目前沒有可交付的執行者' }
         'stopped' { '停止，沒有可用的執行者' }
         'omitted' { '不執行，沒有可用的執行者，這項工作可以不做' }
@@ -397,7 +389,6 @@ function Get-StatusExitCode {
     switch ($Status) {
         'selected' { return 0 }
         'needs-user-decision' { return 10 }
-        'needs-authorization' { return 20 }
         'omitted' { return 21 }
         'stopped' { return 22 }
     }
@@ -429,7 +420,6 @@ function Get-DescribeDocument {
             tags     = @($executor.Tags)
             when     = $executor.When
             order    = $executor.Order
-            gated    = $executor.Gated
         }
         switch ($executor.Platform) {
             'claude' { $row['model'] = $executor.Model; $row['selfRepair'] = $executor.SelfRepair }
@@ -580,14 +570,13 @@ function Invoke-Selector {
         if (-not [string]::IsNullOrWhiteSpace($agyHealthDirectory)) { $agyHealthContext = Get-AgyHealthContext -HealthDirectory $agyHealthDirectory -NowUtc $now }
     }
 
-    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -ImplementerFamily $ImplementerFamily -IsAuthorized ([bool]$Authorized) -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup -HealthContext $healthContext -AgyHealthContext $agyHealthContext
+    $selection = Get-ExecutorSelection -Registry $registry -TypeName $Type -Flags $flags -EffectiveTags $effectiveTags -Preferences $preferences.ToArray() -ImplementerFamily $ImplementerFamily -OfflineIds $offlineIds -IncompleteCounts $incompleteLookup -HealthContext $healthContext -AgyHealthContext $agyHealthContext
 
     $labels = [ordered]@{}
     foreach ($flag in @($registry.Flags)) { if ($flags.ContainsKey($flag)) { $labels[$flag] = $flags[$flag] } }
     $labels['tags'] = @($effectiveTags)
     $labels['prefer'] = @($preferences.ToArray())
     if ($needsFamily) { $labels['implementerFamily'] = $ImplementerFamily } else { $labels['implementerFamily'] = $null }
-    $labels['authorized'] = [bool]$Authorized
     $labels['offline'] = @($offlineIds)
     $labels['incomplete'] = $incompleteCounts
     $labels['health'] = [ordered]@{

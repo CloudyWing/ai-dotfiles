@@ -8,55 +8,6 @@ function Write-RunDiagnostic {
     [Console]::Error.WriteLine($Message)
 }
 
-$script:RunEvidenceBeginPrefix = '<<<EVIDENCE-BEGIN'
-$script:RunEvidenceEndMarker = '<<<EVIDENCE-END>>>'
-
-function Get-RunEvidenceSnapshot {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
-
-    # 一次讀入 evidence 檔：位元組長度、SHA-256 與解碼後的全文（去除 BOM）。內嵌與雜湊用同一份位元組，避免兩次讀取之間檔案被改。
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $text = (New-Object System.Text.UTF8Encoding -ArgumentList @($false)).GetString($bytes)
-    if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-    return [pscustomobject]@{
-        path = $Path
-        bytes = [long]$bytes.Length
-        sha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-        text = $text
-    }
-}
-
-function Test-RunEvidenceInline {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$Prompt,
-        [Parameter(Mandatory)][object]$Evidence
-    )
-
-    # 取出 prompt 內嵌的 evidence 區段，與 evidence 檔全文逐字比對。
-    $begin = $Prompt.IndexOf($script:RunEvidenceBeginPrefix, [StringComparison]::Ordinal)
-    if ($begin -lt 0) { return $false }
-    $lineEnd = $Prompt.IndexOf("`n", $begin, [StringComparison]::Ordinal)
-    if ($lineEnd -lt 0) { return $false }
-    $end = $Prompt.LastIndexOf("`n" + $script:RunEvidenceEndMarker, [StringComparison]::Ordinal)
-    if ($end -lt $lineEnd) { return $false }
-    $embedded = $Prompt.Substring($lineEnd + 1, $end - $lineEnd - 1)
-    return $embedded -ceq [string]$Evidence.text
-}
-
-function Get-RunMissingQuestionId {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$ReportPath,
-        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$QuestionId
-    )
-
-    # 報告須含每一個題號（整個詞，前後不是字母數字、底線或連字號）。報告不存在時全部視為缺少。
-    $text = if ([IO.File]::Exists($ReportPath)) { [IO.File]::ReadAllText($ReportPath, (New-Object System.Text.UTF8Encoding -ArgumentList @($false))) } else { '' }
-    return [string[]]@($QuestionId | Where-Object { $text -cnotmatch ('(?<![A-Za-z0-9_-])' + [regex]::Escape($_) + '(?![A-Za-z0-9_-])') })
-}
-
 function Get-RunMcpToolCallSummary {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$EventStreamPath)
@@ -87,7 +38,6 @@ function New-RunPrompt {
         [Parameter(Mandatory)][string]$OutputDirectory,
         [Parameter(Mandatory)][string]$ReportPath,
         [AllowNull()][AllowEmptyString()][string]$ReviewerLine,
-        [AllowNull()][object]$Evidence,
         # 審查在沙盒外產生的工作樹盤點檔路徑；空值時 prompt 不列該行。
         [AllowNull()][AllowEmptyString()][string]$WorktreeInventoryPath,
         # 子行程環境已設定 GIT_DIR 與 GIT_WORK_TREE（submodule 或 linked worktree 子目錄）時為 true，prompt 多一行清除寫法說明。
@@ -96,22 +46,6 @@ function New-RunPrompt {
 
     # 「審查者:」（審查以外為「執行者:」）行由執行端照抄到報告「## 總覽」第一行，使報告標明實際執行者與 model。
     $executorLabel = [string]$Order.task_setting.executor_label
-    if ($Order.task_setting.evidence_only) {
-        # evidence-only：不開放任何檔案，evidence 全文內嵌，最後訊息由入口存成報告檔。
-        $adviseLines = @(
-            'LineContext'
-            ('- lineSlug: ' + $Order.line_slug)
-            ('輸出目錄: ' + $OutputDirectory)
-            ('報告檔: ' + $ReportPath)
-            if (-not [string]::IsNullOrWhiteSpace($ReviewerLine)) { $executorLabel + ': ' + $ReviewerLine }
-            ''
-            '你只依下列 evidence 內容回答，不讀取任何檔案，不執行命令。'
-            '請在最後訊息中，對題號清單的每一個題號各用一個標題（例如 `## <題號>`）回答；入口把最後訊息存成報告檔，並檢查報告含每一個題號。'
-            ('題號: ' + (@($Order.question_ids) -join ', '))
-            ($script:RunEvidenceBeginPrefix + ' sha256=' + $Evidence.sha256 + ' bytes=' + $Evidence.bytes + '>>>')
-        )
-        return (($adviseLines -join "`n") + "`n" + $Evidence.text + "`n" + $script:RunEvidenceEndMarker + "`n")
-    }
     $lines = @(
         'LineContext'
         ('- lineSlug: ' + $Order.line_slug)
@@ -167,8 +101,6 @@ function Invoke-RunAttempt {
         [Parameter(Mandatory)][int]$TimeoutSeconds,
         [Parameter(Mandatory)][int]$TurnEndGraceSeconds,
         [AllowNull()][AllowEmptyString()][string]$ExecutorDisplay,
-        # 同一次發動第一次嘗試的 evidence 雜湊。之後的嘗試以此為基準，evidence 在嘗試之間被改或被刪時停止，不以新內容重跑。
-        [AllowNull()][AllowEmptyString()][string]$EvidenceBaselineSha256,
         # 記錄 usage-limit 到期時間時使用的現在時間。未提供時用系統時鐘，測試與診斷時指定。
         [Nullable[DateTimeOffset]]$NowUtc = $null
     )
@@ -196,24 +128,6 @@ function Invoke-RunAttempt {
     $lastMessagePath = Join-Path $runsDirectory ($runKey + '.last-message.md')
     $reportPath = Join-Path $outputDirectory $Order.report_name
 
-    # evidence-only：先讀 evidence 並組 prompt、比對內嵌內容，不一致時在建立任何檔案之前停止。
-    $evidenceOnly = [bool]$Order.task_setting.evidence_only
-    $evidenceStart = $null
-    $prompt = $null
-    if ($evidenceOnly) {
-        if ([string]::IsNullOrEmpty($EvidenceBaselineSha256)) { $evidenceStart = Get-RunEvidenceSnapshot -Path $Order.evidence_file }
-        else {
-            try { $evidenceStart = Get-RunEvidenceSnapshot -Path $Order.evidence_file }
-            catch { $evidenceStart = $null }
-            if ($null -eq $evidenceStart -or $evidenceStart.sha256 -cne $EvidenceBaselineSha256) {
-                throw (New-RunError -Code 'RunEvidenceChangedBetweenAttempts' -Message ('evidence 在換帳號或換 model 之前已被改動或刪除，已停止，未啟動 Codex：' + $Order.evidence_file) -ExitCode 2)
-            }
-        }
-        $prompt = New-RunPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ReviewerLine $reviewerLine -Evidence $evidenceStart
-        if (-not (Test-RunEvidenceInline -Prompt $prompt -Evidence $evidenceStart)) {
-            throw (New-RunError -Code 'RunEvidenceInlineMismatch' -Message ('prompt 內嵌的 evidence 與檔案內容不一致，已停止，未啟動 Codex：' + $Order.evidence_file) -ExitCode 2)
-        }
-    }
     $null = [IO.Directory]::CreateDirectory($outputDirectory)
 
     # 影像產生把選定帳號的 generated_images 列為可讀（影像先產在該處，再由 Codex 複製到輸出目錄）。
@@ -224,7 +138,7 @@ function Invoke-RunAttempt {
         $null = [IO.Directory]::CreateDirectory($generatedImages)
         $extraReadRoots += $generatedImages
     }
-    $workingDirectory = if ($evidenceOnly) { $outputDirectory } else { $Order.execution_root }
+    $workingDirectory = $Order.execution_root
     # 測試取證：測試環境資料檔以檔案單位開放唯讀；MCP 工具的輸出（Playwright 的自動命名截圖與快照）由環境變數導向輸出目錄，
     # 殘留在工作目錄根下的 .playwright-mcp 不納入來源雜湊（明確檔名的截圖仍可能寫到那裡，由 mcp_stray_output 記錄）。
     $readFiles = @()
@@ -240,7 +154,7 @@ function Invoke-RunAttempt {
     # 只有 RunWorktreeInventoryFailed 不停止審查：記錄警告後續行，prompt 不帶盤點檔行，審查者依角色規則走替代路徑；其他錯誤照舊往外拋。
     $worktreeInventory = $null
     $inventoryError = $null
-    $inventoryAttempted = (-not $evidenceOnly -and [string]$Order.task_type -ceq 'review')
+    $inventoryAttempted = ([string]$Order.task_type -ceq 'review')
     if ($inventoryAttempted) {
         $inventoryFile = Join-Path $outputDirectory 'worktree-inventory.md'
         try {
@@ -258,41 +172,37 @@ function Invoke-RunAttempt {
     $strayBefore = if ($Order.task_setting.mcp) { Get-RunDirectoryFileState -Path $strayMcpOutput } else { $null }
     # linked worktree、submodule 與 repository 子目錄作為執行目錄時，沙盒內的 git 讀不到 git 資料或被 chdir、擁有者檢查擋下；
     # 入口在沙盒外解出並驗證回指後，把唯讀範圍加入可讀範圍，環境變數（GIT_DIR、GIT_WORK_TREE 或 safe.directory）併入子行程環境。
-    # evidence-only 不開放工作目錄，不帶入。解析或驗證失敗不擋派工；執行目錄位於 git 工作樹內（主 checkout 根目錄除外）卻得不到設定時記錄警告，沙盒內的 git 命令可能失敗。
+    # 解析或驗證失敗不擋派工；執行目錄位於 git 工作樹內（主 checkout 根目錄除外）卻得不到設定時記錄警告，沙盒內的 git 命令可能失敗。
     $gitDirApplied = $false
-    if (-not $evidenceOnly) {
-        try {
-            $gitSetting = Get-RunGitSandboxSetting -ExecutionRoot $Order.execution_root
-            $gitReadRoots = @($gitSetting.ReadRoots)
-            if ($gitReadRoots.Count -gt 0) { $extraReadRoots += $gitReadRoots }
-            # 環境變數追加而非覆寫父行程與額外設定已有的 GIT_CONFIG_*；父行程已有 GIT_DIR 或 GIT_WORK_TREE 時整份環境變數不套用（唯讀範圍照常）。
-            $gitEnvironment = Resolve-RunGitEnvironment -Setting $gitSetting.Environment -ExtraEnvironment $extraEnvironment
-            foreach ($gitWarning in @($gitEnvironment.Warning)) { Write-RunDiagnostic ('[codex-run] ' + $gitWarning + '：' + $Order.execution_root) }
-            foreach ($gitEnvName in @($gitEnvironment.Environment.Keys)) { $extraEnvironment[$gitEnvName] = [string]$gitEnvironment.Environment[$gitEnvName] }
-            $gitDirApplied = $gitEnvironment.Environment.ContainsKey('GIT_DIR')
-            if ($gitReadRoots.Count -eq 0 -and @($gitSetting.Environment.Keys).Count -eq 0) {
-                if (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Leaf) {
-                    Write-RunDiagnostic ('[codex-run] 執行目錄的 .git 是指標檔（linked worktree 或 submodule），但 git 中繼資料解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
-                }
-                elseif (-not (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Container)) {
-                    $insideWorkTree = @(& git -C $Order.execution_root rev-parse --is-inside-work-tree 2>$null)
-                    if ($LASTEXITCODE -eq 0 -and $insideWorkTree.Count -gt 0 -and ([string]$insideWorkTree[0]).Trim() -ceq 'true') {
-                        Write-RunDiagnostic ('[codex-run] 執行目錄位於 git 工作樹內（linked worktree、submodule 或子目錄），但 git 中繼資料解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
-                    }
+    try {
+        $gitSetting = Get-RunGitSandboxSetting -ExecutionRoot $Order.execution_root
+        $gitReadRoots = @($gitSetting.ReadRoots)
+        if ($gitReadRoots.Count -gt 0) { $extraReadRoots += $gitReadRoots }
+        # 環境變數追加而非覆寫父行程與額外設定已有的 GIT_CONFIG_*；父行程已有 GIT_DIR 或 GIT_WORK_TREE 時整份環境變數不套用（唯讀範圍照常）。
+        $gitEnvironment = Resolve-RunGitEnvironment -Setting $gitSetting.Environment -ExtraEnvironment $extraEnvironment
+        foreach ($gitWarning in @($gitEnvironment.Warning)) { Write-RunDiagnostic ('[codex-run] ' + $gitWarning + '：' + $Order.execution_root) }
+        foreach ($gitEnvName in @($gitEnvironment.Environment.Keys)) { $extraEnvironment[$gitEnvName] = [string]$gitEnvironment.Environment[$gitEnvName] }
+        $gitDirApplied = $gitEnvironment.Environment.ContainsKey('GIT_DIR')
+        if ($gitReadRoots.Count -eq 0 -and @($gitSetting.Environment.Keys).Count -eq 0) {
+            if (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Leaf) {
+                Write-RunDiagnostic ('[codex-run] 執行目錄的 .git 是指標檔（linked worktree 或 submodule），但 git 中繼資料解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
+            }
+            elseif (-not (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Container)) {
+                $insideWorkTree = @(& git -C $Order.execution_root rev-parse --is-inside-work-tree 2>$null)
+                if ($LASTEXITCODE -eq 0 -and $insideWorkTree.Count -gt 0 -and ([string]$insideWorkTree[0]).Trim() -ceq 'true') {
+                    Write-RunDiagnostic ('[codex-run] 執行目錄位於 git 工作樹內（linked worktree、submodule 或子目錄），但 git 中繼資料解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
                 }
             }
         }
-        catch {
-            Write-RunDiagnostic ('[codex-run] 解析執行目錄的 git 中繼資料時出錯，略過：' + $Order.execution_root)
-        }
     }
-    $plan = Get-RunPermissionPlan -ExecutionRoot $workingDirectory -OutputDirectory $outputDirectory -ReportLineRoot $Order.report_line_root -ExtraReadRoot $extraReadRoots -OutputOnly:$evidenceOnly -ReadFile $readFiles
+    catch {
+        Write-RunDiagnostic ('[codex-run] 解析執行目錄的 git 中繼資料時出錯，略過：' + $Order.execution_root)
+    }
+    $plan = Get-RunPermissionPlan -ExecutionRoot $workingDirectory -OutputDirectory $outputDirectory -ReportLineRoot $Order.report_line_root -ExtraReadRoot $extraReadRoots -ReadFile $readFiles
     $permission = [ordered]@{ name = $plan.name; read_roots = @($plan.read_roots); write_roots = @($plan.write_roots); deny_patterns = @($plan.deny_patterns) }
     if ($null -ne $plan.PSObject.Properties['read_files']) { $permission['read_files'] = @($plan.read_files) }
     $startedAt = [DateTime]::UtcNow
-    # evidence-only 的來源狀態是 evidence 檔的雜湊與長度（不讀工作目錄）；執行期間被改時 source_changed 為 true。
-    $sourceStart = if ($evidenceOnly) { [ordered]@{ evidence_file = $Order.evidence_file; sha256 = $evidenceStart.sha256; bytes = $evidenceStart.bytes } }
-    else { Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots }
+    $sourceStart = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots
     # 存活依據：初稿記入口行程（執行本腳本的 pwsh），子行程在 Start() 之後由回呼補記。入口自身的啟動時間讀不到時 owner 為 null，派工照常進行。
     $entryIdentity = Get-RunProcessIdentity -ProcessId $PID
     $processesRecord = New-RunProcessesRecord -OwnerRole 'entry' -Owner $entryIdentity -CaptureError '無法讀取入口行程的啟動時間'
@@ -336,11 +246,6 @@ function Invoke-RunAttempt {
         review_report_check = $null
         permission = $permission
     }
-    if ($evidenceOnly) {
-        $record['evidence'] = [ordered]@{ path = $Order.evidence_file; sha256 = $evidenceStart.sha256; bytes = $evidenceStart.bytes; inline_verified = $true; sha256_end = $null }
-        $record['missing_question_ids'] = $null
-        $record['question_check'] = $null
-    }
     if ($null -ne $worktreeInventory) {
         $record['worktree_inventory'] = [ordered]@{ path = $worktreeInventory.path; sha256 = $worktreeInventory.sha256; bytes = $worktreeInventory.bytes; head = $worktreeInventory.head; sha256_end = $null; error = $null }
     }
@@ -356,12 +261,10 @@ function Invoke-RunAttempt {
     try { Write-RunJsonAtomic -Path $recordPath -InputObject $record -Depth 8 }
     catch { throw (New-RunError -Code 'RunRecordWriteFailed' -Message ('執行紀錄初稿寫入失敗：' + $_.Exception.Message) -ExitCode 1) }
 
-    $argument = New-RunExecArgument -ExecutionRoot $workingDirectory -Profile $Order.profile -OutputDirectory $outputDirectory -LastMessagePath $lastMessagePath -IsGitRepository ($IsGitRepository -and -not $evidenceOnly) -ReportLineRoot $Order.report_line_root -ModelOverride $modelOverride `
-        -ExtraReadRoot $extraReadRoots -Search:([bool]$Order.task_setting.search) -OutputOnly:$evidenceOnly -ReadFile $readFiles
-    if (-not $evidenceOnly) {
-        $inventoryPath = if ($null -ne $worktreeInventory) { [string]$worktreeInventory.path } else { '' }
-        $prompt = New-RunPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ReviewerLine $reviewerLine -WorktreeInventoryPath $inventoryPath -GitDirApplied $gitDirApplied
-    }
+    $argument = New-RunExecArgument -ExecutionRoot $workingDirectory -Profile $Order.profile -OutputDirectory $outputDirectory -LastMessagePath $lastMessagePath -IsGitRepository $IsGitRepository -ReportLineRoot $Order.report_line_root -ModelOverride $modelOverride `
+        -ExtraReadRoot $extraReadRoots -Search:([bool]$Order.task_setting.search) -ReadFile $readFiles
+    $inventoryPath = if ($null -ne $worktreeInventory) { [string]$worktreeInventory.path } else { '' }
+    $prompt = New-RunPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ReviewerLine $reviewerLine -WorktreeInventoryPath $inventoryPath -GitDirApplied $gitDirApplied
     Write-RunDiagnostic ('[codex-run] 嘗試帳號 ' + $Candidate.name + $(if ($modelSource -ceq 'fallback') { '（備援 model ' + $modelOverride + '）' } else { '' }) + '，runKey ' + $runKey)
     $exitCode = -1
     $duration = 0.0
@@ -395,43 +298,17 @@ function Invoke-RunAttempt {
         Write-RunDiagnostic ('[codex-run] codex 行程無法啟動：' + $_.Exception.Message)
     }
     $endedAt = [DateTime]::UtcNow
-    $evidenceEnd = $null
-    if ($evidenceOnly) {
-        # evidence 在執行期間被刪除或無法讀取時不拋例外（否則結束紀錄寫不出來），記為來源已變。
-        try { $evidenceEnd = Get-RunEvidenceSnapshot -Path $Order.evidence_file }
-        catch { $evidenceEnd = $null }
-        $sourceEnd = if ($null -ne $evidenceEnd) { [ordered]@{ evidence_file = $Order.evidence_file; sha256 = $evidenceEnd.sha256; bytes = $evidenceEnd.bytes } }
-        else { [ordered]@{ evidence_file = $Order.evidence_file; sha256 = $null; bytes = $null; unavailable = $true } }
-    }
-    else { $sourceEnd = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots }
+    $sourceEnd = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots
     $sourceChanged = (ConvertTo-Json -InputObject $sourceStart -Compress) -cne (ConvertTo-Json -InputObject $sourceEnd -Compress)
 
     if ($terminatedBy -ceq 'timeout') { Write-RunDiagnostic ('[codex-run] 超過總時限 ' + $TimeoutSeconds + ' 秒，已終止 codex 行程樹。') }
     if ($terminatedBy -ceq 'after-turn-end') { Write-RunDiagnostic ('[codex-run] 回合結束後 ' + $TurnEndGraceSeconds + ' 秒 codex 行程仍未結束，已由入口終止，結果依報告判定。') }
     # 被入口終止的行程，結束碼是終止所致，不拿來判讀事件流。
     $evidence = Get-RunEventEvidence -EventStreamPath $eventsPath -StderrPath $stderrPath -ExitCode $(if ($launchFailed -or $null -ne $terminatedBy) { $null } else { $exitCode })
-    # 顧問的報告就是 Codex 的最後訊息，入口把它存成輸出目錄內的 report_name，後續判定與其他類型相同。
-    if ($evidenceOnly -and [IO.File]::Exists($lastMessagePath) -and (New-Object System.IO.FileInfo -ArgumentList @($lastMessagePath)).Length -gt 0) {
-        [IO.File]::Copy($lastMessagePath, $reportPath, $true)
-    }
     $judged = Get-RunResult -ExitCode $exitCode -LastMessagePath $lastMessagePath -ReportPath $reportPath -Evidence $evidence -TimedOut:($terminatedBy -ceq 'timeout') -TerminatedAfterTurnEnd:($terminatedBy -ceq 'after-turn-end')
     $result = $judged.result
     $failureReason = $judged.failure_reason
     if ($launchFailed) { $result = 'failed'; $failureReason = 'launch-failed' }
-    # 題號檢查：只要有報告內容可檢查就列出缺少的題號（不論結果）；沒有報告時為 unavailable，missing_question_ids 為 null。
-    $missingQuestionIds = $null
-    $questionCheck = $null
-    if ($evidenceOnly) {
-        $reportForCheck = New-Object System.IO.FileInfo -ArgumentList @($reportPath)
-        if ($reportForCheck.Exists -and $reportForCheck.Length -gt 0) {
-            $questionCheck = 'checked'
-            $missingQuestionIds = [string[]]@(Get-RunMissingQuestionId -ReportPath $reportPath -QuestionId @($Order.question_ids))
-        }
-        else { $questionCheck = 'unavailable' }
-        if ($result -ceq 'success' -and @($missingQuestionIds).Count -gt 0) { $result = 'failed'; $failureReason = 'questions-missing' }
-        # evidence 在執行期間被改或被刪：不論回答是否齊備，結果為失敗（結束碼非零），報告不可信。
-        if ($result -ceq 'success' -and $sourceChanged) { $result = 'failed'; $failureReason = 'source-changed' }
-    }
     $reviewCheck = $null
     if ($result -ceq 'success' -and [string]$Order.task_setting.report_check -ceq 'review-manifest') {
         $checked = Test-RunReviewReport -ReportPath $reportPath
@@ -485,11 +362,6 @@ function Invoke-RunAttempt {
     $record['last_message'] = [ordered]@{ path = $lastMessagePath; exists = $lastMessageInfo.Exists; empty = (-not $lastMessageInfo.Exists) -or $lastMessageInfo.Length -eq 0 }
     $record['report'] = [ordered]@{ exists = $reportInfo.Exists; bytes = if ($reportInfo.Exists) { $reportInfo.Length } else { 0 } }
     $record['review_report_check'] = $reviewCheck
-    if ($evidenceOnly) {
-        $record['evidence']['sha256_end'] = if ($null -ne $evidenceEnd) { $evidenceEnd.sha256 } else { $null }
-        $record['missing_question_ids'] = $missingQuestionIds
-        $record['question_check'] = $questionCheck
-    }
     $mcpToolCalls = $null
     $artifacts = $null
     $mcpStrayOutput = $null
@@ -548,11 +420,6 @@ function Invoke-RunAttempt {
         $attemptResult['mcp_tool_calls'] = $mcpToolCalls
         $attemptResult['artifacts'] = $artifacts
         $attemptResult['mcp_stray_output'] = $mcpStrayOutput
-    }
-    if ($evidenceOnly) {
-        $attemptResult['evidence'] = $record['evidence']
-        $attemptResult['missing_question_ids'] = $missingQuestionIds
-        $attemptResult['question_check'] = $questionCheck
     }
     return [pscustomobject]$attemptResult
 }
@@ -754,7 +621,6 @@ function Invoke-CodexRunMain {
         $lastAttempt = $null
         $exhausted = $false
         $candidateIndex = 0
-        $evidenceBaseline = $null
         foreach ($candidate in @($selection.candidates)) {
             if ($candidateIndex -gt 0 -and -not $SkipProfileCheck) {
                 Assert-RunProfileConsistency -Profile $order.profile -AccountHome ([string]$candidate.codex_home) -ProfileSourceRoot $profileRoot
@@ -766,8 +632,7 @@ function Invoke-CodexRunMain {
             $settled = $false
             foreach ($model in @($candidate.models)) {
                 $attemptCandidate = [pscustomobject]@{ name = $candidate.name; codex_home = $candidate.codex_home; model = $model; primary_model = $candidate.primary_model }
-                $lastAttempt = Invoke-RunAttempt -Order $order -Candidate $attemptCandidate -CodexPath $codex -MachineConfigPath $machinePath -DispatchSha256 $dispatchSha -IsGitRepository $isGit -TimeoutSeconds $TimeoutSeconds -TurnEndGraceSeconds $TurnEndGraceSeconds -ExecutorDisplay $executorDisplay -EvidenceBaselineSha256 $evidenceBaseline -NowUtc $nowOverride
-                if ($order.task_setting.evidence_only -and [string]::IsNullOrEmpty($evidenceBaseline)) { $evidenceBaseline = [string]$lastAttempt.evidence.sha256 }
+                $lastAttempt = Invoke-RunAttempt -Order $order -Candidate $attemptCandidate -CodexPath $codex -MachineConfigPath $machinePath -DispatchSha256 $dispatchSha -IsGitRepository $isGit -TimeoutSeconds $TimeoutSeconds -TurnEndGraceSeconds $TurnEndGraceSeconds -ExecutorDisplay $executorDisplay -NowUtc $nowOverride
                 $attempts.Add([ordered]@{
                         run_key = $lastAttempt.run_key
                         account = $lastAttempt.account
@@ -794,11 +659,6 @@ function Invoke-CodexRunMain {
                     $final['mcp_tool_calls'] = $lastAttempt.mcp_tool_calls
                     $final['artifacts'] = $lastAttempt.artifacts
                     $final['mcp_stray_output'] = $lastAttempt.mcp_stray_output
-                }
-                if ($order.task_setting.evidence_only) {
-                    $final['evidence'] = $lastAttempt.evidence
-                    $final['missing_question_ids'] = $lastAttempt.missing_question_ids
-                    $final['question_check'] = $lastAttempt.question_check
                 }
                 if ($lastAttempt.result -ceq 'rejected' -and $lastAttempt.failover_eligible) {
                     $exhausted = $true

@@ -158,7 +158,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 
 ### Antigravity 派工環境
 
-需要讓 Claude 把審查、事實校閱、顧問、影像產生、UI Demo 起草或瀏覽器與桌面的測試取證交給 Antigravity（Gemini）時才需要這一步。這幾類工作的承接順序由 `scripts/dispatch/executor-registry.json` 決定，Antigravity 不可用時依登錄表改派下一位。
+需要讓 Claude 把審查、事實校閱、影像產生、UI Demo 起草或瀏覽器與桌面的測試取證交給 Antigravity（Gemini）時才需要這一步。這幾類工作的承接順序由 `scripts/dispatch/executor-registry.json` 決定，Antigravity 不可用時依登錄表改派下一位。
 
 **agy CLI。**
 
@@ -199,7 +199,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目。先依�
 | --- | --- |
 | 需求釐清、設計、實作、bug 診斷與修正 | Claude（Persona，或由主 Agent 派生的 subagent） |
 | 審查、事實校閱 | 外部執行者（名單與順序由 `scripts/dispatch/executor-registry.json` 決定）；沒有可用的外部執行者時由 Claude subagent 承接 |
-| 顧問、影像產生 | 外部執行者 |
+| 影像產生 | 外部執行者 |
 | UI Demo 起草 | 受理帶 `uiux` 標籤任務的外部執行者；沒有可用者時由 Claude subagent 承接。其他設計起草由 Claude 承接 |
 | 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUI.Mcp 承接 |
 
@@ -388,7 +388,7 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 **測試。**
 
 - 測試位於 `scripts/tests/`，以 pwsh 逐支單獨執行，例如 `pwsh -NoProfile -File scripts\tests\Test-SetupCheck.ps1`。`Test-CodexRunAll.ps1` 與 `Test-AgyRunAll.ps1` 分別一次執行 Codex 與 Antigravity 派工入口的全部測試，不呼叫服務端。
-- `scripts/tests/Invoke-CodexRunLive.ps1 -Scenario review`（或 `failover`）會呼叫 Codex 服務端並消耗額度，`scripts/tests/Invoke-AgyRunLive.ps1 -Scenario review`（或 `factcheck`、`advise`）會呼叫 Antigravity 服務端並消耗額度，兩者加上 `-DryRun` 都只列出將執行的內容。
+- `scripts/tests/Invoke-CodexRunLive.ps1 -Scenario review`（或 `failover`）會呼叫 Codex 服務端並消耗額度，`scripts/tests/Invoke-AgyRunLive.ps1 -Scenario review`（或 `factcheck`）會呼叫 Antigravity 服務端並消耗額度，兩者加上 `-DryRun` 都只列出將執行的內容。
 - hook 的測試需要 PATH 上有 Node.js 22.18 以上。plugin 另有 TypeScript 測試，以 `claude plugin test <plugin 目錄>` 執行。
 
 ---

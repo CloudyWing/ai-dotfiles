@@ -133,10 +133,10 @@ Test-Case 'L12-ONSTARTED-THROW NEGATIVE 回呼拋出例外時派工仍完成，�
 
 # prompt
 function New-PromptOrder {
-    param([string]$TaskType, [bool]$EvidenceOnly = $false)
+    param([string]$TaskType)
     return [pscustomobject]@{
         line_slug = 'line-a'; dispatch_file_path = 'C:\h\line-a\order.md'; report_line_root = 'C:\r\line-a'; execution_root = 'C:\x'; role_file = 'C:\x\role.toml'
-        question_ids = @('Q1', 'Q2'); task_setting = (Get-AgyTaskTypeSetting -TaskType $TaskType)
+        task_setting = (Get-AgyTaskTypeSetting -TaskType $TaskType)
     }
 }
 Test-Case 'L13 審查 prompt：LineContext、輸出目錄、報告檔、盤點檔、審查者行、讀取 instructions、角色檔與派遣檔、照抄總覽第一行' {
@@ -152,26 +152,6 @@ Test-Case 'L14 事實校閱 prompt 使用「執行者」標籤，不要求照抄
     Assert-True $prompt.Contains('執行者: Agy factcheck') '應使用執行者標籤'
     Assert-True (-not $prompt.Contains('工作樹盤點檔')) '不應列盤點檔'
     Assert-True (-not $prompt.Contains('逐字照抄')) '不應要求照抄'
-}
-Test-Case 'L15 顧問 prompt：evidence 全文內嵌、題號清單、不讀任何檔、雜湊與長度標示' {
-    $evidenceFile = Join-Path $work 'evidence.md'
-    Write-TestUtf8 -Path $evidenceFile -Text "# 證據`n問題 Q1 與 Q2 的背景`n"
-    $evidence = Get-AgyEvidenceSnapshot -Path $evidenceFile
-    $order = New-PromptOrder -TaskType 'advise'
-    $prompt = New-AgyPrompt -Order $order -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine 'Agy advisor；model: m，effort: high' -Evidence $evidence
-    Assert-True (Test-AgyEvidenceInline -Prompt $prompt -Evidence $evidence) '內嵌的 evidence 應與檔案逐字相同'
-    Assert-True $prompt.Contains('題號: Q1, Q2') '應列出題號'
-    Assert-True $prompt.Contains('不讀取任何檔案') '顧問不得讀檔'
-    Assert-True $prompt.Contains('sha256=' + $evidence.sha256) '應標示雜湊'
-    Assert-True (-not $prompt.Contains('instructions.md')) '顧問不載入全域規則讀檔指示'
-}
-Test-Case 'L16 evidence 內嵌比對：任何位元組差異都判不一致' {
-    $evidenceFile = Join-Path $work 'evidence2.md'
-    Write-TestUtf8 -Path $evidenceFile -Text "abc`n"
-    $evidence = Get-AgyEvidenceSnapshot -Path $evidenceFile
-    $prompt = New-AgyPrompt -Order (New-PromptOrder -TaskType 'advise') -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine 'x' -Evidence $evidence
-    Assert-True (-not (Test-AgyEvidenceInline -Prompt $prompt.Replace('abc', 'abd') -Evidence $evidence)) '內容被改應判不一致'
-    Assert-True (-not (Test-AgyEvidenceInline -Prompt 'no evidence here' -Evidence $evidence)) '沒有內嵌區段應判不一致'
 }
 
 exit (Complete-TestRun)

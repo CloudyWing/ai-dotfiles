@@ -23,7 +23,6 @@ Write-TestUtf8 -Path (Join-Path $exec 'src\a.txt') -Text 'alpha'
 Write-TestUtf8 -Path (Join-Path $exec 'role.md') -Text '# role'
 Write-TestUtf8 -Path (Join-Path $exec 'design.md') -Text '# design'
 Write-TestUtf8 -Path (Join-Path $aiRoot 'instructions.md') -Text '# rules'
-Write-TestUtf8 -Path (Join-Path $exec 'evidence.md') -Text '# evidence Q1'
 $null = [IO.Directory]::CreateDirectory($reportRoot)
 
 function New-Order {
@@ -40,13 +39,6 @@ function New-Order {
     Write-TestUtf8 -Path $path -Text ("# 派遣檔`n`n## 派遣設定`n`n${fence}json`n" + $json + "`n${fence}`n`n## 任務`n`n審查。`n")
     return $path
 }
-function New-AdviseOrder {
-    param([hashtable]$Override = @{}, [string[]]$Remove = @())
-    $values = @{ task_type = 'advise'; profile = 'agy-advisor'; advisor_request_source = 'user-explicit'; evidence_file = (Join-Path $exec 'evidence.md'); question_ids = @('Q1'); required_reads = @(); report_name = 'advise-report.md' }
-    foreach ($key in $Override.Keys) { $values[$key] = $Override[$key] }
-    return (New-Order -Override $values -Remove $Remove -TaskType 'advise' -Profile 'agy-advisor')
-}
-
 Test-Case 'O01 有效的審查派遣檔：回傳執行者 model 與 effort、受理設定' {
     $order = Read-AgyDispatchFile -Path (New-Order) -RegistryPath $registry
     Assert-Equal 'agy-review' $order.executor.id
@@ -54,19 +46,11 @@ Test-Case 'O01 有效的審查派遣檔：回傳執行者 model 與 effort、受
     Assert-Equal 'high' $order.executor.effort
     Assert-Equal 'review-manifest' $order.task_setting.report_check
     Assert-True ($order.task_setting.inventory -eq $true) '審查需要工作樹盤點'
-    Assert-Equal 0 @($order.question_ids).Count
-    Assert-True ($null -eq $order.evidence_file) '審查沒有 evidence'
 }
 Test-Case 'O02 有效的事實校閱派遣檔' {
     $order = Read-AgyDispatchFile -Path (New-Order -TaskType 'factcheck' -Profile 'agy-factcheck') -RegistryPath $registry
     Assert-Equal 'agy-factcheck' $order.executor.id
     Assert-Equal '執行者' $order.task_setting.executor_label
-}
-Test-Case 'O03 有效的顧問派遣檔：evidence 檔、題號與授權來源' {
-    $order = Read-AgyDispatchFile -Path (New-AdviseOrder) -RegistryPath $registry
-    Assert-Equal 'user-explicit' $order.advisor_request_source
-    Assert-Equal @('Q1') @($order.question_ids)
-    Assert-True ($order.task_setting.evidence_only -eq $true) '顧問為 evidence-only'
 }
 Test-Case 'O04 派遣檔不存在、缺標題、缺 json 區塊、JSON 無法解析：RunDispatchFileInvalid、結束碼 2' {
     $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (Join-Path $exec 'nope.md') -RegistryPath $registry } -Code 'RunDispatchFileInvalid'
@@ -86,9 +70,10 @@ Test-Case 'O06 report_name 含路徑分隔字元、targets 為空、cycle 缺欄
     $caught = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order -Override @{ report_name = '..\x.md'; targets = @(); cycle = @{ id = 'c' } }) -RegistryPath $registry } -Code 'RunDispatchFileInvalid'
     foreach ($fragment in @('report_name 只能是檔名', 'targets 不可為空', 'cycle 缺少欄位')) { Assert-True $caught.Message.Contains($fragment) ('缺少錯誤：' + $fragment) }
 }
-Test-Case 'O07 task_type 不受理：RunTaskTypeUnsupported（test、edit、survey 等）' {
-    foreach ($type in @('edit', 'survey', 'implement')) {
-        $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order -TaskType $type) -RegistryPath $registry } -Code 'RunTaskTypeUnsupported'
+Test-Case 'O07 task_type 不受理：RunTaskTypeUnsupported、結束碼 2（edit、survey、advise 等）' {
+    foreach ($type in @('edit', 'survey', 'implement', 'advise')) {
+        $caught = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order -TaskType $type) -RegistryPath $registry } -Code 'RunTaskTypeUnsupported'
+        Assert-Equal 2 ([int]$caught.Data['ExitCode'])
     }
 }
 Test-Case 'O08 profile 不是登錄表內 antigravity 執行者：RunDispatchFileInvalid（codex-review、sonnet、不存在的 id）' {
@@ -99,23 +84,12 @@ Test-Case 'O08 profile 不是登錄表內 antigravity 執行者：RunDispatchFil
 Test-Case 'O09 執行者不受理該 task_type：RunTaskProfileMismatch' {
     $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order -TaskType 'factcheck' -Profile 'agy-review') -RegistryPath $registry } -Code 'RunTaskProfileMismatch'
 }
-Test-Case 'O10 顧問缺少或不是 user-explicit 的授權來源：RunAdvisorAuthorizationRequired' {
-    $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-AdviseOrder -Remove @('advisor_request_source')) -RegistryPath $registry } -Code 'RunAdvisorAuthorizationRequired'
-    $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-AdviseOrder -Override @{ advisor_request_source = 'auto' }) -RegistryPath $registry } -Code 'RunAdvisorAuthorizationRequired'
-}
-Test-Case 'O11 顧問：evidence_file、question_ids 必填且格式正確，required_reads 必須為空' {
-    $caught = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-AdviseOrder -Override @{ question_ids = @('Q 1') } -Remove @('evidence_file')) -RegistryPath $registry } -Code 'RunDispatchFileInvalid'
-    Assert-True $caught.Message.Contains('缺少欄位：evidence_file') '缺 evidence_file'
-    Assert-True $caught.Message.Contains('question_ids 必須') '題號不得含空白'
-    $caught2 = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-AdviseOrder -Override @{ required_reads = @((Join-Path $exec 'design.md')) }) -RegistryPath $registry } -Code 'RunDispatchFileInvalid'
-    Assert-True $caught2.Message.Contains('required_reads 必須是空陣列') '顧問不開放讀檔'
-}
-Test-Case 'O12 審查帶 evidence 欄位：RunDispatchFileInvalid（不適用欄位）' {
-    $caught = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order -Override @{ question_ids = @('Q1') }) -RegistryPath $registry } -Code 'RunDispatchFileInvalid'
-    Assert-True $caught.Message.Contains('不得出現欄位 question_ids') '應指出不適用欄位'
+Test-Case 'O12 已移除的 evidence 欄位：RunDispatchFileInvalid（未知欄位）' {
+    $caught = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order -Override @{ advisor_request_source = 'user-explicit'; evidence_file = (Join-Path $exec 'role.md'); question_ids = @('Q1') }) -RegistryPath $registry } -Code 'RunDispatchFileInvalid'
+    foreach ($fragment in @('未知欄位：advisor_request_source', '未知欄位：evidence_file', '未知欄位：question_ids')) { Assert-True $caught.Message.Contains($fragment) ('缺少錯誤：' + $fragment) }
 }
 Test-Case 'O13 登錄表沒有 antigravity 執行者時錯誤訊息說明原因' {
-    $emptyRegistry = New-AgyTestRegistry -Directory (Join-Path $base 'registry-empty') -Executor @(@{ id = 'agy-other'; accepts = @('review'); order = 77; model = 'gemini-fake-model'; effort = 'low'; gated = $false })
+    $emptyRegistry = New-AgyTestRegistry -Directory (Join-Path $base 'registry-empty') -Executor @(@{ id = 'agy-other'; accepts = @('review'); order = 77; model = 'gemini-fake-model'; effort = 'low' })
     $caught = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order) -RegistryPath $emptyRegistry } -Code 'RunDispatchFileInvalid'
     Assert-True $caught.Message.Contains('agy-other') '錯誤訊息應列出已知的 antigravity 執行者'
 }
@@ -137,22 +111,13 @@ Test-Case 'O15 啟動前檢查：不存在、非絕對、可讀根目錄之外�
     $reasons = @($caught.Data['Details'] | ForEach-Object { $_.reason })
     foreach ($reason in @('missing', 'not-absolute', 'outside-readable-roots', 'denied-pattern', 'unsafe-char')) { Assert-True ($reasons -contains $reason) ('缺少原因：' + $reason) }
 }
-Test-Case 'O16 啟動前檢查：evidence 檔為空或不存在' {
-    $emptyEvidence = Join-Path $exec 'empty-evidence.md'; [IO.File]::WriteAllBytes($emptyEvidence, [byte[]]@())
-    $order = Read-AgyDispatchFile -Path (New-AdviseOrder -Override @{ evidence_file = $emptyEvidence }) -RegistryPath $registry
-    $caught = Assert-Throws -Script { Test-AgyPreStart -Order $order -AiAgentsRoot $aiRoot } -Code 'RunPathsInvalid'
-    Assert-True (@($caught.Data['Details'] | Where-Object { $_.reason -ceq 'empty' }).Count -eq 1) '應回報 empty'
-    $order2 = Read-AgyDispatchFile -Path (New-AdviseOrder -Override @{ evidence_file = (Join-Path $exec 'nope-evidence.md') }) -RegistryPath $registry
-    $caught2 = Assert-Throws -Script { Test-AgyPreStart -Order $order2 -AiAgentsRoot $aiRoot } -Code 'RunPathsInvalid'
-    Assert-True (@($caught2.Data['Details'] | Where-Object { $_.reason -ceq 'missing' }).Count -ge 1) '應回報 missing'
-}
 Test-Case 'O17 啟動前檢查：execution_root 不存在或非絕對' {
     $order = Read-AgyDispatchFile -Path (New-Order -Override @{ execution_root = (Join-Path $base 'no-such-root') }) -RegistryPath $registry
     $caught = Assert-Throws -Script { Test-AgyPreStart -Order $order -AiAgentsRoot $aiRoot } -Code 'RunPathsInvalid'
     Assert-True (@($caught.Data['Details'] | Where-Object { $_.reason -ceq 'missing' }).Count -ge 1) '應回報 missing'
 }
-Test-Case 'O18 task 設定表：只受理 review、factcheck、advise、design、generate、test，鍵大小寫需完全相符' {
-    Assert-Equal @('review', 'factcheck', 'advise', 'design', 'generate', 'test') @((Get-AgyTaskTypeSetting).Keys)
+Test-Case 'O18 task 設定表：只受理 review、factcheck、design、generate、test，鍵大小寫需完全相符' {
+    Assert-Equal @('review', 'factcheck', 'design', 'generate', 'test') @((Get-AgyTaskTypeSetting).Keys)
     Assert-True ($null -eq (Get-AgyTaskTypeSetting -TaskType 'Review')) '大小寫不同不得受理'
     Assert-True ($null -eq (Get-AgyTaskTypeSetting -TaskType '')) '空字串不得受理'
 }
@@ -163,7 +128,7 @@ function New-TestOrder {
     foreach ($key in $Override.Keys) { $values[$key] = $Override[$key] }
     return (New-Order -Override $values -Remove $Remove -TaskType 'test' -Profile 'agy-test')
 }
-$testRegistry = New-AgyTestRegistry -Directory (Join-Path $base 'registry-test') -Executor @(@{ id = 'agy-review'; accepts = @('review'); order = 28; model = 'gemini-fake-model'; effort = 'high'; gated = $false }; @{ id = 'agy-test'; accepts = @('test'); order = 18; model = 'gemini-fake-model'; effort = 'medium'; gated = $false; tags = @('web', 'browse', 'desktop-control')
+$testRegistry = New-AgyTestRegistry -Directory (Join-Path $base 'registry-test') -Executor @(@{ id = 'agy-review'; accepts = @('review'); order = 28; model = 'gemini-fake-model'; effort = 'high' }; @{ id = 'agy-test'; accepts = @('test'); order = 18; model = 'gemini-fake-model'; effort = 'medium'; tags = @('web', 'browse', 'desktop-control')
         mcpServers = [ordered]@{ playwright = [ordered]@{ command = 'npx'; args = @('-y', '@playwright/mcp'); envVars = @('PLAYWRIGHT_MCP_OUTPUT_DIR'); enabledTools = @('browser_navigate') } } })
 $contextDirectory = Join-Path $exec '.local\ai-sessions\test-context'
 Write-TestUtf8 -Path (Join-Path $contextDirectory 'test-context.md') -Text '# 測試環境'
@@ -171,12 +136,11 @@ Test-Case 'O19 test 派遣檔：受理設定為 mcp、工作位置含 execution_
     $order = Read-AgyDispatchFile -Path (New-TestOrder) -RegistryPath $testRegistry
     Assert-Equal 'agy-test' $order.executor.id
     Assert-True ($order.task_setting.mcp -eq $true) 'test 為 mcp 類型'
-    Assert-True ($order.task_setting.evidence_only -eq $false) 'test 不是 evidence-only'
     Assert-Equal @('execution_root', 'ai-agents', 'report_line_root') @($order.task_setting.add_dir_roots)
     Assert-Equal @('playwright') @($order.executor.mcp_servers.Keys)
     Assert-Equal @('browser_navigate') @($order.executor.mcp_servers['playwright'].EnabledTools)
     Assert-True ($null -eq $order.test_context_file) '未填 test_context_file 時為 null'
-    foreach ($type in @('review', 'factcheck', 'advise', 'design', 'generate')) { Assert-True (-not (Get-AgyTaskTypeSetting -TaskType $type).mcp) ($type + ' 不是 mcp 類型') }
+    foreach ($type in @('review', 'factcheck', 'design', 'generate')) { Assert-True (-not (Get-AgyTaskTypeSetting -TaskType $type).mcp) ($type + ' 不是 mcp 類型') }
 }
 Test-Case 'O20 test_context_file：只有 mcp 類型可填，必須是非空字串' {
     $contextPath = Join-Path $contextDirectory 'test-context.md'

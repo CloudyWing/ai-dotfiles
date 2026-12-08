@@ -118,7 +118,7 @@ function New-FixtureRegistry {
 
     $registry = [pscustomobject]@{
         schema          = 'ai-agents.executor-registry.v1'
-        tags            = [pscustomobject]@{ hard = @('write', 'run', 'net', 'gui'); constraint = @('family', 'gated') }
+        tags            = [pscustomobject]@{ hard = @('write', 'run', 'net', 'gui'); constraint = @('family') }
         flags           = @('E', 'T')
         codexEfforts    = @('low', 'medium', 'high')
         agyEfforts      = @('low', 'medium', 'high', 'xhigh')
@@ -132,13 +132,13 @@ function New-FixtureRegistry {
             ask   = [pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @('write'); preferred = @('family') }
         }
         executors       = @(
-            [pscustomobject]@{ id = 'alpha'; display = 'Alpha'; platform = 'claude'; model = 'm-alpha'; selfRepair = $false; family = 'claude'; accepts = @('edit'); tags = @('write', 'run'); when = [pscustomobject]@{ E = $true; T = $false }; order = 10; gated = $false }
-            [pscustomobject]@{ id = 'bravo'; display = 'Bravo'; platform = 'codex'; profile = 'pb'; family = 'codex'; entry = 'scripts/Invoke-CodexRun.ps1'; profileSettings = [pscustomobject]@{ model = 'big'; effort = 'low'; subagentModel = 'tiny'; subagentEffort = 'low'; fallbackModels = @('mid', 'small') }; accepts = @('check'); tags = @(); when = [pscustomobject]@{}; order = 20; gated = $false }
-            [pscustomobject]@{ id = 'foxtrot'; display = 'Foxtrot'; platform = 'codex'; profile = 'pf'; family = 'codex'; entry = 'scripts/Invoke-Other.ps1'; profileSettings = [pscustomobject]@{ model = 'big'; effort = 'high'; subagentModel = 'tiny'; subagentEffort = 'low' }; accepts = @('ask'); tags = @(); when = [pscustomobject]@{}; order = 25; gated = $true }
-            [pscustomobject]@{ id = 'charlie'; display = 'Charlie'; platform = 'claude'; model = 'm-charlie'; selfRepair = $true; family = 'claude'; accepts = @('edit', 'look', 'check', 'probe', 'ask'); tags = @('write', 'run', 'gui'); when = [pscustomobject]@{}; order = 30; gated = $false }
-            [pscustomobject]@{ id = 'delta'; display = 'Delta'; platform = 'claude'; model = 'm-delta'; selfRepair = $true; family = 'claude'; accepts = @('edit', 'look', 'check', 'probe'); tags = @('write', 'run', 'net'); when = [pscustomobject]@{}; order = 40; gated = $false }
-            [pscustomobject]@{ id = 'golf'; display = 'Golf'; platform = 'claude'; model = 'm-golf'; selfRepair = $true; family = 'claude'; accepts = @('probe'); tags = @('net'); when = [pscustomobject]@{}; order = 45; gated = $false }
-            [pscustomobject]@{ id = 'echo'; display = 'Echo'; platform = 'claude'; model = 'm-echo'; selfRepair = $true; family = 'claude'; accepts = @('probe'); tags = @('net', 'gui'); when = [pscustomobject]@{}; order = 50; gated = $false }
+            [pscustomobject]@{ id = 'alpha'; display = 'Alpha'; platform = 'claude'; model = 'm-alpha'; selfRepair = $false; family = 'claude'; accepts = @('edit'); tags = @('write', 'run'); when = [pscustomobject]@{ E = $true; T = $false }; order = 10 }
+            [pscustomobject]@{ id = 'bravo'; display = 'Bravo'; platform = 'codex'; profile = 'pb'; family = 'codex'; entry = 'scripts/Invoke-CodexRun.ps1'; profileSettings = [pscustomobject]@{ model = 'big'; effort = 'low'; subagentModel = 'tiny'; subagentEffort = 'low'; fallbackModels = @('mid', 'small') }; accepts = @('check'); tags = @(); when = [pscustomobject]@{}; order = 20 }
+            [pscustomobject]@{ id = 'foxtrot'; display = 'Foxtrot'; platform = 'codex'; profile = 'pf'; family = 'codex'; entry = 'scripts/Invoke-Other.ps1'; profileSettings = [pscustomobject]@{ model = 'big'; effort = 'high'; subagentModel = 'tiny'; subagentEffort = 'low' }; accepts = @('ask'); tags = @(); when = [pscustomobject]@{}; order = 25 }
+            [pscustomobject]@{ id = 'charlie'; display = 'Charlie'; platform = 'claude'; model = 'm-charlie'; selfRepair = $true; family = 'claude'; accepts = @('edit', 'look', 'check', 'probe', 'ask'); tags = @('write', 'run', 'gui'); when = [pscustomobject]@{}; order = 30 }
+            [pscustomobject]@{ id = 'delta'; display = 'Delta'; platform = 'claude'; model = 'm-delta'; selfRepair = $true; family = 'claude'; accepts = @('edit', 'look', 'check', 'probe'); tags = @('write', 'run', 'net'); when = [pscustomobject]@{}; order = 40 }
+            [pscustomobject]@{ id = 'golf'; display = 'Golf'; platform = 'claude'; model = 'm-golf'; selfRepair = $true; family = 'claude'; accepts = @('probe'); tags = @('net'); when = [pscustomobject]@{}; order = 45 }
+            [pscustomobject]@{ id = 'echo'; display = 'Echo'; platform = 'claude'; model = 'm-echo'; selfRepair = $true; family = 'claude'; accepts = @('probe'); tags = @('net', 'gui'); when = [pscustomobject]@{}; order = 50 }
         )
     }
     if ($null -ne $Mutate) { & $Mutate $registry }
@@ -266,7 +266,7 @@ try {
     }
     Test-Case S05 {
         # 檔位名稱不再於腳本內寫死白名單，只由登錄表決定。
-        $text -notmatch 'CodexProfileNames' -and $text -notmatch "'review', 'test', 'factcheck', 'advisor'"
+        $text -notmatch 'CodexProfileNames' -and $text -notmatch "'review', 'test', 'factcheck'"
     }
     Test-Case S08 {
         # -ImplementerFamily 的合法值取自登錄表執行者的 family，腳本內不寫死家族名稱。
@@ -278,7 +278,7 @@ try {
     $registryRaw = Get-Content -LiteralPath $registryPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Test-Case D01 {
         $d = $describe.Json
-        $describe.ExitCode -eq 0 -and @($d.tags.hard).Count -eq 7 -and (@($d.tags.hard) -contains 'uiux') -and @($d.tags.constraint).Count -eq 2 -and (@($d.tags.hard).Count + @($d.tags.constraint).Count) -le 9 -and
+        $describe.ExitCode -eq 0 -and @($d.tags.hard).Count -eq 7 -and (@($d.tags.hard) -contains 'uiux') -and @($d.tags.constraint).Count -eq 1 -and (@($d.tags.hard).Count + @($d.tags.constraint).Count) -le 9 -and
         @($d.executors).Count -eq @($registryRaw.executors).Count -and @($d.types).Count -eq @($registryRaw.types.PSObject.Properties).Count -and (@($d.flags) -join ',') -eq 'E,T'
     }
     Test-Case D02 {
@@ -288,8 +288,8 @@ try {
         $null -eq $review.PSObject.Properties['crossFamily'] -and $null -eq $review.PSObject.Properties['degradable']
     }
     Test-Case D04 {
-        $advise = @($describe.Json.types | Where-Object { $_.name -eq 'advise' })[0]
-        @($advise.preferred).Count -eq 0 -and $advise.skippable -eq $true -and $describe.Json.maxIncomplete -eq $registryRaw.maxIncomplete
+        # 顧問類型已移除：-Describe 不列 advise，也沒有任何類型宣告 skippable。
+        @($describe.Json.types | Where-Object { $_.name -eq 'advise' }).Count -eq 0 -and @($describe.Json.types | Where-Object { $_.skippable -eq $true }).Count -eq 0 -and $describe.Json.maxIncomplete -eq $registryRaw.maxIncomplete
     }
     Test-Case D05 {
         $factcheckNode = @($describe.Json.executors | Where-Object { $_.id -eq 'codex-factcheck' })[0]
@@ -352,8 +352,11 @@ try {
     Test-Case P10 { Assert-Selected '-Type generate' 'codex-factcheck' }
     Test-Case P11 { Assert-Selected '-Type factcheck' 'codex-factcheck' }
     Test-Case P12 { Assert-Selected '-Type review -ImplementerFamily claude' 'codex-review' }
-    Test-Case P14 { Assert-Selected '-Type advise -ImplementerFamily claude' 'codex-advisor' 'needs-authorization' 20 }
-    Test-Case P15 { Assert-Selected '-Type advise -Authorized -ImplementerFamily claude' 'codex-advisor' }
+    Test-Case P14 {
+        # advise 類型已移除：以 SelectorTypeInvalid、結束碼 2 拒絕，訊息中的 advise 只出現在被拒絕的輸入，可用類型清單不含它。
+        $r = Invoke-Selector -Arguments (Split-Args '-Type advise -ImplementerFamily claude')
+        $r.ExitCode -eq 2 -and $r.StdErr.StartsWith('SelectorTypeInvalid') -and [string]::IsNullOrWhiteSpace($r.StdOut) -and @($r.StdErr -split 'advise').Count -eq 2
+    }
     Test-Case P16 { Assert-Selected '-Type review -ImplementerFamily codex' 'sonnet' }
     Test-Case P17 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type generate')
@@ -372,63 +375,52 @@ try {
         $r.ExitCode -eq 0 -and $r.Json.executor.id -eq 'codex-test' -and @($r.Json.considered | Where-Object { $_.id -eq 'sonnet' })[0].reason -eq 'eligible-lower-priority'
     }
 
-    Test-Case P21 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type advise -ImplementerFamily claude -Offline codex-advisor')
-        $r.ExitCode -eq 21 -and $r.Json.status -eq 'omitted' -and $r.Json.reason -eq 'offline' -and $null -eq $r.Json.executor -and -not $r.Json.requiresUserDecision
-    }
 
     Test-Case P21C {
-        # 類型特徵 skippable：只有登錄表宣告的類型得到 omitted，其他沒有替代者的類型離線仍是 stopped；test 的瀏覽器標籤離線時由 sonnet 承接
-        $advise = @($registryRaw.types.PSObject.Properties | Where-Object { $null -ne $_.Value.PSObject.Properties['skippable'] -and $_.Value.skippable -eq $true } | ForEach-Object { $_.Name })
+        # 類型特徵 skippable：出貨登錄表沒有類型宣告它，沒有替代者的類型離線是 stopped；test 的瀏覽器標籤離線時由 sonnet 承接
+        $skippable = @($registryRaw.types.PSObject.Properties | Where-Object { $null -ne $_.Value.PSObject.Properties['skippable'] -and $_.Value.skippable -eq $true } | ForEach-Object { $_.Name })
         $generate = Invoke-Selector -Arguments (Split-Args '-Type generate -Offline codex-factcheck')
         $browse = Invoke-Selector -Arguments (Split-Args '-Type test -Tags browse -Offline codex-test')
-        ($advise -join ',') -eq 'advise' -and $generate.ExitCode -eq 22 -and $generate.Json.status -eq 'stopped' -and $browse.ExitCode -eq 0 -and $browse.Json.status -eq 'selected' -and $browse.Json.executor.id -ceq 'sonnet'
+        $skippable.Count -eq 0 -and $generate.ExitCode -eq 22 -and $generate.Json.status -eq 'stopped' -and $browse.ExitCode -eq 0 -and $browse.Json.status -eq 'selected' -and $browse.Json.executor.id -ceq 'sonnet'
     }
 
     Test-Case P21D {
-        # 行為來自特徵而不是類型名稱：把 skippable 設到 generate，generate 離線得到 omitted；把 advise 的特徵拿掉，顧問離線回到 stopped
-        $path = New-RegistryCopy 'skippable-moved' { param($r) $r.types.generate | Add-Member -NotePropertyName skippable -NotePropertyValue $true; $r.types.advise.PSObject.Properties.Remove('skippable') }
+        # 行為來自特徵而不是類型名稱：把 skippable 設到 generate，generate 離線得到 omitted，沒有設定的 factcheck 離線仍選出 sonnet
+        $path = New-RegistryCopy 'skippable-moved' { param($r) $r.types.generate | Add-Member -NotePropertyName skippable -NotePropertyValue $true }
         $generate = Invoke-Selector -Arguments (Split-Args '-Type generate -Offline codex-factcheck') -Registry $path
-        $advise = Invoke-Selector -Arguments (Split-Args '-Type advise -Offline codex-advisor') -Registry $path
-        $generate.ExitCode -eq 21 -and $generate.Json.status -eq 'omitted' -and $advise.ExitCode -eq 22 -and $advise.Json.status -eq 'stopped'
+        $factcheck = Invoke-Selector -Arguments (Split-Args '-Type factcheck -Offline codex-factcheck') -Registry $path
+        $generate.ExitCode -eq 21 -and $generate.Json.status -eq 'omitted' -and $factcheck.ExitCode -eq 0 -and $factcheck.Json.executor.id -eq 'sonnet'
     }
 
     Test-Case P21E {
-        # 判定順序：skippable 類型在線時仍先回 needs-authorization 與 selected；候選因未完成次數達上限而用盡時也是 omitted。
+        # 判定順序：skippable 類型在線時選出執行者；候選因未完成次數達上限而用盡時是 omitted。
         # 非 skippable 類型（review）同樣情況維持 needs-user-decision。
-        $unauthorized = Invoke-Selector -Arguments (Split-Args '-Type advise')
-        $authorized = Invoke-Selector -Arguments (Split-Args '-Type advise -Authorized')
-        $exhausted = Invoke-Selector -Arguments ((Split-Args '-Type advise -Authorized') + @('-Incomplete', ('codex-advisor:' + $registryRaw.maxIncomplete)))
+        $path = New-RegistryCopy 'skippable-exhausted' { param($r) $r.types.generate | Add-Member -NotePropertyName skippable -NotePropertyValue $true }
+        $online = Invoke-Selector -Arguments (Split-Args '-Type generate') -Registry $path
+        $exhausted = Invoke-Selector -Arguments ((Split-Args '-Type generate') + @('-Incomplete', ('codex-factcheck:' + $registryRaw.maxIncomplete))) -Registry $path
         $reviewLimit = ('codex-review:{0},sonnet:{0},opus:{0}' -f $registryRaw.maxIncomplete)
         $reviewExhausted = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-Incomplete', $reviewLimit))
-        $unauthorized.ExitCode -eq 20 -and $authorized.ExitCode -eq 0 -and $exhausted.ExitCode -eq 21 -and $exhausted.Json.status -eq 'omitted' -and $exhausted.Json.reason -eq 'all-candidates-exhausted' -and
+        $online.ExitCode -eq 0 -and $online.Json.status -eq 'selected' -and $exhausted.ExitCode -eq 21 -and $exhausted.Json.status -eq 'omitted' -and $exhausted.Json.reason -eq 'all-candidates-exhausted' -and
         $reviewExhausted.ExitCode -eq 10 -and $reviewExhausted.Json.status -eq 'needs-user-decision'
     }
 
     Test-Case P21F {
         # skippable 為選填布林，未設定時為否；非布林值使登錄表無效
-        $absent = New-RegistryCopy 'skippable-absent' { param($r) $r.types.advise.PSObject.Properties.Remove('skippable') }
-        $falseValue = New-RegistryCopy 'skippable-false' { param($r) $r.types.advise.skippable = $false }
-        $badText = New-RegistryCopy 'skippable-text' { param($r) $r.types.advise.skippable = 'true' }
-        $badNumber = New-RegistryCopy 'skippable-number' { param($r) $r.types.advise.skippable = 1 }
-        $a = Invoke-Selector -Arguments (Split-Args '-Type advise -Offline codex-advisor') -Registry $absent
-        $b = Invoke-Selector -Arguments (Split-Args '-Type advise -Offline codex-advisor') -Registry $falseValue
+        $falseValue = New-RegistryCopy 'skippable-false' { param($r) $r.types.generate | Add-Member -NotePropertyName skippable -NotePropertyValue $false }
+        $badText = New-RegistryCopy 'skippable-text' { param($r) $r.types.generate | Add-Member -NotePropertyName skippable -NotePropertyValue 'true' }
+        $badNumber = New-RegistryCopy 'skippable-number' { param($r) $r.types.generate | Add-Member -NotePropertyName skippable -NotePropertyValue 1 }
+        $a = Invoke-Selector -Arguments (Split-Args '-Type generate -Offline codex-factcheck')
+        $b = Invoke-Selector -Arguments (Split-Args '-Type generate -Offline codex-factcheck') -Registry $falseValue
         $a.Json.status -eq 'stopped' -and $b.Json.status -eq 'stopped' -and
-        (Assert-Rejected '-Type advise' 'SelectorRegistryInvalid' 3 $badText) -and (Assert-Rejected '-Type advise' 'SelectorRegistryInvalid' 3 $badNumber)
+        (Assert-Rejected '-Type generate' 'SelectorRegistryInvalid' 3 $badText) -and (Assert-Rejected '-Type generate' 'SelectorRegistryInvalid' 3 $badNumber)
     }
 
-    Test-Case P21B {
-        # advise 只有 Codex advisor 受理：所有 Claude 執行者都以 type-not-accepted 排除，離線時不選出任何執行者
-        $r = Invoke-Selector -Arguments (Split-Args '-Type advise -ImplementerFamily claude -Offline codex-advisor')
-        $claude = @($r.Json.considered | Where-Object { @('haiku', 'sonnet', 'opus') -contains $_.id })
-        $claude.Count -eq 3 -and @($claude | Where-Object { $_.reason -ne 'type-not-accepted' }).Count -eq 0 -and (@($r.Json.candidates) -join ',') -eq 'codex-advisor'
-    }
     Test-Case P22 {
-        $r = Invoke-Selector -Arguments ((Split-Args '-Type test') + @('-Offline', 'codex-test,codex-factcheck,codex-review,codex-advisor'))
+        $r = Invoke-Selector -Arguments ((Split-Args '-Type test') + @('-Offline', 'codex-test,codex-factcheck,codex-review'))
         $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'sonnet'
     }
     Test-Case P23 {
-        $r = Invoke-Selector -Arguments ((Split-Args '-Type test -Tags build-test') + @('-Offline', 'codex-test,codex-factcheck,codex-review,codex-advisor'))
+        $r = Invoke-Selector -Arguments ((Split-Args '-Type test -Tags build-test') + @('-Offline', 'codex-test,codex-factcheck,codex-review'))
         $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'sonnet'
     }
 
@@ -481,7 +473,7 @@ try {
     $generalCases = @(
         '-Type edit -E true -T false', '-Type edit -E true -T true', '-Type edit -E false -T false', '-Type edit -E false -T true',
         '-Type survey', '-Type design', '-Type test', '-Type generate', '-Type factcheck',
-        '-Type review -ImplementerFamily claude', '-Type review -ImplementerFamily codex', '-Type advise -Authorized -ImplementerFamily claude'
+        '-Type review -ImplementerFamily claude', '-Type review -ImplementerFamily codex'
     )
     Test-Case O01 {
         foreach ($case in $generalCases) {
@@ -560,25 +552,16 @@ try {
         $r = Invoke-Selector -Arguments (Split-Args '-Type factcheck -Offline codex-factcheck')
         $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'sonnet' -and @($r.Json.unmetPreferences).Count -eq 0
     }
-    Test-Case F05 {
-        foreach ($case in @('-Type advise -ImplementerFamily claude', '-Type advise -Authorized -ImplementerFamily claude')) {
-            $r = Invoke-Selector -Arguments ((Split-Args $case) + @('-Offline', 'codex-advisor'))
-            if ($r.ExitCode -ne 21 -or $r.Json.status -ne 'omitted' -or $null -ne $r.Json.executor) { throw "顧問離線應回報 omitted 且不選任何執行者：$case" }
-        }
-        $true
-    }
-    $allCodex = 'codex-test,codex-factcheck,codex-review,codex-advisor'
+    $allCodex = 'codex-test,codex-factcheck,codex-review'
     Test-Case F06 {
         $test = Invoke-Selector -Arguments ((Split-Args '-Type test -Tags browse') + @('-Offline', $allCodex))
         $generate = Invoke-Selector -Arguments ((Split-Args '-Type generate') + @('-Offline', $allCodex))
         $factcheck = Invoke-Selector -Arguments ((Split-Args '-Type factcheck') + @('-Offline', $allCodex))
         $review = Invoke-Selector -Arguments ((Split-Args '-Type review -ImplementerFamily claude') + @('-Offline', $allCodex))
-        $advise = Invoke-Selector -Arguments ((Split-Args '-Type advise -ImplementerFamily claude') + @('-Offline', $allCodex))
         $test.ExitCode -eq 0 -and $test.Json.status -eq 'selected' -and $test.Json.executor.id -ceq 'sonnet' -and
         $generate.ExitCode -eq 22 -and $generate.Json.status -eq 'stopped' -and
         $factcheck.ExitCode -eq 0 -and $factcheck.Json.executor.id -eq 'sonnet' -and @($factcheck.Json.unmetPreferences).Count -eq 0 -and
-        $review.ExitCode -eq 0 -and $review.Json.status -eq 'selected' -and $review.Json.executor.id -eq 'sonnet' -and
-        $advise.ExitCode -eq 21 -and $advise.Json.status -eq 'omitted' -and $null -eq $advise.Json.executor
+        $review.ExitCode -eq 0 -and $review.Json.status -eq 'selected' -and $review.Json.executor.id -eq 'sonnet'
     }
     Test-Case F23 {
         foreach ($case in @('-Type test -Tags browse', '-Type test -Tags desktop-control')) {
@@ -675,9 +658,6 @@ try {
     Test-Case M09 {
         Assert-Rejected '-Type look -Prefer telepathy' 'SelectorPreferInvalid' 2 $fixture
     }
-    Test-Case M10 {
-        Assert-Rejected '-Type look -Prefer gated' 'SelectorPreferInvalid' 2 $fixture
-    }
     Test-Case M11 {
         # 任務自行宣告 family 優先條件時同樣必須提供實作者家族。
         (Assert-Rejected '-Type look -Prefer family' 'SelectorFamilyRequired' 2 $fixture) -and (Invoke-Fixture '-Type look -Prefer family -ImplementerFamily claude' $fixture).ExitCode -eq 0
@@ -686,7 +666,7 @@ try {
     # 虛構家族 zeta 的審查者 zulu 是 platform 為 claude 的節點（登錄表對非 antigravity 平台只要求 family 非空）。
     $zetaRegistry = New-FixtureRegistry 'fm-zeta' {
         param($r)
-        $r.executors = @($r.executors) + @([pscustomobject]@{ id = 'zulu'; display = 'Zulu'; platform = 'claude'; model = 'm-zulu'; selfRepair = $true; family = 'zeta'; accepts = @('check'); tags = @(); when = [pscustomobject]@{}; order = 99; gated = $false })
+        $r.executors = @($r.executors) + @([pscustomobject]@{ id = 'zulu'; display = 'Zulu'; platform = 'claude'; model = 'm-zulu'; selfRepair = $true; family = 'zeta'; accepts = @('check'); tags = @(); when = [pscustomobject]@{}; order = 99 })
     }
     Test-Case FM01 {
         # zulu 的排序值最大仍先於 charlie 與 delta：由 family 優先條件選出，不是由排序值選出。
@@ -734,12 +714,6 @@ try {
         $r = Invoke-Fixture '-Type check -ImplementerFamily claude -Offline bravo,charlie,delta' $fixture
         $r.ExitCode -eq 22 -and $r.Json.status -eq 'stopped' -and $r.Json.reason -eq 'offline' -and $null -eq $r.Json.executor -and $r.Json.requiresUserDecision -eq $false -and
         $r.Json.dispatchLine -ceq '[派工] 停止，沒有可用的執行者：check；已略過 bravo（離線）、charlie（離線）、delta（離線）'
-    }
-    Test-Case U04 {
-        # 需授權的首選不可用時，下一位不需授權即可承接；首選可用且未授權時仍為待授權。
-        $offline = Invoke-Fixture '-Type ask -ImplementerFamily claude -Offline foxtrot' $fixture
-        $gated = Invoke-Fixture '-Type ask -ImplementerFamily claude' $fixture
-        $offline.ExitCode -eq 0 -and $offline.Json.executor.id -eq 'charlie' -and $gated.ExitCode -eq 20 -and $gated.Json.status -eq 'needs-authorization' -and $gated.Json.executor.id -eq 'foxtrot'
     }
     Test-Case U05 {
         # 輸出不再有 degraded 狀態、降級字樣與已移除的欄位。
@@ -857,7 +831,6 @@ try {
             'fallback-scalar'     = { param($r) $r.executors[1].profileSettings.fallbackModels = 'mid' }
             'max-missing'         = { param($r) $r.PSObject.Properties.Remove('maxIncomplete') }
             'preferred-unknown'   = { param($r) $r.types.look | Add-Member -NotePropertyName preferred -NotePropertyValue @('telepathy') }
-            'preferred-gated'     = { param($r) $r.types.look | Add-Member -NotePropertyName preferred -NotePropertyValue @('gated') }
             'preferred-dup'       = { param($r) $r.types.probe.preferred = @('net', 'net') }
             'type-no-executor'    = { param($r) $r.types | Add-Member -NotePropertyName orphan -NotePropertyValue ([pscustomobject]@{ requiredFlags = @(); impliedTags = @(); forbiddenTags = @() }) }
             'removed-crossfamily' = { param($r) $r.types.check | Add-Member -NotePropertyName crossFamily -NotePropertyValue $true }
@@ -865,6 +838,7 @@ try {
             'removed-escalatesto' = { param($r) $r.executors[0] | Add-Member -NotePropertyName escalatesTo -NotePropertyValue 'charlie' }
             'removed-esc-only'    = { param($r) $r.executors[6] | Add-Member -NotePropertyName escalationOnly -NotePropertyValue $true }
             'removed-onoffline'   = { param($r) $r.executors[1] | Add-Member -NotePropertyName onOffline -NotePropertyValue ([pscustomobject]@{ check = 'stop' }) }
+            'removed-gated'       = { param($r) $r.executors[1] | Add-Member -NotePropertyName gated -NotePropertyValue $true }
         }
         foreach ($name in $invalid.Keys) {
             $path = New-FixtureRegistry $name $invalid[$name]
@@ -890,7 +864,7 @@ try {
         Assert-Rejected '-Type survey' 'SelectorRegistryInvalid' 3 $path
     }
     Test-Case R03 {
-        $path = New-RegistryCopy 'tag-overflow' { param($r) $r.tags.hard = @($r.tags.hard) + @('extra-tag') }
+        $path = New-RegistryCopy 'tag-overflow' { param($r) $r.tags.hard = @($r.tags.hard) + @('extra-tag', 'extra-tag-2') }
         Assert-Rejected '-Type survey' 'SelectorRegistryInvalid' 3 $path
     }
     Test-Case R06 {
@@ -934,7 +908,7 @@ try {
         Assert-Rejected '-Type survey' 'SelectorRegistryInvalid' 3 $path
     }
     Test-Case R19 {
-        $path = New-RegistryCopy 'codex-no-profile' { param($r) $node = Get-ExecutorNode $r 'codex-advisor'; $node.PSObject.Properties.Remove('profile') }
+        $path = New-RegistryCopy 'codex-no-profile' { param($r) $node = Get-ExecutorNode $r 'codex-review'; $node.PSObject.Properties.Remove('profile') }
         Assert-Rejected '-Type survey' 'SelectorRegistryInvalid' 3 $path
     }
     Test-Case R19A {
@@ -1024,7 +998,7 @@ try {
 
     # 決定性
     Test-Case X01 {
-        foreach ($case in @('-Type edit -E true -T false -Label 範例', '-Type review -ImplementerFamily claude -Offline codex-review', '-Type advise -ImplementerFamily claude', '-Type test -Tags browse -Offline codex-test', '-Type edit -E true -T false -EscalateFrom haiku')) {
+        foreach ($case in @('-Type edit -E true -T false -Label 範例', '-Type review -ImplementerFamily claude -Offline codex-review', '-Type factcheck', '-Type test -Tags browse -Offline codex-test', '-Type edit -E true -T false -EscalateFrom haiku')) {
             # 現在時間是輸入之一：固定 -NowUtc 後兩次輸出才會相同。
             $first = Invoke-Selector -Arguments ((Split-Args $case) + @('-NowUtc', '2026-12-04T00:00:00Z'))
             $second = Invoke-Selector -Arguments ((Split-Args $case) + @('-NowUtc', '2026-12-04T00:00:00Z'))
@@ -1061,14 +1035,6 @@ try {
         $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude -Offline codex-review')
         $r.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：審查；找不到不同模型家族的執行者，改由同家族審查；已略過 codex-review（離線）'
     }
-    Test-Case L05 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type advise -ImplementerFamily claude')
-        $r.Json.dispatchLine -ceq '[派工] 等你授權後交給 Codex advisor：提供顧問意見'
-    }
-    Test-Case L06 {
-        $r = Invoke-Selector -Arguments (Split-Args '-Type advise -ImplementerFamily claude -Offline codex-advisor')
-        $r.Json.dispatchLine -ceq '[派工] 不執行，沒有可用的執行者，這項工作可以不做：提供顧問意見；已略過 codex-advisor（離線）'
-    }
     Test-Case L07 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type generate -Offline codex-factcheck')
         $r.Json.dispatchLine -ceq '[派工] 停止，沒有可用的執行者：產生影像；已略過 codex-factcheck（離線）'
@@ -1095,7 +1061,7 @@ try {
         $r.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：P1 起草，設計起草'
     }
 
-    # 登錄表 entry 欄位（審查、事實校閱、影像產生、顧問切到新入口，測試取證維持現行入口）
+    # 登錄表 entry 欄位（審查、事實校閱、影像產生切到新入口，測試取證維持現行入口）
     Test-Case EN01 {
         $r = Invoke-Selector -Arguments (Split-Args '-Type review -ImplementerFamily claude')
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and $r.Json.executor.entry -ceq 'scripts/Invoke-CodexRun.ps1' -and $r.Json.executor.profile -ceq 'review'
@@ -1103,7 +1069,7 @@ try {
     Test-Case EN02 {
         $cases = @(
             @('-Type test', 'codex-test', 'scripts/Invoke-CodexRun.ps1'), @('-Type generate', 'codex-factcheck', 'scripts/Invoke-CodexRun.ps1'),
-            @('-Type factcheck', 'codex-factcheck', 'scripts/Invoke-CodexRun.ps1'), @('-Type advise -ImplementerFamily claude -Authorized', 'codex-advisor', 'scripts/Invoke-CodexRun.ps1'))
+            @('-Type factcheck', 'codex-factcheck', 'scripts/Invoke-CodexRun.ps1'))
         @($cases | Where-Object {
                 $r = Invoke-Selector -Arguments (Split-Args $_[0])
                 -not ($r.ExitCode -eq 0 -and $r.Json.executor.id -ceq $_[1] -and $r.Json.executor.entry -ceq $_[2])
@@ -1121,7 +1087,7 @@ try {
     }
     Test-Case EN15 {
         # 經 Invoke-CodexRun.ps1 的 test 全數離線時，入口以 -Tags browse 重新選派（Get-RunFallbackSelection）：Sonnet 同時具 browse 與 desktop-control，選出 sonnet。
-        $offline = @('-Offline', 'codex-test,codex-factcheck,codex-review,codex-advisor')
+        $offline = @('-Offline', 'codex-test,codex-factcheck,codex-review')
         $browse = Invoke-Selector -Arguments ((Split-Args '-Type test -ImplementerFamily claude -Tags browse') + $offline)
         $desktop = Invoke-Selector -Arguments ((Split-Args '-Type test -ImplementerFamily claude -Tags desktop-control') + $offline)
         $browse.ExitCode -eq 0 -and $browse.Json.status -ceq 'selected' -and $browse.Json.executor.id -ceq 'sonnet' `
@@ -1146,8 +1112,8 @@ try {
         $moved.ExitCode -eq 0 -and $moved.Json.status -ceq 'selected' -and $moved.Json.executor.id -ceq 'sonnet' -and $first.Json.executor.id -ceq 'codex-test'
     }
     Test-Case EN13 {
-        # 七種非 test 類型帶 browse 或 desktop-control 一律以 SelectorTagNotAllowed、結束碼 2 拒絕，標籤語意只留給 test。
-        $cases = @('-Type edit -E true -T false', '-Type survey', '-Type design', '-Type generate', '-Type factcheck', '-Type review -ImplementerFamily claude', '-Type advise -ImplementerFamily claude')
+        # 六種非 test 類型帶 browse 或 desktop-control 一律以 SelectorTagNotAllowed、結束碼 2 拒絕，標籤語意只留給 test。
+        $cases = @('-Type edit -E true -T false', '-Type survey', '-Type design', '-Type generate', '-Type factcheck', '-Type review -ImplementerFamily claude')
         $bad = @()
         foreach ($case in $cases) {
             foreach ($tag in @('browse', 'desktop-control')) {
@@ -1452,7 +1418,7 @@ try {
     function New-AgyFixtureNode {
         param([string]$Id = 'agy-one', [int]$Order = 55, [hashtable]$Override = @{})
 
-        $node = [ordered]@{ id = $Id; display = 'Agy'; platform = 'antigravity'; model = 'gemini-fixture'; effort = 'high'; family = 'gemini'; entry = 'scripts/Invoke-AgyRun.ps1'; accepts = @('look'); tags = @('net'); when = [pscustomobject]@{}; order = $Order; gated = $false }
+        $node = [ordered]@{ id = $Id; display = 'Agy'; platform = 'antigravity'; model = 'gemini-fixture'; effort = 'high'; family = 'gemini'; entry = 'scripts/Invoke-AgyRun.ps1'; accepts = @('look'); tags = @('net'); when = [pscustomobject]@{}; order = $Order }
         foreach ($key in $Override.Keys) {
             if ($null -eq $Override[$key]) { $node.Remove($key) } else { $node[$key] = $Override[$key] }
         }
@@ -1594,15 +1560,12 @@ try {
     }
     $agyNow = @('-NowUtc', '2026-12-04T00:00:00Z')
     Test-Case AG01 {
-        # 同類任務的 antigravity 執行者排序在 Codex 之前：review、factcheck 與（授權後）advise 先選 antigravity
+        # 同類任務的 antigravity 執行者排序在 Codex 之前：review 與 factcheck 先選 antigravity
         $review = Invoke-ShippedSelect '-Type review -ImplementerFamily claude'
         $factcheck = Invoke-ShippedSelect '-Type factcheck'
-        $advise = Invoke-ShippedSelect '-Type advise -Authorized -ImplementerFamily claude'
-        $unauthorized = Invoke-ShippedSelect '-Type advise -ImplementerFamily claude'
         $review.ExitCode -eq 0 -and $review.Json.executor.id -ceq 'agy-review' -and $review.Json.executor.platform -ceq 'antigravity' -and $review.Json.executor.model -ceq 'gemini-4-neon' -and $review.Json.executor.effort -ceq 'high' -and
         $null -eq $review.Json.executor.PSObject.Properties['profile'] -and $review.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and
-        $factcheck.Json.executor.id -ceq 'agy-factcheck' -and $advise.Json.executor.id -ceq 'agy-advisor' -and
-        $unauthorized.ExitCode -eq 20 -and $unauthorized.Json.status -ceq 'needs-authorization' -and $unauthorized.Json.executor.id -ceq 'agy-advisor'
+        $factcheck.Json.executor.id -ceq 'agy-factcheck'
     }
     Test-Case AG02 {
         # agy 不受理的類型維持原執行者：edit 與 design 沿用 Claude；test 由 agy-test 受理（排序 18 在 codex-test 之前），離線改選 codex-test，再離線改選 sonnet
@@ -1626,14 +1589,12 @@ try {
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and (@($r.Json.candidates) -join ',') -ceq 'codex-review,sonnet,opus,agy-review'
     }
     Test-Case AG04 {
-        # antigravity 離線時改派同類 Codex，再離線改派 Claude；advise 全部離線為 omitted
+        # antigravity 離線時改派同類 Codex，再離線改派 Claude
         $codex = Invoke-ShippedSelect '-Type review -ImplementerFamily claude -Offline agy-review'
         $claude = Invoke-ShippedSelect '-Type review -ImplementerFamily claude -Offline agy-review,codex-review'
         $factcheck = Invoke-ShippedSelect '-Type factcheck -Offline agy-factcheck'
-        $advise = Invoke-ShippedSelect '-Type advise -Authorized -ImplementerFamily claude -Offline agy-advisor'
-        $omitted = Invoke-ShippedSelect '-Type advise -Authorized -ImplementerFamily claude -Offline agy-advisor,codex-advisor'
         $codex.Json.executor.id -ceq 'codex-review' -and $claude.Json.executor.id -ceq 'sonnet' -and (@($claude.Json.unmetPreferences) -join ',') -ceq 'family' -and
-        $factcheck.Json.executor.id -ceq 'codex-factcheck' -and $advise.Json.executor.id -ceq 'codex-advisor' -and $omitted.ExitCode -eq 21 -and $omitted.Json.status -ceq 'omitted'
+        $factcheck.Json.executor.id -ceq 'codex-factcheck'
     }
     Test-Case AG05 {
         # 未完成次數達上限的 antigravity 執行者略過，改選下一位
@@ -1641,11 +1602,11 @@ try {
         $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review'
     }
     Test-Case AG06 {
-        # -Describe 列出六位 antigravity 執行者，輸出 model 與 effort，沒有 profile、selfRepair 與 profileSettings，並附 agyEfforts
+        # -Describe 列出五位 antigravity 執行者，輸出 model 與 effort，沒有 profile、selfRepair 與 profileSettings，並附 agyEfforts
         $r = Invoke-ShippedSelect '-Describe'
         $rows = @($r.Json.executors | Where-Object { $_.platform -ceq 'antigravity' })
         $ids = ($rows | ForEach-Object { $_.id }) -join ','
-        $r.ExitCode -eq 0 -and $rows.Count -eq 6 -and $ids -ceq 'agy-test,agy-review,agy-factcheck,agy-generate,agy-advisor,agy-design' -and
+        $r.ExitCode -eq 0 -and $rows.Count -eq 5 -and $ids -ceq 'agy-test,agy-review,agy-factcheck,agy-generate,agy-design' -and
         @($rows | Where-Object { $null -ne $_.PSObject.Properties['profile'] -or $null -ne $_.PSObject.Properties['selfRepair'] -or $null -ne $_.PSObject.Properties['profileSettings'] }).Count -eq 0 -and
         @($rows | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.model) -or [string]::IsNullOrWhiteSpace([string]$_.effort) }).Count -eq 0 -and (@($r.Json.agyEfforts) -join ',') -ceq 'low,medium,high,xhigh'
     }
@@ -1751,11 +1712,10 @@ try {
         $codes = @{}
         $codes[0] = (Invoke-Fixture '-Type look' $fixture).ExitCode
         $codes[10] = (Invoke-Fixture '-Type look -Incomplete charlie:3,delta:3' $fixture).ExitCode
-        $codes[20] = (Invoke-Fixture '-Type ask -ImplementerFamily claude' $fixture).ExitCode
         $codes[22] = (Invoke-Fixture '-Type look -Offline charlie,delta' $fixture).ExitCode
         $codes[2] = (Invoke-Fixture '-Type nope' $fixture).ExitCode
         $codes[3] = (Invoke-Selector -Arguments (Split-Args '-Type look') -Registry (Join-Path $tempRoot 'absent.json')).ExitCode
-        @(@(0, 10, 20, 22, 2, 3) | Where-Object { $codes[$_] -ne $_ }).Count -eq 0
+        @(@(0, 10, 22, 2, 3) | Where-Object { $codes[$_] -ne $_ }).Count -eq 0
     }
 }
 catch {

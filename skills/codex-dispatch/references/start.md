@@ -15,14 +15,13 @@
 
 ## 檔位用途
 
-本 Skill 使用四個語意檔位，派遣檔的 `profile` 取自選派入口輸出的 `executor.profile`，腳本不依任務類型自動選用。各檔位的實際 model、effort 與其餘設定由登錄表 `profileSettings` 產生，產生檔經帳號目錄的連結以 `<CodexHome>/<檔位>.config.toml` 讀取，各設定檔均可保留 `[agents]` 區段，規則層只傳遞語意檔位名稱。
+本 Skill 使用三個語意檔位，派遣檔的 `profile` 取自選派入口輸出的 `executor.profile`，腳本不依任務類型自動選用。各檔位的實際 model、effort 與其餘設定由登錄表 `profileSettings` 產生，產生檔經帳號目錄的連結以 `<CodexHome>/<檔位>.config.toml` 讀取，各設定檔均可保留 `[agents]` 區段，規則層只傳遞語意檔位名稱。
 
 | 檔位 | 用途 |
 | --- | --- |
 | `review` | Codex `Reviewer` 審查（`type=review`），不依檔數或規則檔與否分層 |
 | `test` | 測試（煙霧驗證取證，`type=test`），目前由 `scripts/Invoke-CodexRun.ps1` 發動，以 MCP 工具臨場操作，見 `run.md`「測試取證（test）」；執行者與入口以登錄表為準 |
 | `factcheck` | 事實校閱與上網查證（`type=factcheck`）、影像產生（`type=generate`） |
-| `advisor` | 意見評估（`type=advise`），目前由 `scripts/Invoke-CodexRun.ps1` 發動，見 `run.md`「顧問（advise）」 |
 
 ## 額度快照
 
@@ -30,11 +29,11 @@
 
 快照檔一律以新檔寫入。`Get-CodexQuota.ps1 -SnapshotPath` 以排他建立開檔，目標已存在時以 `QuotaSnapshotTargetAlreadyExists` 停止且不覆寫，呼叫端每次查詢使用新的檔名。
 
-快照只代表取得當下的用量。兩個視窗由所有檔位共用，不依模型分別計量。`advisor` 單次派遣可能在數十分鐘內耗盡整個 `primary` 視窗，需要掌握時由主 Agent 在派工前後手動查詢。快照不論 `state` 為何都不改變派工範圍，也不停止派工。
+快照只代表取得當下的用量。兩個視窗由所有檔位共用，不依模型分別計量。需要掌握時由主 Agent 在派工前後手動查詢。快照不論 `state` 為何都不改變派工範圍，也不停止派工。
 
 兩個視窗都是固定視窗，`used_percent` 在視窗內單調累積，跨過 `resets_at` 後歸零並跳至下一格，額度不連續回補。有週視窗的帳號，`primary` 為 5 小時視窗，`secondary` 為 7 天視窗，容量相差約 33 倍，因此同一件任務在 `primary` 消耗的百分點約為 `secondary` 的 30 倍。沒有週視窗的帳號，`primary` 視窗長度不固定，曾實測為 30 天（`primary_window_minutes=43200`）。視窗長度一律以 `window_minutes` 為準。
 
-腳本成功時依序輸出下列兩組 key-value。帳號沒有週視窗時，以單行 `secondary_window=none` 取代 `secondary_*` 八行。主 Agent 以同一次讀取的 `primary_remaining_percent` 與 `secondary_remaining_percent` 向使用者呈現額度，例如附在 advisor 授權請求中。
+腳本成功時依序輸出下列兩組 key-value。帳號沒有週視窗時，以單行 `secondary_window=none` 取代 `secondary_*` 八行。主 Agent 以同一次讀取的 `primary_remaining_percent` 與 `secondary_remaining_percent` 向使用者呈現額度。
 
 ```text
 primary_used_percent=

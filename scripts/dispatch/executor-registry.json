@@ -2,12 +2,12 @@
   "schema": "ai-agents.executor-registry.v1",
   "tags": {
     "hard": ["write", "build-test", "web", "browse", "desktop-control", "image-gen", "uiux"],
-    "constraint": ["family", "gated"]
+    "constraint": ["family"]
   },
   "flags": ["E", "T"],
   "codexEfforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
   "agyEfforts": ["low", "medium", "high", "xhigh"],
-  "retiredProfiles": ["default", "implement", "intensive", "deep", "deep-review", "scan", "content"],
+  "retiredProfiles": ["default", "implement", "intensive", "deep", "deep-review", "scan", "content", "advisor"],
   "maxIncomplete": 3,
   "types": {
     "edit": { "requiredFlags": ["E", "T"], "impliedTags": ["write"], "forbiddenTags": ["browse", "desktop-control"] },
@@ -16,14 +16,13 @@
     "test": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write"] },
     "generate": { "requiredFlags": [], "impliedTags": ["image-gen"], "forbiddenTags": ["write", "browse", "desktop-control"] },
     "factcheck": { "requiredFlags": [], "impliedTags": ["web"], "forbiddenTags": ["write", "browse", "desktop-control"] },
-    "review": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control"], "preferred": ["family"] },
-    "advise": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control"], "skippable": true }
+    "review": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": ["write", "browse", "desktop-control"], "preferred": ["family"] }
   },
   "executors": [
     {
       "id": "haiku", "display": "Haiku subagent", "platform": "claude", "model": "haiku", "selfRepair": false, "family": "claude",
       "accepts": ["edit"], "tags": ["write", "build-test"], "when": { "E": true, "T": false },
-      "order": 10, "gated": false
+      "order": 10
     },
     {
       "id": "agy-test", "display": "Antigravity test", "platform": "antigravity", "model": "gemini-4-hydrogen", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
@@ -37,7 +36,7 @@
         }
       },
       "accepts": ["test"], "tags": ["web", "browse", "desktop-control"], "when": {},
-      "order": 18, "gated": false
+      "order": 18
     },
     {
       "id": "codex-test", "display": "Codex test", "platform": "codex", "profile": "test", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
@@ -54,60 +53,49 @@
         }
       },
       "accepts": ["test"], "tags": ["web", "browse", "desktop-control"], "when": {},
-      "order": 20, "gated": false
+      "order": 20
     },
     {
       "id": "agy-review", "display": "Antigravity review", "platform": "antigravity", "model": "gemini-4-neon", "effort": "high", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
       "accepts": ["review"], "tags": [], "when": {},
-      "order": 28, "gated": false
+      "order": 28
     },
     {
       "id": "codex-review", "display": "Codex review", "platform": "codex", "profile": "review", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
       "profileSettings": { "model": "gpt-6.2-sol", "effort": "medium", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-5.6-terra"] },
       "accepts": ["review"], "tags": [], "when": {},
-      "order": 30, "gated": false
+      "order": 30
     },
     {
       "id": "agy-factcheck", "display": "Antigravity factcheck", "platform": "antigravity", "model": "gemini-4-neon", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
       "accepts": ["factcheck"], "tags": ["web"], "when": {},
-      "order": 33, "gated": false
+      "order": 33
     },
     {
       "id": "agy-generate", "display": "Antigravity generate", "platform": "antigravity", "model": "gemini-4-neon", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
       "accepts": ["generate"], "tags": ["image-gen"], "when": {},
-      "order": 34, "gated": false
+      "order": 34
     },
     {
       "id": "codex-factcheck", "display": "Codex factcheck", "platform": "codex", "profile": "factcheck", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
       "profileSettings": { "model": "gpt-6.2-sol", "effort": "medium", "subagentModel": "gpt-6-luna", "subagentEffort": "max" },
       "accepts": ["generate", "factcheck"], "tags": ["web", "image-gen"], "when": {},
-      "order": 35, "gated": false
-    },
-    {
-      "id": "agy-advisor", "display": "Antigravity advisor", "platform": "antigravity", "model": "gemini-4-neon", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
-      "accepts": ["advise"], "tags": [], "when": {},
-      "order": 38, "gated": true
-    },
-    {
-      "id": "codex-advisor", "display": "Codex advisor", "platform": "codex", "profile": "advisor", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
-      "profileSettings": { "model": "gpt-6.2-sol", "effort": "high", "subagentModel": "gpt-6-luna", "subagentEffort": "max" },
-      "accepts": ["advise"], "tags": [], "when": {},
-      "order": 40, "gated": true
+      "order": 35
     },
     {
       "id": "agy-design", "display": "Antigravity design", "platform": "antigravity", "model": "gemini-4-neon", "effort": "high", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
       "accepts": ["design"], "tags": ["uiux"], "onlyForTags": ["uiux"], "when": {},
-      "order": 45, "gated": false
+      "order": 45
     },
     {
       "id": "sonnet", "display": "Sonnet subagent", "platform": "claude", "model": "sonnet", "selfRepair": true, "family": "claude",
       "accepts": ["edit", "survey", "design", "review", "factcheck", "test"], "tags": ["write", "build-test", "web", "browse", "desktop-control", "uiux"], "when": {},
-      "order": 50, "gated": false
+      "order": 50
     },
     {
       "id": "opus", "display": "Opus subagent", "platform": "claude", "model": "opus", "selfRepair": true, "family": "claude",
       "accepts": ["edit", "survey", "design", "review", "factcheck"], "tags": ["write", "build-test", "web", "uiux"], "when": {},
-      "order": 90, "gated": false
+      "order": 90
     }
   ]
 }

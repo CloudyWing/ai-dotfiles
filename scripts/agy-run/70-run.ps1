@@ -71,20 +71,9 @@ function Invoke-AgyAttempt {
     $reportPath = Join-Path $outputDirectory $Order.report_name
     $executorLine = [string]$executor.display + '；model: ' + [string]$executor.model + '，effort: ' + [string]$executor.effort
 
-    # evidence-only：先讀 evidence 並組 prompt、比對內嵌內容，不一致時在建立任何檔案之前停止。
-    $evidenceOnly = [bool]$Order.task_setting.evidence_only
     $structured = [bool]$Order.task_setting.structured
     $imageMode = [bool]$Order.task_setting.images
     $mcpMode = [bool]$Order.task_setting.mcp
-    $evidenceStart = $null
-    $prompt = $null
-    if ($evidenceOnly) {
-        $evidenceStart = Get-AgyEvidenceSnapshot -Path $Order.evidence_file
-        $prompt = New-AgyPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ExecutorLine $executorLine -Evidence $evidenceStart
-        if (-not (Test-AgyEvidenceInline -Prompt $prompt -Evidence $evidenceStart)) {
-            throw (New-RunError -Code 'RunEvidenceInlineMismatch' -Message ('prompt 內嵌的 evidence 與檔案內容不一致，已停止，未啟動 agy：' + $Order.evidence_file) -ExitCode 2)
-        }
-    }
     $null = [IO.Directory]::CreateDirectory($outputDirectory)
     # test：cwd 為輸出目錄下的 workspace，入口在其中寫入 .agents\mcp_config.json（伺服器名 aia-<登錄表名稱>）；注入設定檔另含這些工具的 allow 規則。
     $workspaceDirectory = Join-Path $outputDirectory 'workspace'
@@ -112,7 +101,7 @@ function Invoke-AgyAttempt {
     # 審查：沙盒外產生工作樹盤點檔，審查者只讀這份檔案。只有 RunWorktreeInventoryFailed 不停止審查：記錄警告後續行，prompt 不帶盤點檔行。
     $worktreeInventory = $null
     $inventoryError = $null
-    $inventoryAttempted = (-not $evidenceOnly -and [bool]$Order.task_setting.inventory)
+    $inventoryAttempted = [bool]$Order.task_setting.inventory
     if ($inventoryAttempted) {
         $inventoryFile = Join-Path $outputDirectory 'worktree-inventory.md'
         try {
@@ -126,7 +115,7 @@ function Invoke-AgyAttempt {
             Write-AgyDiagnostic ('[agy-run] 工作樹盤點檔產生失敗，審查照常啟動且 prompt 不帶盤點檔：' + $inventoryError)
         }
     }
-    $workingDirectory = if ($evidenceOnly) { $outputDirectory } elseif ($mcpMode) { $workspaceDirectory } else { $Order.execution_root }
+    $workingDirectory = if ($mcpMode) { $workspaceDirectory } else { $Order.execution_root }
     $addDir = New-Object 'System.Collections.Generic.List[string]'
     foreach ($rootName in @($Order.task_setting.add_dir_roots)) {
         $candidate = switch ([string]$rootName) { 'ai-agents' { $AiAgentsRoot } 'execution_root' { [string]$Order.execution_root } default { [string]$Order.report_line_root } }
@@ -138,8 +127,7 @@ function Invoke-AgyAttempt {
         if ([IO.Directory]::Exists($contextDirectory) -and -not $addDir.Contains($contextDirectory)) { $addDir.Add($contextDirectory) }
     }
     $startedAt = [DateTime]::UtcNow
-    $sourceStart = if ($evidenceOnly) { [ordered]@{ evidence_file = $Order.evidence_file; sha256 = $evidenceStart.sha256; bytes = $evidenceStart.bytes } }
-    else { Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots }
+    $sourceStart = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots
     # 存活依據：初稿記入口行程（執行本腳本的 pwsh），子行程在 Start() 之後由回呼補記。入口自身的啟動時間讀不到時 owner 為 null，派工照常進行。
     $entryIdentity = Get-RunProcessIdentity -ProcessId $PID
     $processesRecord = New-RunProcessesRecord -OwnerRole 'entry' -Owner $entryIdentity -CaptureError '無法讀取入口行程的啟動時間'
@@ -196,11 +184,6 @@ function Invoke-AgyAttempt {
         $record['artifacts'] = $null
         $record['mcp_stray_output'] = $null
     }
-    if ($evidenceOnly) {
-        $record['evidence'] = [ordered]@{ path = $Order.evidence_file; sha256 = $evidenceStart.sha256; bytes = $evidenceStart.bytes; inline_verified = $true; sha256_end = $null }
-        $record['missing_question_ids'] = $null
-        $record['question_check'] = $null
-    }
     if ($null -ne $worktreeInventory) {
         $record['worktree_inventory'] = [ordered]@{ path = $worktreeInventory.path; sha256 = $worktreeInventory.sha256; bytes = $worktreeInventory.bytes; head = $worktreeInventory.head; sha256_end = $null; error = $null }
     }
@@ -210,12 +193,10 @@ function Invoke-AgyAttempt {
     try { Write-RunJsonAtomic -Path $recordPath -InputObject $record -Depth 8 }
     catch { throw (New-RunError -Code 'RunRecordWriteFailed' -Message ('執行紀錄初稿寫入失敗：' + $_.Exception.Message) -ExitCode 1) }
 
-    if (-not $evidenceOnly) {
-        $inventoryReference = if ($null -ne $worktreeInventory) { [string]$worktreeInventory.path } else { '' }
-        $promptServers = if ($null -ne $mcpWorkspace) { @($mcpWorkspace.servers) } else { @() }
-        $promptUnavailable = if ($null -ne $mcpWorkspace) { @($mcpWorkspace.unavailable) } else { @() }
-        $prompt = New-AgyPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ExecutorLine $executorLine -WorktreeInventoryPath $inventoryReference -AiAgentsRoot $AiAgentsRoot -McpServer $promptServers -McpUnavailable $promptUnavailable -TestContextFile ([string]$Order.test_context_file)
-    }
+    $inventoryReference = if ($null -ne $worktreeInventory) { [string]$worktreeInventory.path } else { '' }
+    $promptServers = if ($null -ne $mcpWorkspace) { @($mcpWorkspace.servers) } else { @() }
+    $promptUnavailable = if ($null -ne $mcpWorkspace) { @($mcpWorkspace.unavailable) } else { @() }
+    $prompt = New-AgyPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ExecutorLine $executorLine -WorktreeInventoryPath $inventoryReference -AiAgentsRoot $AiAgentsRoot -McpServer $promptServers -McpUnavailable $promptUnavailable -TestContextFile ([string]$Order.test_context_file)
     $launch = Get-AgyArgument -Model ([string]$executor.model) -Effort ([string]$executor.effort) -SettingsFile $settingsFile -TimeoutSeconds $TimeoutSeconds -AddDir @($addDir.ToArray()) -JsonSchemaPath $schemaFile -Prompt $prompt -PromptArgumentLimit $PromptArgumentLimit
     Write-AgyDiagnostic ('[agy-run] 執行者 ' + $executor.id + '（model ' + $executor.model + '，effort ' + $executor.effort + '），runKey ' + $runKey)
     $exitCode = -1
@@ -251,15 +232,8 @@ function Invoke-AgyAttempt {
     $endedAt = [DateTime]::UtcNow
     if ($terminatedBy -ceq 'timeout') { Write-AgyDiagnostic ('[agy-run] 超過總時限 ' + $TimeoutSeconds + ' 秒，已終止 agy 行程樹。') }
 
-    # 來源狀態：evidence-only 是 evidence 檔的雜湊與長度；執行期間被改或被刪時 source_changed 為 true。
-    $evidenceEnd = $null
-    if ($evidenceOnly) {
-        try { $evidenceEnd = Get-AgyEvidenceSnapshot -Path $Order.evidence_file }
-        catch { $evidenceEnd = $null }
-        $sourceEnd = if ($null -ne $evidenceEnd) { [ordered]@{ evidence_file = $Order.evidence_file; sha256 = $evidenceEnd.sha256; bytes = $evidenceEnd.bytes } }
-        else { [ordered]@{ evidence_file = $Order.evidence_file; sha256 = $null; bytes = $null; unavailable = $true } }
-    }
-    else { $sourceEnd = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots }
+    # 來源狀態：執行期間被改時 source_changed 為 true。
+    $sourceEnd = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots
     $sourceChanged = (ConvertTo-Json -InputObject $sourceStart -Compress) -cne (ConvertTo-Json -InputObject $sourceEnd -Compress)
 
     $recordNow = if ($null -ne $NowUtc) { [DateTimeOffset]$NowUtc } else { [DateTimeOffset]::UtcNow }
@@ -301,8 +275,6 @@ function Invoke-AgyAttempt {
             $mcpStrayOutput = [ordered]@{ path = $strayMcpOutput; state = 'indeterminate'; exists = $null; files = [string[]]@(); error = $strayError }
         }
     }
-    $missingQuestionIds = $null
-    $questionCheck = $null
     if ($launchFailed) {
         $judge = [pscustomobject]@{ result = 'failed'; failure_reason = 'launch-failed'; rejection_kind = $null; permission_skip_signal = $null; usage = (Get-AgyUsageSummary -Result $null); response = ''; limit_reset_utc = $null; error_text = $null }
     }
@@ -318,19 +290,15 @@ function Invoke-AgyAttempt {
         }
         $judge = Get-AgyRunResult -Output $parsed -ExitCode $exitCode -TimedOut:($terminatedBy -ceq 'timeout') -StructuredFileCount $fileCount -NowUtc $recordNow
         if ($judge.result -ceq 'success') {
-            # 報告由入口取 response（design 為結構化輸出的 summary）寫成 report_name，之後的題號檢查與審查報告檢查都讀這份檔案。
+            # 報告由入口取 response（design 為結構化輸出的 summary）寫成 report_name，之後的審查報告檢查讀這份檔案。
             $reportBody = [string]$judge.response
             if ($structured) {
                 $summaryText = [string](Get-RunJsonProperty -Object $structuredOutput -Name 'summary')
                 $reportBody = if (-not [string]::IsNullOrWhiteSpace($summaryText)) { $summaryText } else { 'agy 未提供 summary。Demo 檔清單：' + ((@($demoFiles) | ForEach-Object { [string](Get-RunJsonProperty -Object $_ -Name 'path') }) -join '、') }
             }
             $null = Write-AgyReport -ReportPath $reportPath -Response $reportBody
-            if ($evidenceOnly) {
-                $questionCheck = 'checked'
-                $missingQuestionIds = [string[]]@(Get-AgyMissingQuestionId -ReportPath $reportPath -QuestionId @($Order.question_ids))
-            }
-            if ($sourceChanged -or ($evidenceOnly -and @($missingQuestionIds).Count -gt 0)) {
-                $judge = Get-AgyRunResult -Output $parsed -ExitCode $exitCode -SourceChanged:$sourceChanged -StructuredFileCount $fileCount -MissingQuestionId @($missingQuestionIds | Where-Object { $null -ne $_ }) -NowUtc $recordNow
+            if ($sourceChanged) {
+                $judge = Get-AgyRunResult -Output $parsed -ExitCode $exitCode -SourceChanged:$sourceChanged -StructuredFileCount $fileCount -NowUtc $recordNow
             }
             if ($imageMode -and $judge.result -ceq 'success') {
                 # generate：成功後從 agy 對話目錄取得影像並複製到輸出目錄；沒有取得任何影像視為失敗（agy 如實回報產生失敗時 status 仍是 SUCCESS）。
@@ -362,7 +330,6 @@ function Invoke-AgyAttempt {
                 }
             }
         }
-        elseif ($evidenceOnly) { $questionCheck = 'unavailable' }
     }
     $result = [string]$judge.result
     $failureReason = $judge.failure_reason
@@ -431,11 +398,6 @@ function Invoke-AgyAttempt {
         $record['mcp_stray_output'] = $mcpStrayOutput
         if ($result -ceq 'success' -and [int]$mcpToolCalls.completed -eq 0) { Write-AgyDiagnostic '[agy-run] 結果為 success 但沒有任何完成的 MCP 工具呼叫，回收時須確認取證者的回報。' }
     }
-    if ($evidenceOnly) {
-        $record['evidence']['sha256_end'] = if ($null -ne $evidenceEnd) { $evidenceEnd.sha256 } else { $null }
-        $record['missing_question_ids'] = $missingQuestionIds
-        $record['question_check'] = $questionCheck
-    }
     try {
         Write-RunJsonAtomic -Path $recordPath -InputObject $record -Depth 8
         $null = Add-RunCostRow -LedgerPath (Join-Path $Order.report_line_root 'cost-ledger.md') -LineSlug $Order.line_slug -DispatchSlug $Order.dispatch_slug -RunId $runId `
@@ -473,11 +435,6 @@ function Invoke-AgyAttempt {
         $attemptResult['screenshots'] = $screenshots
         $attemptResult['artifacts'] = $artifacts
         $attemptResult['mcp_stray_output'] = $mcpStrayOutput
-    }
-    if ($evidenceOnly) {
-        $attemptResult['evidence'] = $record['evidence']
-        $attemptResult['missing_question_ids'] = $missingQuestionIds
-        $attemptResult['question_check'] = $questionCheck
     }
     return [pscustomobject]$attemptResult
 }

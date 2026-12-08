@@ -46,7 +46,7 @@ function New-FixtureRegistryObject {
   "maxIncomplete": 3,
   "types": { "survey": { "requiredFlags": [], "impliedTags": [], "forbiddenTags": [] } },
   "executors": [
-    { "id": "claude-one", "display": "Claude one", "platform": "claude", "model": "claude-model", "selfRepair": true, "family": "claude", "accepts": ["survey"], "tags": [], "when": {}, "order": 90, "gated": false }
+    { "id": "claude-one", "display": "Claude one", "platform": "claude", "model": "claude-model", "selfRepair": true, "family": "claude", "accepts": ["survey"], "tags": [], "when": {}, "order": 90 }
   ]
 }
 '@
@@ -58,7 +58,7 @@ function New-FixtureRegistryObject {
         $nodes += [pscustomobject]@{
             id = 'codex-' + $name; display = 'Codex ' + $name; platform = 'codex'; profile = $name; family = 'codex'; entry = 'scripts/Invoke-CodexRun.ps1'
             profileSettings = [pscustomobject]@{ model = 'm-' + $name; effort = 'medium'; subagentModel = 'sub-' + $name; subagentEffort = 'medium' }
-            accepts = @('survey'); tags = @(); when = [pscustomobject]@{}; order = $order; gated = $false
+            accepts = @('survey'); tags = @(); when = [pscustomobject]@{}; order = $order
         }
     }
     $registry.executors = $nodes
@@ -706,8 +706,8 @@ try {
             $e = New-LinkEnvironment -Name 'notarget'
             Remove-Item -LiteralPath (Join-Path $e.Generated 'delta.config.toml') -Force
             $results = @(New-CodexProfileAccountLink -AccountHome $e.Account -ProfileDirectory $e.Generated -Spec $e.Specs)
-            $advisor = @($results | Where-Object { $_.profile -ceq 'delta' })[0]
-            Assert-Equal 'target-missing' $advisor.action
+            $deltaResult = @($results | Where-Object { $_.profile -ceq 'delta' })[0]
+            Assert-Equal 'target-missing' $deltaResult.action
             Assert-True ($null -eq (Get-Item -LiteralPath (Join-Path $e.Account 'delta.config.toml') -Force -ErrorAction SilentlyContinue)) '不得建立指向不存在檔案的連結'
         }
         Test-Case 'LINK-WHATIF -WhatIf 只回報 would-create，不建立' {

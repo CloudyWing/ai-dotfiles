@@ -255,7 +255,7 @@ Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖
     Assert-True ($nullServerWithReason.Contains('沒有可用的 MCP 伺服器') -and -not $nullServerWithReason.Contains('不可用的 MCP 伺服器')) 'Server 為 $null、Unavailable 有內容時仍走沒有可用伺服器的分支'
     $order = [pscustomobject]@{
         line_slug = 'line-a'; dispatch_file_path = 'C:\h\line-a\order.md'; report_line_root = 'C:\r\line-a'; execution_root = 'C:\x'; role_file = 'C:\x\role.toml'
-        question_ids = @(); task_setting = (Get-AgyTaskTypeSetting -TaskType 'test')
+        task_setting = (Get-AgyTaskTypeSetting -TaskType 'test')
     }
     $promptServers = if ($false) { @($servers[0]) } else { @() }
     $promptUnavailable = if ($false) { @($unavailable) } else { @() }
@@ -282,7 +282,7 @@ function New-TestEntryEnvironment {
         playwright = [ordered]@{ command = 'npx'; args = @('-y', '@playwright/mcp', '--headless'); envVars = @('PLAYWRIGHT_MCP_OUTPUT_DIR'); enabledTools = @('browser_navigate', 'browser_snapshot', 'browser_take_screenshot') }
         'flaui-mcp' = [ordered]@{ enabledTools = @('windows_attach', 'windows_screenshot') }
     }
-    $registry = New-AgyTestRegistry -Directory (Join-Path $envBase 'registry') -Executor @(@{ id = 'agy-test'; accepts = @('test'); order = 18; model = 'gemini-fake-model'; effort = 'medium'; gated = $false; tags = @('web', 'browse', 'desktop-control'); mcpServers = $mcpServers })
+    $registry = New-AgyTestRegistry -Directory (Join-Path $envBase 'registry') -Executor @(@{ id = 'agy-test'; accepts = @('test'); order = 18; model = 'gemini-fake-model'; effort = 'medium'; tags = @('web', 'browse', 'desktop-control'); mcpServers = $mcpServers })
     $settingsPath = Join-Path $envBase 'gemini\antigravity-cli\settings.json'
     if ($WithGlobalConflict) { Write-TestUtf8 -Path (Join-Path $envBase 'gemini\config\mcp_config.json') -Text '{"mcpServers":{"aia-playwright":{"command":"x"}}}' }
     $machineDirectory = Join-Path $envBase 'machine'
@@ -494,7 +494,7 @@ try {
     # 其他類型不受影響：review 的設定檔維持固定的 deny-only 內容，沒有 MCP 欄位
     Test-Case 'TE13 非 test 類型：task 設定的 mcp 為 false，只有 test 啟用' {
         . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
-        foreach ($type in @('review', 'factcheck', 'advise', 'design', 'generate')) { Assert-True (-not (Get-AgyTaskTypeSetting -TaskType $type).mcp) ($type + ' 不啟用 MCP') }
+        foreach ($type in @('review', 'factcheck', 'design', 'generate')) { Assert-True (-not (Get-AgyTaskTypeSetting -TaskType $type).mcp) ($type + ' 不啟用 MCP') }
         Assert-True (Get-AgyTaskTypeSetting -TaskType 'test').mcp 'test 啟用 MCP'
     }
 

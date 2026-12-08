@@ -205,7 +205,7 @@ function New-DesignEnvironment {
     Write-TestUtf8 -Path (Join-Path $aiRoot 'instructions.md') -Text '# rules'
     $reportRoot = Join-Path $exec '.local\ai-sessions\report\line-a'
     $null = [IO.Directory]::CreateDirectory($reportRoot)
-    $registry = New-AgyTestRegistry -Directory (Join-Path $base 'registry') -Executor @(@{ id = 'agy-design'; accepts = @('design'); order = 45; model = 'gemini-fake-model'; effort = 'high'; gated = $false; tags = @('uiux') })
+    $registry = New-AgyTestRegistry -Directory (Join-Path $base 'registry') -Executor @(@{ id = 'agy-design'; accepts = @('design'); order = 45; model = 'gemini-fake-model'; effort = 'high'; tags = @('uiux') })
     return [pscustomobject]@{
         Base = $base; Exec = $exec; AiRoot = $aiRoot; ReportRoot = $reportRoot; Machine = (New-TestMachineConfig -Directory $machineDirectory); Registry = $registry
         Scenarios = (Join-Path $base 'scenarios'); Agy = (New-FakeAgyCmd -Directory (Join-Path $base 'fake')); SettingsPath = (Join-Path $base 'gemini\antigravity-cli\settings.json')
@@ -357,13 +357,12 @@ try {
         Assert-True ($run8.Stderr.Contains('demo-destination-invalid')) 'stderr 應列出原因'
         Assert-Equal 0 @(Get-AgyCall -Directory $e8.Scenarios).Count
     }
-    Test-Case 'DE10 只有 design 啟用結構化輸出與 Demo 寫入，review、factcheck、advise 不受影響' {
+    Test-Case 'DE10 只有 design 啟用結構化輸出與 Demo 寫入，review、factcheck 不受影響' {
         $e9 = New-DesignEnvironment -Name 'demo-entry-review-unaffected'
         $order = Resolve-AgyDemoDestination -ReportLineRoot $e9.ReportRoot -DispatchSlug 'demo-p1'
         Assert-True (-not [IO.Directory]::Exists($order.ui_demo_root)) '只有 design 才會建立 ui-demo'
         Assert-True (-not (Get-AgyTaskTypeSetting -TaskType 'review').structured) 'review 不是 structured'
         Assert-True (-not (Get-AgyTaskTypeSetting -TaskType 'factcheck').structured) 'factcheck 不是 structured'
-        Assert-True (-not (Get-AgyTaskTypeSetting -TaskType 'advise').structured) 'advise 不是 structured'
         Assert-True (Get-AgyTaskTypeSetting -TaskType 'design').structured 'design 是 structured'
     }
 }
