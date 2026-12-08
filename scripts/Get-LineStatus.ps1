@@ -396,11 +396,11 @@ function Get-CheckpointSummary {
 
     foreach ($line in $lines) {
         if ($line -match '^\s*-\s*檢查點類型[：:]\s*(.+)$') {
-            $summary.Type = $Matches[1].Trim()
+            $summary.Type = $Matches[1].Replace('`', '').Trim()
             break
         }
         if ($line -match '^\s*\|\s*檢查點類型\s*\|\s*(.+?)\s*\|\s*$') {
-            $summary.Type = $Matches[1].Trim()
+            $summary.Type = $Matches[1].Replace('`', '').Trim()
             break
         }
     }

@@ -118,6 +118,20 @@ try {
     }
     Test-Case C05 { $null -eq (Get-NextStepSummary @('Developer 派工：P1=Codex')) -and $null -eq (Get-NextStepSummary @('P1：E=是、T=是。', 'P2：E=是')) -and $null -eq (Get-NextStepSummary @()) }
 
+    # 檢查點類型：清單與表格兩種格式都去除反引號，括號說明原樣保留，無檢查點檔時為 null。
+    $kDirectory = Join-Path $tempRoot 'checkpoint-type'
+    New-Item -ItemType Directory -Force -Path $kDirectory | Out-Null
+    $kNoBom = New-Object Text.UTF8Encoding($false)
+    $kList = Join-Path $kDirectory 'list.md'
+    $kTable = Join-Path $kDirectory 'table.md'
+    $kParen = Join-Path $kDirectory 'paren.md'
+    [IO.File]::WriteAllText($kList, "- 檢查點類型：``developer-collected```r`n- 下一站：Reviewer 審查。", $kNoBom)
+    [IO.File]::WriteAllText($kTable, "| 欄位 | 值 |`r`n| --- | --- |`r`n| 檢查點類型 | ``design-accepted`` |`r`n| 下一站 | Developer 派工。 |", $kNoBom)
+    [IO.File]::WriteAllText($kParen, "- 檢查點類型：``developer-collected``（Phase 1 至 3 已回收）", $kNoBom)
+    Test-Case K01 { (Get-CheckpointSummary -Path $kList).Type -ceq 'developer-collected' -and (Get-CheckpointSummary -Path $kTable).Type -ceq 'design-accepted' }
+    Test-Case K02 { (Get-CheckpointSummary -Path $kParen).Type -ceq 'developer-collected（Phase 1 至 3 已回收）' }
+    Test-Case K03 { $null -eq (Get-CheckpointSummary -Path (Join-Path $kDirectory 'missing.md')) }
+
     $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
     $top = [IO.Path]::GetFullPath((& git -C $repo rev-parse --show-toplevel).Trim())
     if ($LASTEXITCODE -ne 0) { throw '無法取得 Git 工作樹' }
