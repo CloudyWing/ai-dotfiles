@@ -76,7 +76,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 ## 回收
 
-審查、事實校閱與顧問的回收依 `codex-dispatch` skill `references/run.md`「回收」與「顧問（advise）」的回收項，`final.*` 改讀 `attempt.*`。報告 `## 總覽` 第一行的審查者或執行者必須與 prompt 標明的一致，即登錄表的 `display`（例如 `Antigravity review`）加該次的 model 與 effort。
+審查、事實校閱與顧問的回收依 `codex-dispatch` skill `references/run.md`「回收」與「顧問（advise）」的回收項，`final.*` 改讀 `attempt.*`。報告 `## 總覽` 第一行的審查者或執行者必須與 prompt 標明的一致，即登錄表的 `display` 加該次的 model 與 effort（格式為 `<display> <model> <effort>`）。
 
 - `design`：讀報告與 `attempt.demo`，在瀏覽器以 `file://` 開啟 Demo 目錄，依 `uiux` skill「Demo 驗收」與 `workflow-orchestration` skill「Design 與 Demo 驗收」驗收。agy 只寫入 `ui-demo/<dispatch_slug>/`，其他位置的改動視為越界。
 - `generate`：確認 `attempt.images` 列出的影像都在輸出目錄的 `images` 內且非空，影像品質由人判斷，收下後把影像複製到派遣要求的落點。
@@ -85,7 +85,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 ## 健康記錄與改派
 
 - 服務端以額度用完（`usage-limit`）或 model 不支援（`model-not-supported`）拒絕時，入口把該執行者寫入 `machine.json` 同目錄的 `agy-health.json`。usage-limit 記錄的到期時間取拒絕訊息附的重設時間，沒有時為 1 小時後；model-not-supported 為 24 小時後。記錄有效期間，選派入口以略過理由 `agy-health` 略過執行者，到期後自動恢復：usage-limit 略過全部 antigravity 執行者（agy 只有一個登入帳號），model-not-supported 只略過 model 相同的執行者。派工成功時入口清除 usage-limit 記錄與同 model 的 model-not-supported 記錄。
-- 結束碼 4 時入口已以該執行者離線呼叫選派入口，結果在 `fallback.selection`。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；選出 Codex 執行者時改依 `codex-dispatch` skill 發動，沿用同一份派遣檔並把 `profile` 改為 `selection.executor.profile`；`review` 與 `test` 選出 Claude 執行者時沿用同一份派遣檔並把 `profile` 改為 `review` 或 `test`，`scripts/Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位；審查依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出，測試取證依 `executor-selection` skill「Claude 測試取證者派生契約」派出。`test` 的改選以 `-Tags browse` 呼叫選派入口，依序為 `codex-test`、Sonnet。
+- 結束碼 4 時入口已以該執行者離線呼叫選派入口，結果在 `fallback.selection`。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；選出有 `executor.profile` 的外部執行者時改依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」），沿用同一份派遣檔並把 `profile` 改為 `selection.executor.profile`；`review` 與 `test` 選出 Claude 執行者時沿用同一份派遣檔並把 `profile` 改為 `review` 或 `test`，`scripts/Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位；審查依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出，測試取證依 `executor-selection` skill「Claude 測試取證者派生契約」派出。`test` 的改選以 `-Tags browse` 呼叫選派入口，依輸出的 `candidates` 順序，沒有可用的外部執行者時為 Claude 執行者。
 - 額度提前恢復或已更換訂閱時，執行 `pwsh -NoProfile -File scripts\Clear-AgyHealth.ps1 -All` 清除全部記錄，`-ExecutorId <id,id>` 只清指定執行者，`-WhatIf` 只列出將清除的項目。
 - `agy usage` 可查詢 agy 的額度，入口與選派入口不讀取它；額度數值不參與派工判定。
 

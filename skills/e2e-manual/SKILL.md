@@ -21,7 +21,7 @@ policy.allow_implicit_invocation: true
 | 長期維護 | 首次使用時詢問一次「此專案是否長期維護？」，答「是」才繼續 | 答「否」時停止並說明，不寫入 `manual-root` |
 
 - 判定「首次使用」以 `manual-root` 鍵為記號。該鍵已存在時視為已確認長期維護，兩項都不再詢問。該鍵缺少時，在同一輪訊息詢問「是否長期維護」與 `manual-root`，後者依 `ai-profile`「manual-root」附推薦答案 `docs/manual`，並說明專案不適合放 repo 內時可填 repo 外的絕對路徑。答「否」不落檔，下次要求時再問。
-- 非互動執行端（Codex 或 Antigravity 派遣）無法詢問時，依 `ai-profile`「非互動執行端」停止寫入手冊的步驟。E2E 的撰寫與執行不寫入 `manual-root`，不受此阻擋。
+- 非互動執行端（外部執行者的派遣）無法詢問時，依 `ai-profile`「非互動執行端」停止寫入手冊的步驟。E2E 的撰寫與執行不寫入 `manual-root`，不受此阻擋。
 
 ## 專案型別分流
 
@@ -168,8 +168,8 @@ policy.allow_implicit_invocation: true
 | 勾選流程、詢問 `manual-root`、讀圖判定、組裝手冊、套用 `check-markdown` | Claude 端 | 自己做（需要對話脈絡） |
 
 - 傳入選派入口的標註為上表前三列，可直接傳給 `scripts/Select-DispatchExecutor.ps1`，`-Type edit` 與 `-Type test -Tags build-test` 都選出 Claude 執行者。
-- 建置、還原套件與可重跑的測試專案一律由 Claude 端在沙盒外執行，Antigravity `agy-test` 與 Codex `test` 只做 MCP 臨場操作，不承接 `dotnet test`（選派入口對 `build-test` 標籤的 `test` 不選這兩者）。
-- 手冊只由 Claude 端寫入，Codex 派遣不觸及 `manual-root`。
+- 建置、還原套件與可重跑的測試專案一律由 Claude 端在沙盒外執行，外部測試取證執行者只做 MCP 臨場操作，不承接 `dotnet test`（選派入口對 `build-test` 標籤的 `test` 不選它們）。
+- 手冊只由 Claude 端寫入，外部執行者的派遣不觸及 `manual-root`。
 
 ## 收尾清理
 

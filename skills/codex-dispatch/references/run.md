@@ -97,12 +97,12 @@
 
 ## 執行紀錄的狀態
 
-執行紀錄的 `result` 是唯一持久化的完成標記，非 `null` 即已完成。其餘狀態由讀取端依紀錄的 `processes` 與時限推導，不寫回紀錄檔。Codex、Antigravity 與 Claude 三種紀錄共用同一套狀態值，判讀實作只在 `scripts/codex-run/15-liveness.ps1` 的 `Get-RunRecordState`，`scripts/Get-LineStatus.ps1` 與 `scripts/Write-ClaudeRunRecord.ps1` 都呼叫它。
+執行紀錄的 `result` 是唯一持久化的完成標記，非 `null` 即已完成。其餘狀態由讀取端依紀錄的 `processes` 與時限推導，不寫回紀錄檔。外部執行者與 Claude 執行者的紀錄共用同一套狀態值，判讀實作只在 `scripts/codex-run/15-liveness.ps1` 的 `Get-RunRecordState`，`scripts/Get-LineStatus.ps1` 與 `scripts/Write-ClaudeRunRecord.ps1` 都呼叫它。
 
 `processes` 記錄判定存活所需的行程識別，各欄如下。
 
 - `machine`：寫入紀錄時的電腦名稱。
-- `owner`：負責這次執行的行程。Codex 與 Antigravity 為入口本身（`role` 為 `entry`），Claude 為呼叫 `Write-ClaudeRunRecord.ps1 -Action Start` 的 Claude Code 主行程（`role` 為 `claude-host`）。取不到時為 `null`，原因在 `capture_error`。
+- `owner`：負責這次執行的行程。外部執行者為入口本身（`role` 為 `entry`），Claude 為呼叫 `Write-ClaudeRunRecord.ps1 -Action Start` 的 Claude Code 主行程（`role` 為 `claude-host`）。取不到時為 `null`，原因在 `capture_error`。
 - `child`：入口啟動的 codex 或 agy 行程，在行程啟動後補寫。Claude 紀錄沒有這一項。
 
 每個行程記 `pid`、`name` 與啟動時間 `start_utc`。PID 相同而啟動時間相差超過 1 秒時，視為該 PID 已被其他行程重用，判為行程已不存在。
@@ -128,14 +128,14 @@ Claude 紀錄的 `owner` 是 Claude Code 主行程，只有派生的 subagent �
 待判定的處置如下。被強制終止的執行，實際效果在終止當下不確定，一律不續行。
 
 - `ChildLiveness` 為 `alive`：入口已不存在而子行程仍在執行，可能還在改動工作樹。子行程結束前不重派，重新取得狀態直到 `ChildLiveness` 為 `gone`，再以同一份派遣檔整筆重跑。
-- Codex 與 Antigravity 的其餘 `pending`：以同一份派遣檔整筆重跑。
+- 外部執行者的其餘 `pending`：以同一份派遣檔整筆重跑。
 - Claude 的 `pending`（`OwnerRole` 為 `claude-host`）：Claude Code 主行程已不存在。先執行 `Write-ClaudeRunRecord.ps1 -Action End` 收尾（可由其他 Claude Code Session 執行），再重新 Start 並整筆重跑。
 
 | `result` | 意義 | 寫入者 |
 | --- | --- | --- |
-| `success` | 子行程正常結束且報告可用；Claude 紀錄為收件資格成立 | Codex、Antigravity、Claude |
-| `failed` | 執行失敗或不具收件資格，原因在 `failure_reason` | Codex、Antigravity、Claude |
-| `rejected` | 服務端拒絕，原因在 `rejection_kind` | Codex、Antigravity |
+| `success` | 子行程正常結束且報告可用；Claude 紀錄為收件資格成立 | 外部執行者、Claude 執行者 |
+| `failed` | 執行失敗或不具收件資格，原因在 `failure_reason` | 外部執行者、Claude 執行者 |
+| `rejected` | 服務端拒絕，原因在 `rejection_kind` | 外部執行者 |
 
 Antigravity 未登入時寫 `failed`（`failure_reason` 為 `unauthorized`），Codex 寫 `rejected`。
 
@@ -248,7 +248,7 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 - 帳號重新訂閱或額度提前恢復時，執行 `pwsh -NoProfile -File scripts\Clear-CodexAccountHealth.ps1` 清除健康記錄，`-Account <名稱,名稱>` 只清指定帳號，`-WhatIf` 只列出將清除的項目。入口與選派入口都接受 `-NowUtc <ISO 8601 時間>`，以指定時間判定記錄是否有效，供測試與診斷使用。
 - 拒絕原因為未授權時，PowerShell 版重新登入命令原文轉給使用者。命令在結果 JSON 的 `attempts[].relogin_command`（每次嘗試各一個）與 `final.relogin_command`（最後一次嘗試），其餘嘗試為 `null`，stderr 不輸出。
 - 帳號因登入檔缺少或為空而被略過時，分兩種情形。全部帳號都被略過、結束碼為 4 時，含重新登入命令的略過摘要寫在 `error.message`，stderr 輸出同一則訊息，命令原文轉給使用者。仍有可用帳號時，入口只在 stderr 列出被略過帳號的名稱與原因代碼，沒有重新登入命令，結果 JSON 的 `attempts` 與 `final` 也只含實際嘗試的帳號。
-- 結束碼 4 且 `error.code` 為 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，入口已以該檔位的執行者離線呼叫選派入口，結果在 `fallback`：`unavailable_executor` 是不可用的執行者 id，`selection` 是選派入口的輸出原文。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；`review` 與 `factcheck` 選出 Antigravity 執行者時沿用同一份派遣檔並把 `profile` 改為 `selection.executor.id`，依 `agy-dispatch` skill 發動；`review` 選出 Claude 執行者時沿用同一份派遣檔，依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出。`test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，`selection` 選出 Antigravity `agy-test` 時依 `agy-dispatch` skill 另寫派遣檔發動，`agy-test` 也不可用時選出 Sonnet，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」另寫派遣檔發動。`fallback` 只在這兩個錯誤碼有值，`CodexAccountsNotRegistered`、`RunMachineConfigUnresolved` 等其他結束碼 4 的錯誤沒有 `fallback`。`fallback.selection` 的處置不取代重新登入命令的回報：帳號因登入失效被略過時，命令仍依上列各項轉給使用者。`fallback` 為 `null` 時，改以 `-Offline <執行者 id>` 手動呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔略過記錄有效期間的 Codex 執行者，記錄到期後恢復選 Codex。
+- 結束碼 4 且 `error.code` 為 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted` 時，入口已以該檔位的執行者離線呼叫選派入口，結果在 `fallback`：`unavailable_executor` 是不可用的執行者 id，`selection` 是選派入口的輸出原文。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；`review` 與 `factcheck` 選出外部執行者時沿用同一份派遣檔並把 `profile` 改為入口對照表指定的欄位，依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」）；`review` 選出 Claude 執行者時沿用同一份派遣檔，依 `workflow-orchestration` skill `references/review-procedures.md`「Claude 審查者的發動」派出。`test` 只做瀏覽器與桌面的 MCP 臨場操作，入口以 `-Tags browse` 重新選派，`selection` 選出外部執行者時依其派工 skill 另寫派遣檔發動，沒有可用的外部執行者時選出 Claude 執行者，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」另寫派遣檔發動。`fallback` 只在這兩個錯誤碼有值，`CodexAccountsNotRegistered`、`RunMachineConfigUnresolved` 等其他結束碼 4 的錯誤沒有 `fallback`。`fallback.selection` 的處置不取代重新登入命令的回報：帳號因登入失效被略過時，命令仍依上列各項轉給使用者。`fallback` 為 `null` 時，改以 `-Offline <執行者 id>` 手動呼叫選派入口。下一次新的派工不帶 `-Offline`，由選派入口依健康狀態檔略過記錄有效期間的 Codex 執行者，記錄到期後恢復選 Codex。
 - 選定帳號後、啟動 Codex 前，入口只讀比對實際要使用的帳號目錄內該檔位的設定檔與主 checkout（`machine.json` 所在 repo）的產生檔（內容相同，CRLF 與 LF 視為相同；若是連結必須指向該產生檔），並確認產生檔等於登錄表預期內容。不一致時以結束碼 2、`CodexProfileDrift` 停止，不改檔，不跳到下一個帳號。換帳號後對新的候選帳號在使用前同樣比對，未使用的候選帳號不一致不阻擋。檔位設定檔的來源是登錄表 `profileSettings`，產生與連結方式見 README「Codex 派工環境」的檔位設定。
 - 入口不做專案信任預檢，也不自動補信任。
 

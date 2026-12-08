@@ -1,5 +1,5 @@
 // Playwright MCP 與 FlaUI.Mcp 的工具呼叫紀錄：判定是否記錄，並組出每次呼叫一個檔案的內容。
-// scripts\Write-ClaudeRunRecord.ps1 在測試取證結束時讀這些檔案，彙整成與 Codex 執行紀錄同欄位的 mcp_tool_calls。
+// scripts\Write-ClaudeRunRecord.ps1 在測試取證結束時讀這些檔案，彙整成與外部執行者的執行紀錄同欄位的 mcp_tool_calls。
 // 只記錄呼叫的歸屬與結果狀態，不讀取也不記錄工具的輸入、輸出與錯誤文字（browser_type 與 browser_fill_form 的輸入可能含測試帳密）。
 import type { HookIo } from './io'
 import { field, isRecord } from './io'

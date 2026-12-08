@@ -19,7 +19,7 @@ policy.allow_implicit_invocation: true
    - 有效深度為 `light` 時（「版面規劃」依升級判定一律為 `full`，因此只會是「無畫面」），不派生 `Architect`、不做影響範圍盤點，改依「light 路徑」推進。
    - 有效深度為 `full` 時，需求涉及既有程式碼，且需求摘要未以絕對路徑列舉影響範圍時，先依 `executor-selection` skill 以 `-Type survey` 派生取證者取得影響範圍盤點報告，收下後才派生 `Architect`。需求改變使用者可見的行為、命令、檔名或術語，而需求摘要未列舉使用者文件時，即使影響範圍已列舉，也派生取證者補做使用者文件盤點；盤點報告含「使用者文件引用」節，以本次改動的術語、檔名、命令與被取代的舊名稱為搜尋詞，列出使用者文件中的命中位置。
    - 以 `-Type design` 呼叫選派入口並以輸出的 `dispatchLine` 為本輪判定行，再以 Agent 工具派生 `Architect`（`subagent_type` 為 `Architect`，`model` 取自輸出的 `executor.model`），prompt 帶入 `LineContext`、需求摘要的絕對路徑，以及盤點報告的絕對路徑（若有；未提供時 `Architect` 以需求摘要已列舉的檔案清單為盤點對象）。需求不涉及既有程式碼（全新檔案）時，盤點報告與檔案清單皆可缺。「版面規劃」傳入的需求摘要須含區塊清單與初步層級判斷。等待 `Architect` 產出 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/design.md` 後進入「Design 與 Demo 驗收」。
-4. 「先做 Demo」：先以 `-Type design -Tags uiux` 呼叫選派入口。選出 Claude 執行者時以 Agent 工具派生 `Prototyper`（`subagent_type` 為 `Prototyper`，`model` 取自輸出的 `executor.model`）；選出 Antigravity 執行者時依 `agy-dispatch` skill 發動，`role_file` 填 `Prototyper` 規則檔，`dispatch_slug` 取 Demo 名稱（Demo 寫入 `ui-demo/<dispatch_slug>/`）。兩者都傳入需求摘要、畫面清單與 Demo 強度（完整版或精簡版），Demo 產出後進入「Design 與 Demo 驗收」。驗收通過並將訪談結果回填需求摘要後，再依第 3 點派生 `Architect`。
+4. 「先做 Demo」：先以 `-Type design -Tags uiux` 呼叫選派入口。選出 Claude 執行者時以 Agent 工具派生 `Prototyper`（`subagent_type` 為 `Prototyper`，`model` 取自輸出的 `executor.model`）；選出外部執行者時依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」），`role_file` 填 `Prototyper` 規則檔，`dispatch_slug` 取 Demo 名稱（Demo 寫入 `ui-demo/<dispatch_slug>/`）。兩者都傳入需求摘要、畫面清單與 Demo 強度（完整版或精簡版），Demo 產出後進入「Design 與 Demo 驗收」。驗收通過並將訪談結果回填需求摘要後，再依第 3 點派生 `Architect`。
 
 ## Design 與 Demo 驗收
 
@@ -73,7 +73,7 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 3. 派生 Developer 並回收結果。單一 Claude 執行者依宣告順序完成全部 Phase，直接修改來源工作樹，執行者不建立 commit。回收依 `references/claude-implement.md`「主 Agent 核對」。回收「收下」後，主 Agent 立即依同檔「回收後的 commit」依主題建立 commit，不等審查與需求意圖驗收。
 4. 完成 Developer 回收後寫入 `developer-collected` 交接檢查點，並更新「下一站」欄的執行者（見 `references/implement-routing.md`「Workflow Phase 的判定記錄」）。回收後仍有殘餘工作時，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」判定處置，紀錄欄位見 `codex-dispatch` skill `references/collect.md`「派工後的殘餘工作」。
 5. 文件同步。`design.md` §5「使用者文件」子節列有受影響文件時，依 `references/doc-sync.md` 執行一致性檢查、事實修正、最終編輯與事實核對，結果寫入 `report/<lineSlug>/doc-sync-report.md`；子節為「無」時記錄理由後直接進入下一步。
-6. 命中 Reviewer 必發清單時，依 `rules/claude/40-workflow.md` 審查配對決定審查者並直接派出，不詢問使用者。發動方式依本 Skill「審查的發動」，Antigravity、Codex 與 Claude 審查者共用同一份派遣檔。未命中時記錄一句不發理由，直接進入 Analyst 需求意圖驗收。
+6. 命中 Reviewer 必發清單時，依 `rules/claude/40-workflow.md` 審查配對決定審查者並直接派出，不詢問使用者。發動方式依本 Skill「審查的發動」，各執行者的審查者共用同一份派遣檔。未命中時記錄一句不發理由，直接進入 Analyst 需求意圖驗收。
 7. 審查者以純技術原因退回時（存在未閉合的 `Critical` 或 `Major`），依 `references/claude-implement.md`「審查與修正」由同一執行者重新派生修正；執行者需要更換時依 `references/implement-routing.md`「未完成與轉移」處理。修正完成後回到 Developer 回收與審查判定，修正回收並覆核後立即依 `references/claude-implement.md`「回收後的 commit」建立一般 commit；修正改變了行為、術語或檔名時，對受影響段落重跑第 5 步。審查結果只剩 `Minor` 時不退回，依共同收斂契約順序 1 批次修正或記為候選後進入第 8 步。
 8. 審查者收下時進入 Analyst 需求意圖驗收。Analyst 讀取 `implement-closure-report.md`、`doc-sync-report.md`（若有）與審查者的報告（同線 `<report_name>`，檔名見 `codex-dispatch` skill `references/run.md`）。需求意圖驗收完成後輸出 Workflow 結案報告，報告列出文件同步結果（受影響文件與 `doc-sync-report.md` 路徑，無影響時列理由）。
 9. 結案報告完成後，確認本線成果都已成為 commit，完成報告同步。之後依 `git-workflow` 註記模式進入整理與落地。線分支落地前依 `git-workflow` skill「落地程序」第 1 步整理為主題粒度，整理與符合 `rules/claude/20-coordination.md`「授權分類」落地條件的落地不需授權；`trunk` 於 push 前完成審查與整理，`release-flow` 於合併前流程整理；push 與發佈待使用者當輪授權。Accept 之後對尚未推送 commit 的修正建立一般 commit，於推送前由依主題重整併回所屬主題。
@@ -82,14 +82,14 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 
 ## 審查的發動
 
-審查者由選派入口以 `type=review` 選出。Antigravity、Codex 與 Claude 審查者使用同一份派遣檔、同一份角色規則檔與同一套回收步驟，報告是同線 `<report_name>`，報告 `## 總覽` 第一行寫明審查者。
+審查者由選派入口以 `type=review` 選出。各執行者的審查者使用同一份派遣檔、同一份角色規則檔與同一套回收步驟，報告是同線 `<report_name>`，報告 `## 總覽` 第一行寫明審查者。
 
 1. 撰寫派遣檔 `handoff/<lineSlug>/run-order-<dispatchSlug>.md`，欄位與章節依 `codex-dispatch` skill `references/run.md`「發動」，循環標示見 `references/review-procedures.md`「循環標示與第 2 輪以上的 Reviewer 派遣單」。
 2. 依選出的執行者發動。
-   - Antigravity 執行者：依 `agy-dispatch` skill `references/run.md` 以 `scripts/Invoke-AgyRun.ps1` 發動，派遣檔的 `profile` 填 `executor.id`。結果的結束碼為 4 時依 `fallback.selection` 改派，沿用同一份派遣檔並把 `profile` 改為新執行者對應的值，不等待 Antigravity 恢復。
-   - Codex 執行者：依 `codex-dispatch` skill `references/run.md` 以 `scripts/Invoke-CodexRun.ps1` 發動。結果的結束碼為 4 且 `fallback.selection` 選出 Claude 執行者時，沿用同一份派遣檔改由該執行者審查，不等待 Codex 恢復。
+   - `entry` 為 `scripts/Invoke-AgyRun.ps1` 的執行者：依 `agy-dispatch` skill `references/run.md` 以該入口發動，派遣檔的 `profile` 填 `executor.id`。結果的結束碼為 4 時依 `fallback.selection` 改派，沿用同一份派遣檔並把 `profile` 改為新執行者對應的值，不等待被拒絕的執行者恢復。
+   - `entry` 為 `scripts/Invoke-CodexRun.ps1` 的執行者：依 `codex-dispatch` skill `references/run.md` 以該入口發動。結果的結束碼為 4 且 `fallback.selection` 選出 Claude 執行者時，沿用同一份派遣檔改由該執行者審查，不等待被拒絕的執行者恢復。
    - Claude 執行者：依 `references/review-procedures.md`「Claude 審查者的發動」以 Agent 工具派生冷啟動 subagent。
-3. 回收依 `codex-dispatch` skill `references/run.md`「回收」，各執行者相同；Antigravity 的結果欄位對應見 `agy-dispatch` skill `references/run.md`「回收」。審查輪次與範圍依 `reviewer.toml`「審查輪次與範圍」。由同家族執行者審查不另記 exceptions。
+3. 回收依 `codex-dispatch` skill `references/run.md`「回收」，各執行者相同；經 `scripts/Invoke-AgyRun.ps1` 發動者的結果欄位對應見 `agy-dispatch` skill `references/run.md`「回收」。審查輪次與範圍依 `reviewer.toml`「審查輪次與範圍」。由同家族執行者審查不另記 exceptions。
 4. 同線同時只發一位審查者，由主 Agent 自律。
 
 ## Claude 實作路徑
@@ -136,7 +136,7 @@ Workflow 的驗證職責按深度分四層，各層不重複執行他層的驗�
 | --- | --- | --- | --- |
 | 淺層探針 | Claude 實作者（Developer） | 對改動的端點或畫面單發確認路徑通 | 每階段完成後，依 `design.md` §6 |
 | 建置與測試 gate | Claude 實作者（Developer） | 建置與既有測試各執行一次 | 結案時一次 |
-| 缺陷審查 | 選派入口選出的外部審查者（Antigravity 優先，其次 Codex `Reviewer`；兩者都不可用時由選派入口選出的同家族執行者審查） | diff-scoped 靜態審查，不執行測試 | 主 Agent 依 Reviewer 派遣判準與審查配對以派遣單發動 |
-| 完整煙霧 | `integration-verify` skill，瀏覽器與桌面的臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具執行（Antigravity `agy-test` 優先，其次 Codex `test`），兩者都不可用時由 Sonnet 以 Claude 端登記的 MCP 承接，建置、啟動與 API 取證由 Claude 端執行，判讀在 Claude 端 | 多情境、寫入回查、持久化往返 | 交付節點 |
+| 缺陷審查 | 選派入口選出的跨家族審查者（順序見 `candidates`；沒有可用的跨家族審查者時由選派入口選出的同家族執行者審查） | diff-scoped 靜態審查，不執行測試 | 主 Agent 依 Reviewer 派遣判準與審查配對以派遣單發動 |
+| 完整煙霧 | `integration-verify` skill，瀏覽器與桌面的臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具執行（順序見 `candidates`），沒有可用的外部執行者時由 Claude 執行者以 Claude 端登記的 MCP 承接，建置、啟動與 API 取證由 Claude 端執行，判讀在 Claude 端 | 多情境、寫入回查、持久化往返 | 交付節點 |
 
 `integration-verify` 的觸發方式、Reviewer 的動態證據複核條件與需求意圖驗收的歸屬見 `rules/claude/40-workflow.md`「驗證分層與 integration-verify 掛載點」。

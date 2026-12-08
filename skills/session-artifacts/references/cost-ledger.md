@@ -4,7 +4,7 @@
 
 成本以 `lineSlug` 識別。`dispatchSlug` 與階段只作追溯資訊，換新 `dispatchSlug` 或換階段都不讓同一條線的累計歸零。計算入口為 `pwsh -NoProfile -File scripts/Get-LineCost.ps1 -WorkRoot <work-root> -LineSlug <lineSlug>`，唯讀、輸出 JSON、不寫任何檔案、不自動寫入成本紀錄。腳本彙整 `report\<lineSlug>\runs\*.record.json` 與本檔的 `事件` 列（只採計 runId 不在 RunRecord 中的列），不推算。Claude 用量只在以 `-ClaudeSessionId` 或 `-ClaudeTranscriptPath` 指定時計算（重用 `Get-ClaudeSessionUsage.ps1`），否則為 null 並附原因。
 
-成本紀錄的落點是 `<sourceRoot>\.local\ai-sessions\report\<lineSlug>\cost-ledger.md`，只追加不改寫。`事件` 列由派工腳本自動追加。`循環重啟` 與 `候選` 列由該線協調者（功能線為 `Analyst`，bug 線為 `Maintainer`）手寫，記錄循環識別與 `Minor` 的處置，不屬成本。Codex 與 Antigravity 執行端只產出輸出，不寫入 `cost-ledger.md`。
+成本紀錄的落點是 `<sourceRoot>\.local\ai-sessions\report\<lineSlug>\cost-ledger.md`，只追加不改寫。`事件` 列由派工腳本自動追加。`循環重啟` 與 `候選` 列由該線協調者（功能線為 `Analyst`，bug 線為 `Maintainer`）手寫，記錄循環識別與 `Minor` 的處置，不屬成本。外部執行者的執行端只產出輸出，不寫入 `cost-ledger.md`。
 
 ## 列格式（cost-ledger.v2）
 

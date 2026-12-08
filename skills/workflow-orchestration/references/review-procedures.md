@@ -14,15 +14,15 @@
 - 讀取範圍：Reviewer Agent 只讀取派遣檔、指定目標，以及 `required_reads` 指定的 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告（若有），依 `## 驗收條件` 逐條回報驗收結果。
 - 審查 Workflow 實作時，主 Agent 在 `required_reads` 同時列出 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告三份檔案的絕對路徑，供 Reviewer 執行需求對照核對。
 - 第二輪以後的審查：`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 對同一條線的第二輪以後審查，`required_reads` 另列同一角色前輪報告的絕對路徑，審查者依其 `F-<三位數>` finding ID 判定閉合狀態。
-- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.toml`「啟動流程」。Codex 審查者的發動與回收依 `codex-dispatch` skill `references/run.md`，Antigravity 審查者的發動依 `agy-dispatch` skill `references/run.md`、回收同 Codex，Claude 審查者的發動依本檔「Claude 審查者的發動」。
+- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.toml`「啟動流程」。外部審查者的發動與回收依其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
 - 回收後：設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/requirement-summary.md` 原文裁決，裁決前依 `analyst.md` 的 context 完整性自我聲明確認依據來源。
 
 ## Claude 審查者的發動
 
-選派入口選出 Claude 執行者時（Antigravity 與 Codex 都不可用，或外部審查者已達未完成次數上限），依下列步驟發動。派遣檔、角色規則檔與回收步驟與 Codex 審查者相同。執行紀錄由 `scripts/Write-ClaudeRunRecord.ps1` 寫入 `<report_line_root>\runs\`，與 Codex 的 `*.record.json` 同一位置，`scripts/Get-LineCost.ps1` 讀得到這一輪。
+選派入口選出 Claude 執行者時（沒有可用的外部審查者，或外部審查者已達未完成次數上限），依下列步驟發動。派遣檔、角色規則檔與回收步驟與外部審查者相同。執行紀錄由 `scripts/Write-ClaudeRunRecord.ps1` 寫入 `<report_line_root>\runs\`，與外部入口寫出的 `*.record.json` 同一位置，`scripts/Get-LineCost.ps1` 讀得到這一輪。
 
-1. 沿用或撰寫派遣檔。Antigravity 或 Codex 被拒絕後改派時沿用同一份派遣檔，`profile` 為 Antigravity 執行者 id（例如 `agy-review`）時改為 `review`，`Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位；直接選出 Claude 執行者時依 `codex-dispatch` skill `references/run.md`「發動」第 1 步撰寫，`profile` 填 `review` 類型 Codex 執行者的檔位（選派入口 `-Describe` 可查），Claude 審查者不讀這一欄。
-2. 開始：執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action Start -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本驗證派遣檔與執行者、建立輸出目錄、保存派生前的來源狀態（記錄 `HEAD`、目標相對於 `HEAD` 的差異雜湊與未追蹤檔案的內容雜湊），並寫出尚未結束的執行紀錄，紀錄同時記下 Start 當時的派遣檔雜湊、`targets` 與 `report_check` 作為 End 的比對基準；stdout 的 JSON 給出 `output_dir` 與 `report_path`。`review` 另在輸出目錄寫出工作樹盤點檔，stdout 以 `worktree_inventory_path` 給出路徑，內容與 Codex 入口產生的相同（見 `codex-dispatch` skill `references/run.md`「沙盒內的 git」）。盤點失敗時 Start 仍成功，stdout 改給 `worktree_inventory_error`，第 3 步的 prompt 不列 `工作樹盤點檔:` 行。快照只涵蓋 `targets`：審查者寫入 `targets` 以外的檔案，或寫入 `report_line_root` 之內的其他檔案時，這項比對偵測不到，Claude 審查者沒有沙盒限制寫入範圍。腳本失敗時排除原因後重新執行，取得成功結果之前不派生審查者。同一派遣與執行者已有尚未結束的紀錄時，先對該次執行第 4 步，再重新開始。
+1. 沿用或撰寫派遣檔。外部審查者被拒絕後改派時沿用同一份派遣檔，`profile` 為執行者 id（`entry` 為 `scripts/Invoke-AgyRun.ps1` 者）時改為 `review`，`Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位；直接選出 Claude 執行者時依 `codex-dispatch` skill `references/run.md`「發動」第 1 步撰寫，`profile` 填登錄表中受理 `review` 且有 `profile` 欄位的執行者的檔位（選派入口 `-Describe` 可查），Claude 審查者不讀這一欄。
+2. 開始：執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action Start -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本驗證派遣檔與執行者、建立輸出目錄、保存派生前的來源狀態（記錄 `HEAD`、目標相對於 `HEAD` 的差異雜湊與未追蹤檔案的內容雜湊），並寫出尚未結束的執行紀錄，紀錄同時記下 Start 當時的派遣檔雜湊、`targets` 與 `report_check` 作為 End 的比對基準；stdout 的 JSON 給出 `output_dir` 與 `report_path`。`review` 另在輸出目錄寫出工作樹盤點檔，stdout 以 `worktree_inventory_path` 給出路徑，內容與外部入口產生的相同（見 `codex-dispatch` skill `references/run.md`「沙盒內的 git」）。盤點失敗時 Start 仍成功，stdout 改給 `worktree_inventory_error`，第 3 步的 prompt 不列 `工作樹盤點檔:` 行。快照只涵蓋 `targets`：審查者寫入 `targets` 以外的檔案，或寫入 `report_line_root` 之內的其他檔案時，這項比對偵測不到，Claude 審查者沒有沙盒限制寫入範圍。腳本失敗時排除原因後重新執行，取得成功結果之前不派生審查者。同一派遣與執行者已有尚未結束的紀錄時，先對該次執行第 4 步，再重新開始。
 3. 以 Agent 工具派生冷啟動 subagent，`subagent_type` 為 `general-purpose`，`model` 取自選派入口輸出的 `executor.model`。prompt 與入口產生的格式相同，內容如下。
 
    ```text
