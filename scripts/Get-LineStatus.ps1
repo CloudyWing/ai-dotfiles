@@ -1207,7 +1207,8 @@ function Get-DispatchSummary {
             (@($parsed | Sort-Object -Property @{ Expression = { $_.Rank }; Descending = $true }, @{ Expression = { $_.Activity }; Descending = $true }) | Select-Object -First 1).Run
         })
     $open = @($runs | Where-Object { $_.State -eq 'running' -or $_.State -eq 'overdue' -or $_.State -eq 'pending' } | Sort-Object -Property StartedUtc -Descending)
-    $closed = @($runs | Where-Object { $_.State -eq 'ended' -or $_.State -eq 'invalid' } | Sort-Object -Property RecordUpdatedUtc -Descending | Select-Object -First $EndedLimit)
+    # 已結束段的排序鍵與面板顯示的時間同欄位：EndedUtc 缺值（invalid 紀錄）時回退 RecordUpdatedUtc。
+    $closed = @($runs | Where-Object { $_.State -eq 'ended' -or $_.State -eq 'invalid' } | Sort-Object -Property @{ Expression = { if ($null -eq $_.EndedUtc) { $_.RecordUpdatedUtc } else { $_.EndedUtc } }; Descending = $true } | Select-Object -First $EndedLimit)
 
     $health = @()
     try {
