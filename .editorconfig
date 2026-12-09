@@ -7,7 +7,7 @@
 #      一律加入 csx。範本原文為 [*.{cs,vb}] 與 [*.cs]。
 #   2. [*] 的 end_of_line 改為 crlf，對齊 .gitattributes 的 * text=auto eol=crlf。
 #      範本原文為 lf。
-#   3. 新增 [*.sh] 與 [.githooks/pre-commit] 的 lf，對齊 .gitattributes 的同名例外。
+#   3. 新增 [*.sh] 與 Git hook（pre-commit、post-merge、post-rewrite 等）的 lf，對齊 .gitattributes 的同名例外。
 #   4. 移除 dotnet-framework profile 段落，本 repo 無 .NET Framework 專案。
 # =============================================================================
 # 如果要從更高的目錄繼承 .editorconfig 設定，請移除以下行
@@ -45,7 +45,7 @@ indent_size = 4
 [*.sh]
 end_of_line = lf
 
-[{pre-commit,pre-push,commit-msg}]
+[{pre-commit,pre-push,commit-msg,post-merge,post-rewrite}]
 end_of_line = lf
 
 # Excel 與舊平台相容性檔案

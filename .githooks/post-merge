@@ -1,0 +1,5 @@
+#!/bin/bash
+# pull 後提醒：只執行 Setup -Check 並列出不符項目，不提權、不修改任何檔案，結束碼一律為 0。
+command -v pwsh >/dev/null 2>&1 || exit 0
+pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$(git rev-parse --show-toplevel)/.githooks/Show-SetupReminder.ps1")" post-merge "$1" </dev/null
+exit 0

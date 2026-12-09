@@ -8,6 +8,8 @@ param()
 # 以真實 Symbolic Link 驗證「全部符合且結束碼 0」的案例（C01b）以 SKIP 標示並寫明未涵蓋的部分。
 # C01c 不需要 Symbolic Link 權限：連結一律以 Junction（目錄）與 mount point 型態的重分析點（檔案）建立，不登記派工帳號，涵蓋 -Check 對連結類全部符合與結束碼 0 的路徑。
 # 以系統管理員 pwsh 執行可涵蓋全部案例。
+# 入口命令 PATH 的檢查（entry-path）讀取使用者 PATH：每個夾具建立 HKCU:\Software\ai-agents-tests\<guid> 暫存機碼（預設含該夾具的入口目錄），
+# 並以環境變數 AI_AGENTS_USER_ENVIRONMENT_KEY 指向它，不讀寫真實的 HKCU:\Environment；測試結束刪除本檔建立的機碼。
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -21,6 +23,8 @@ $tempBase = Join-Path (Join-Path $env:LOCALAPPDATA 'Temp') ('setup-check-' + [gu
 $failed = 0
 $passed = 0
 $skipped = 0
+$testKeyParent = 'HKCU:\Software\ai-agents-tests'
+$createdKeys = New-Object System.Collections.Generic.List[string]
 
 function Test-Case {
     param([string]$Id, [scriptblock]$Check)
@@ -77,6 +81,7 @@ function Invoke-SetupProcess {
     $startInfo.EnvironmentVariables['LOCALAPPDATA'] = Join-Path $Fixture.UserProfile 'AppData\Local'
     $startInfo.EnvironmentVariables['GIT_CONFIG_GLOBAL'] = $Fixture.GitGlobalConfig
     $startInfo.EnvironmentVariables['GIT_CONFIG_NOSYSTEM'] = '1'
+    $startInfo.EnvironmentVariables['AI_AGENTS_USER_ENVIRONMENT_KEY'] = $Fixture.EnvKey
     $pathDirectoryList = if ($null -ne $PathDirectories) { $PathDirectories } else { @($Fixture.BinDirectory, (Split-Path -Parent $pwshPath), (Split-Path -Parent $gitPath), (Join-Path $env:WINDIR 'System32')) }
     $startInfo.EnvironmentVariables['PATH'] = ($pathDirectoryList -join ';')
     [void]$startInfo.EnvironmentVariables.Remove('CODEX_HOME')
@@ -153,7 +158,8 @@ function Remove-Link {
 function New-Fixture {
     # -AllLinksAsJunction：連結一律以 Junction 與檔案 mount point 建立，且不登記派工帳號（檔位設定檔連結的判讀要求 Symbolic Link，無法以 Junction 替代）。
     # -WithoutAgy：不安裝 agy（PATH 上沒有 agy，夾具也沒有 ~\.gemini）。預設安裝假的 agy.cmd 並建立 ~\.gemini\config\AGENTS.md 連結（-Check 不啟動 agy）。
-    param([switch]$WithoutMcpCommand, [switch]$AllLinksAsJunction, [switch]$WithoutAgy)
+    # -WithoutEntryPath：暫存的使用者 PATH 機碼不含入口目錄（預設含 <configRoot>\bin）。
+    param([switch]$WithoutMcpCommand, [switch]$AllLinksAsJunction, [switch]$WithoutAgy, [switch]$WithoutEntryPath)
 
     $root = Join-Path $tempBase ([guid]::NewGuid().ToString('N'))
     $userProfile = Join-Path $root 'user'
@@ -224,8 +230,15 @@ function New-Fixture {
     ) -join "`r`n"
     [IO.File]::WriteAllText((Join-Path $binDirectory 'claude.cmd'), $cmd + "`r`n", (New-Object Text.UTF8Encoding($false)))
 
+    $envKey = $testKeyParent + '\' + [guid]::NewGuid().ToString('N')
+    $null = New-Item -Path $envKey -Force
+    $createdKeys.Add($envKey)
+    $pathValue = if ($WithoutEntryPath) { 'C:\other-tools' } else { 'C:\other-tools;' + (Join-Path $configRoot 'bin') }
+    $registryKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($envKey.Substring('HKCU:\'.Length))
+    try { $registryKey.SetValue('Path', $pathValue, [Microsoft.Win32.RegistryValueKind]::ExpandString) } finally { $registryKey.Dispose() }
+
     return [pscustomobject]@{
-        Root = $root; UserProfile = $userProfile; ConfigRoot = $configRoot; AccountHome = $accountHome; BinDirectory = $binDirectory
+        EnvKey = $envKey; Root = $root; UserProfile = $userProfile; ConfigRoot = $configRoot; AccountHome = $accountHome; BinDirectory = $binDirectory
         GitGlobalConfig = $gitGlobalConfig; ProfileCount = $profileFiles.Count; Unlinked = @($unlinked.ToArray()); AgyInstalled = (-not $WithoutAgy)
     }
 }
@@ -770,6 +783,27 @@ try {
         Assert-True (@($commands | Where-Object { $_ -ceq 'agy' -or $_ -ceq 'Get-Command' }).Count -eq 0) 'Get-SetupCheckAgyItem 不啟動 agy，也不自行搜尋命令（位置由 Setup 傳入）'
         $true
     }
+    # 入口命令 PATH（entry-path）：由使用者 PATH 是否含 <configRoot>\bin 判定。
+    Test-Case 'ENTRY01-entry-path-missing' {
+        $fixture = New-Fixture -WithoutEntryPath
+        $result = Invoke-CheckRun -Fixture $fixture
+        Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
+        $item = Get-ItemByPath -Items $result.Items -Category 'entry-path' -Suffix '\.ai-agents\bin'
+        Assert-True ($item.status -ceq 'missing') ('entry-path 應為 missing，實際 ' + $item.status)
+        Assert-OthersOk -Fixture $fixture -Items $result.Items -Except @('entry-path|\bin')
+        Assert-True ($result.Run.ExitCode -eq 1) ("結束碼應為 1，實際 $($result.Run.ExitCode)")
+        Assert-True ($result.Json.allOk -eq $false) 'allOk 應為 false'
+        $true
+    }
+    Test-Case 'ENTRY02-entry-path-ok' {
+        $fixture = New-Fixture
+        $result = Invoke-CheckRun -Fixture $fixture
+        $item = Get-ItemByPath -Items $result.Items -Category 'entry-path' -Suffix '\.ai-agents\bin'
+        Assert-True ($item.status -ceq 'ok') ('entry-path 應為 ok，實際 ' + $item.status)
+        Assert-OthersOk -Fixture $fixture -Items $result.Items -Except @()
+        $true
+    }
+
 }
 catch {
     $failed++
@@ -783,6 +817,9 @@ finally {
         }
         Remove-Item -LiteralPath $tempBase -Recurse -Force -ErrorAction SilentlyContinue
     }
+    # 刪除本檔建立的暫存機碼；父機碼沒有其他子機碼時一併刪除。
+    foreach ($createdKey in $createdKeys) { Remove-Item -LiteralPath $createdKey -Recurse -Force -ErrorAction SilentlyContinue }
+    if ((Test-Path -LiteralPath $testKeyParent) -and @(Get-ChildItem -LiteralPath $testKeyParent -ErrorAction SilentlyContinue).Count -eq 0) { Remove-Item -LiteralPath $testKeyParent -Force -ErrorAction SilentlyContinue }
 }
 Write-Output "PASSED: $passed"
 Write-Output "SKIPPED: $skipped"

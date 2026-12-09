@@ -4,7 +4,8 @@
 # 本檔使用 Setup 已定義的 Get-BrokenConfigLink、Get-ClaudePluginSpec，
 # 已載入的檔位設定檔模組函式（Read-CodexProfileSpec、Sync-CodexProfileGeneratedFile、Get-CodexProfileAccountState、Read-CodexAccountConfiguration 等），
 # 以及 lib\claude-user-config.ps1 的唯讀函式（Invoke-ClaudeCli、Get-ClaudeList、Get-ClaudeProperty、Read-ClaudeSettingsFile、Get-ClaudeSettingsPlan、
-# Get-ClaudeRequiredOfficialPlugin），以及 lib\agy-settings.ps1 的 Test-AgyPermissionSettings 與 Setup 定義的 Get-AgyLegacyConfigLink。不呼叫任何寫入函式。
+# Get-ClaudeRequiredOfficialPlugin），lib\agy-settings.ps1 的 Test-AgyPermissionSettings 與 Setup 定義的 Get-AgyLegacyConfigLink，
+# 以及 entry\10-path.ps1 的唯讀函式（Get-EntryUserEnvironmentKey、Get-EntryUserPathValue、Get-EntryPathState）。不呼叫任何寫入函式。
 
 $script:SetupCheckStatusLabel = @{
     'ok'           = '符合'
@@ -27,6 +28,7 @@ $script:SetupCheckCategoryLabel = [ordered]@{
     'claude-settings'       = 'Claude settings.json 共用設定'
     'git-hooks-path'        = 'Git core.hooksPath'
     'git-excludes'          = 'Git core.excludesFile'
+    'entry-path'            = '入口命令（使用者 PATH）'
     'codex-machine'         = 'Codex 派工帳號登記'
     'codex-profile-generated' = 'Codex 檔位產生檔'
     'codex-profile-link'    = 'Codex 檔位設定檔連結'
@@ -329,6 +331,24 @@ function Get-SetupCheckGitItem {
     return @($items.ToArray())
 }
 
+function Get-SetupCheckEntryPathItem {
+    param([hashtable]$Expected)
+
+    # 入口命令（wing-ai）所在的 <configRoot>\bin 是否在使用者 PATH。以未展開的原值讀取，只讀。
+    $entryDirectory = [string]$Expected.EntryDirectory
+    $expectedText = '使用者 PATH 含此目錄'
+    try {
+        $current = Get-EntryUserPathValue -KeyPath (Get-EntryUserEnvironmentKey)
+        if ((Get-EntryPathState -EntryDirectory $entryDirectory -PathValue $current.Value) -ceq 'ok') {
+            return (New-SetupCheckItem -Category 'entry-path' -Path $entryDirectory -Expected $expectedText -Actual '含' -Status 'ok')
+        }
+        return (New-SetupCheckItem -Category 'entry-path' -Path $entryDirectory -Expected $expectedText -Actual $null -Status 'missing' -Detail '使用者 PATH 不含入口目錄；重跑 Setup 會加入，之後新開的 pwsh 視窗才能執行 wing-ai')
+    }
+    catch {
+        return (New-SetupCheckItem -Category 'entry-path' -Path $entryDirectory -Expected $expectedText -Actual $null -Status 'unknown' -Detail ('讀取使用者 PATH 失敗：' + $_.Exception.Message))
+    }
+}
+
 function Get-SetupCheckCodexItem {
     param(
         [hashtable]$Expected,
@@ -561,6 +581,7 @@ function Invoke-SetupCheck {
     $items.Add((Get-SetupCheckLegacyHookItem -Expected $Expected))
     foreach ($item in @(Get-SetupCheckClaudeSettingsItem -Expected $Expected -Note $notes)) { $items.Add($item) }
     foreach ($item in @(Get-SetupCheckGitItem -Expected $Expected)) { $items.Add($item) }
+    $items.Add((Get-SetupCheckEntryPathItem -Expected $Expected))
     foreach ($item in @(Get-SetupCheckCodexItem -Expected $Expected -Note $notes)) { $items.Add($item) }
     foreach ($item in @(Get-SetupCheckAgyItem -Expected $Expected -Note $notes)) { $items.Add($item) }
 

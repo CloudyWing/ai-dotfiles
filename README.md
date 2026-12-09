@@ -2,11 +2,7 @@
 
 本目錄為個人全域 AI 輔助開發設定，適用於 Claude Code、Codex、Antigravity CLI（`agy`）等工具，內容充滿個人習慣與偏好，僅供參考。
 
-**本專案必須 clone 至 `~/.ai-agents/`，setup script 與各工具連結皆依賴此路徑：**
-
-```bash
-git clone https://github.com/CloudyWing/ai-dotfiles.git ~/.ai-agents
-```
+**本專案必須位於 `~/.ai-agents/`，setup script 與各工具連結皆依賴此路徑。** 新電腦以「安裝」的一行命令完成 clone 與設定，之後用 `wing-ai update` 更新。
 
 ## 核心概念
 
@@ -20,19 +16,34 @@ git clone https://github.com/CloudyWing/ai-dotfiles.git ~/.ai-agents
 
 ## 安裝
 
-在新的 Windows 電腦依下表由上而下進行。
+在新的 Windows 電腦，於 Windows PowerShell 或 pwsh 貼上下列一行命令，不需要系統管理員身分。
+
+```powershell
+irm https://raw.githubusercontent.com/CloudyWing/ai-dotfiles/main/install.ps1 | ForEach-Object { $_.TrimStart([char]0xFEFF) } | Invoke-Expression
+```
+
+命令依序完成下列工作，缺少的前置軟體才安裝，每一步失敗都會停止並印出原因。
+
+- 以 winget 安裝 git 與 PowerShell 7。沒有 winget 時，請先從 Microsoft Store 安裝「應用程式安裝程式」。
+- 將本 repo clone 至 `~/.ai-agents`。目標已存在且是本 repo 的 clone 時略過 clone，已存在但不是本 repo 時停止。
+- 以 winget 安裝 Claude Code CLI。
+- 執行 `wing-ai install`：以系統管理員身分執行 Setup（會出現 UAC 提示）、把入口命令 `wing-ai` 加入使用者 PATH，最後列出需要手動完成的項目。
+
+完成後依下表處理其餘項目。
 
 | 步驟 | 內容 | 系統管理員 | 手動 |
 | --- | --- | --- | --- |
-| 1 | 安裝 git：`winget install Git.Git` | 否 | 否 |
-| 2 | 安裝 PowerShell 7：`winget install Microsoft.PowerShell`。之後的命令都在 pwsh 執行 | 否 | 否 |
-| 3 | 把本 repo clone 到 `~/.ai-agents`，命令見本文開頭 | 否 | 否 |
-| 4 | 安裝 Claude Code CLI：`winget install Anthropic.ClaudeCode`。安裝後執行 `claude`，依畫面指示登入 | 否 | 登入帳號 |
-| 5 | 執行 Setup，見「執行 Setup」 | 是 | 否 |
-| 6 | 確認結果，見「檢查安裝結果」 | 否 | 否 |
-| 7 | 選用：安裝並登記 MCP 伺服器，見「MCP 伺服器的安裝與登記」 | 啟用 WSL 時需要 | 依各項目的說明手動安裝 |
-| 8 | 選用：準備 Codex 派工環境，見「Codex 派工環境」 | 建立派工帳號與啟用長路徑時需要 | 登入帳號 |
-| 9 | 選用：準備 Antigravity 派工環境，見「Antigravity 派工環境」。安裝 agy 後重跑 Setup，才會建立 agy 的全域規則連結 | 重跑 Setup 時需要 | 安裝 agy、登入帳號 |
+| 1 | 開新的 pwsh 視窗，執行 `claude` 並依畫面指示登入 | 否 | 登入帳號 |
+| 2 | 確認結果，見「檢查安裝結果」 | 否 | 否 |
+| 3 | 選用：安裝並登記 MCP 伺服器，見「MCP 伺服器的安裝與登記」 | 啟用 WSL 時需要 | 依各項目的說明手動安裝 |
+| 4 | 選用：準備 Codex 派工環境，見「Codex 派工環境」 | 建立派工帳號與啟用長路徑時需要 | 登入帳號 |
+| 5 | 選用：準備 Antigravity 派工環境，見「Antigravity 派工環境」。安裝 agy 後重跑 Setup，才會建立 agy 的全域規則連結 | 重跑 Setup 時需要 | 安裝 agy、登入帳號 |
+
+### 更新
+
+之後要更新本 repo，執行 `wing-ai update`。它會 `git pull --rebase`，再以 Setup 的 `-Check` 判定是否需要重跑 Setup，需要時才提權執行。只在 `~/.ai-agents` 的 `main` 分支且工作樹沒有未提交的變更時執行。不符合這兩項、沒有 upstream 或 rebase 發生衝突時，命令停止並印出原因。發生衝突時會先還原到 pull 前的狀態，再列出衝突的檔案。
+
+在 `~/.ai-agents` 以 `git pull` 或 `git rebase` 更新後，Git Hook 會執行 `-Check` 並列出需要處理的項目，只提醒，不會自動改動任何東西。設定環境變數 `AI_AGENTS_SKIP_SETUP_REMINDER=1` 可略過這項提醒。
 
 ### 執行 Setup
 
@@ -49,6 +60,7 @@ Setup 完成下列項目，重跑只補缺少的部分。
 - 把 `templates/claude-settings.shared.json` 的共用項目加進 `~/.claude/settings.json`，不覆寫既有值。授權（`permissions`）與個人偏好不在範本內，由你自行設定。
 - 設定本 repo 的 Git Hook 與機器層 Git 排除清單。
 - 替已登記的 Codex 派工帳號建立檔位設定檔的連結。
+- 把 `~/.ai-agents/bin` 加入使用者 PATH，讓 `wing-ai` 可在任意目錄執行。
 - 已安裝 agy 時，建立 agy 全域規則的連結。
 
 常見狀況如下。
@@ -216,6 +228,12 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目，先手�
 | `~/.agents/skills/<name>/SKILL.md` | 使用者技能，與 Codex 共用同一個連結，agy 也會載入 |
 | `antigravity-cli/settings.json`、`config/config.json` | agy 的使用者設定，Setup 不寫入。`permissions.allow` 只能含唯讀規則，見「Antigravity 派工環境」 |
 
+### 入口命令（使用者 PATH）
+
+| 路徑 | 用途 |
+| --- | --- |
+| `~/.ai-agents/bin` | 加入使用者 PATH，內含 `wing-ai` 命令。由 Setup 加入，`-Check` 會檢查 |
+
 ### Claude Code Hook
 
 hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `claude-plugins/`，由 Setup 安裝並啟用。各 hook 的用途見 [claude-plugins/ai-agents-hooks/README.md](./claude-plugins/ai-agents-hooks/README.md)。
@@ -226,6 +244,8 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 
 ```plaintext
 ~/.ai-agents/
+├── install.ps1                         # 新電腦的一行安裝腳本
+├── bin/                                # 入口命令 wing-ai（加入使用者 PATH）
 ├── instructions.md                     # 核心開發規範（主 Rule，Claude、Codex 與 Antigravity 共用）
 ├── rules/
 │   └── claude/                         # 只在 Claude 端載入的常駐規則
@@ -252,6 +272,17 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 ## 腳本一覽
 
 `scripts/` 根目錄只放可直接執行的 Verb-Noun `.ps1` 與 `.csx`，內部模組、產生檔與測試放在子目錄。`.ps1` 以 pwsh 7 執行。
+
+**入口命令**
+
+`wing-ai <子命令>` 是 `~/.ai-agents/bin` 提供的統一入口，Setup 把它加入使用者 PATH 後，在新開的 pwsh 視窗可用。`wing-ai help` 列出全部子命令。
+
+| 子命令 | 用途 |
+| --- | --- |
+| `install` | 新電腦安裝的最後一步，提權執行 Setup 並把 `wing-ai` 加入使用者 PATH |
+| `update` | `git pull --rebase`，需要時提權重跑 Setup |
+| `mcp` | 以問答登記 MCP 伺服器，可加 `-Replace` 改用預期內容重新登記 |
+| `Register-McpServer`、`New-CodexDispatchAccount`、`Clear-CodexAccountHealth`、`Clear-AgyHealth`、`Get-LineCost`、`Get-ClaudeSessionUsage`、`Invoke-WorkOverviewCleanup`、`Get-MemoryInventory` | 原樣轉送到 `scripts/` 下同名腳本，參數與直接執行相同 |
 
 **安裝與設定**
 
@@ -296,6 +327,8 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 - 重新產生 `docs/agents.md` 與 `docs/skills.md` 並納入該次 commit。
 - 檢查 staged 的 `.md`、`.toml` 新增行是否含磁碟機絕對路徑，違規時阻止 commit。
 - 依登錄表重新產生 `scripts/codex-profiles/` 的檔位設定檔並納入該次 commit。
+
+在主 checkout 以 `git pull` 或 `git rebase` 更新後，另會執行 Setup 的 `-Check` 並列出需要處理的項目，見「安裝」的「更新」。
 
 **生成檔。** `docs/agents.md`、`docs/skills.md` 與 `scripts/codex-profiles/*.config.toml` 由上述 Hook 產生，不要手動編輯。
 

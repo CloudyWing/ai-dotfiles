@@ -355,7 +355,9 @@ if ($Check) {
     . (Join-Path $PSScriptRoot 'dispatch\git-baseline.ps1')
     . (Join-Path $PSScriptRoot 'dispatch\dispatch-evidence.ps1')
     . (Join-Path $PSScriptRoot 'lib\setup-check.ps1')
+    . (Join-Path $PSScriptRoot 'entry\10-path.ps1')
     $checkExitCode = Invoke-SetupCheck -Expected @{
+        EntryDirectory       = (Join-Path $configRoot 'bin')
         ConfigRoot           = $configRoot
         MainInstructions     = $mainInstructions
         GitExcludesFile      = $gitGlobalExcludes
@@ -569,6 +571,18 @@ if ($PSCmdlet.ShouldProcess("$configRoot", "設定 core.hooksPath → $expectedH
 # 10. 設定機器層 Git 排除清單
 Write-Host "`n>>> 正在設定 Git 機器層排除清單..." -ForegroundColor Cyan
 Set-GitGlobalExcludesFile -TargetPath $gitGlobalExcludes -Force:$Force
+
+# 10b. 入口命令 PATH：把 <configRoot>\bin 加入使用者 PATH（保留原值與原型別），讓任意目錄的 pwsh 可執行 wing-ai。
+. (Join-Path $PSScriptRoot 'entry\10-path.ps1')
+Write-Host "`n>>> 正在設定入口命令（使用者 PATH）..." -ForegroundColor Cyan
+$entryDirectory = Join-Path $configRoot 'bin'
+$entryPathResult = Add-EntryUserPath -EntryDirectory $entryDirectory -KeyPath (Get-EntryUserEnvironmentKey) -WhatIf:$WhatIfPreference
+switch ($entryPathResult) {
+    'ok' { Write-Host "  ✅  $($entryDirectory.Replace($env:USERPROFILE, '~')) 已在使用者 PATH。" -ForegroundColor DarkGreen }
+    'added' { Write-Host "  ✅  已把 $($entryDirectory.Replace($env:USERPROFILE, '~')) 加入使用者 PATH，新開的 pwsh 視窗生效。" -ForegroundColor DarkGreen }
+    'would-add' { Write-Host "  將把 $($entryDirectory.Replace($env:USERPROFILE, '~')) 加入使用者 PATH。" }
+    default { Write-Warning "  ⚠️ 無法把 $entryDirectory 加入使用者 PATH，入口命令 wing-ai 需手動加入該目錄後才能在任意目錄使用。" }
+}
 
 # 11. 驗證回饋
 if ($WhatIfPreference) { return }
