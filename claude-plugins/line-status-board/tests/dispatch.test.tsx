@@ -592,7 +592,7 @@ test('Z2a the running section renders dispatch rows, an empty state and a copy b
   const empty: Board = { ...filled, sections: { ...filled.sections, running: { rows: [], total: 0, errorMessage: null } }, dispatchDetail: null }
   let current: Board = filled
   const copied: string[] = []
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? { value: { value: { shape: 'snapshot-10', value: current }, version: 1 } } : next(e))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? { value: { value: { shape: 'snapshot-11', value: current }, version: 1 } } : next(e))
   on('ui.copy', (_, e) => { copied.push(e.text); return { value: { isCopied: true } } })
   on('ui.toast', () => ({ value: undefined }))
   for (const surface of ['terminal', 'desktop'] as const) {

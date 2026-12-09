@@ -37,15 +37,15 @@ export const DIVIDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000"
 // 預設展開的區塊之間的淡分隔線，與區塊群組之間的主分隔線區分層級。
 export const LIGHT_DIVIDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1" viewBox="0 0 1000 1" preserveAspectRatio="none"><rect width="1000" height="1" fill="#80808026"/></svg>'
 export function dividerText(columns: number | undefined): string { return '─'.repeat(Math.min(200, Math.max(10, Math.floor(columns ?? 40)))) }
-export const SECTION_IDS: SectionId[] = ['running', 'lines', 'executors']
+export const SECTION_IDS: SectionId[] = ['running', 'lines', 'stalledLines', 'executors']
 export const SECTION_ORDER: SectionId[] = SECTION_IDS
 export const SECTION_KEY = 'section-state'
-export const SECTION_DEFAULT_COLLAPSED: Record<SectionId, boolean> = { running: false, lines: false, executors: false }
-export const SECTION_TITLES: Record<SectionId, string> = { running: 'Session 與派工', lines: '進行中的工作線', executors: '執行者狀態' }
-export const SECTION_UNITS: Record<SectionId, string> = { running: '項', lines: '條', executors: '個' }
+export const SECTION_DEFAULT_COLLAPSED: Record<SectionId, boolean> = { running: false, lines: false, stalledLines: false, executors: false }
+export const SECTION_TITLES: Record<SectionId, string> = { running: 'Session 與派工', lines: '進行中的工作線', stalledLines: '停擺的線', executors: '執行者狀態' }
+export const SECTION_UNITS: Record<SectionId, string> = { running: '項', lines: '條', stalledLines: '條', executors: '個' }
 // 主畫面導覽列依序列出的子畫面；額度子畫面由執行者狀態區標題旁的「查看額度」進入。
 export const SUBVIEW_NAV_IDS: Exclude<SubviewId, 'quota'>[] = ['dispatchHistory', 'closedLines', 'workRoots']
-export const SUBVIEW_TITLES: Record<SubviewId, string> = { quota: '執行者額度', dispatchHistory: '派工歷史', closedLines: '已結束或停擺的線', workRoots: '工作目錄' }
+export const SUBVIEW_TITLES: Record<SubviewId, string> = { quota: '執行者額度', dispatchHistory: '派工歷史', closedLines: '已結束的線', workRoots: '工作目錄' }
 export const SUBVIEW_UNITS: Record<SubviewId, string> = { quota: '個', dispatchHistory: '筆', closedLines: '條', workRoots: '個' }
 export const SUBVIEW_ICONS: Record<Exclude<SubviewId, 'quota'>, IconId> = { dispatchHistory: 'dispatch', closedLines: 'lines', workRoots: 'workRoots' }
 // 導覽列按鈕標題後的計數與箭頭；數量未知（區塊讀取失敗）時只留箭頭。
@@ -58,7 +58,7 @@ export const KPI_CAPTION_MIN_COLUMNS = 36
 // 面板欄數低於此值時，頁尾改為兩列（第一列最後更新，第二列按鈕）。
 export const FOOTER_STACK_BELOW_COLUMNS = KPI_CAPTION_MIN_COLUMNS
 // 各區塊的預設圖示；列自帶 icon 時以列為準。
-export const SECTION_ICONS: Record<RowGroupId, IconId> = { running: 'sessions', lines: 'lines', executors: 'quota', quotaAccounts: 'quota', endedDispatch: 'dispatch', closedLines: 'lines', workRoots: 'workRoots' }
+export const SECTION_ICONS: Record<RowGroupId, IconId> = { running: 'sessions', lines: 'lines', stalledLines: 'lines', executors: 'quota', quotaAccounts: 'quota', endedDispatch: 'dispatch', closedLines: 'lines', workRoots: 'workRoots' }
 export const QUOTA_PENDING_TEXT = '尚未取得額度資料，稍後自動查詢。'
 export const CLOSED_LINES_NOTE = '超過 30 天沒有活動的線不列出'
 export function normalizeSectionState(value: unknown): SectionState {
@@ -114,7 +114,7 @@ export function errorBoard(message: string, label: string | null = null): Board 
   return {
     summary: { attention: 0, attentionTone: null, runningSessions: 0, runningDispatches: 0, executors: null },
     attention: [],
-    sections: { running: emptySection(message), lines: emptySection(message), executors: emptySection(message), quotaAccounts: emptySection(message), closedLines: emptySection(message), workRoots: emptySection(message) },
+    sections: { running: emptySection(message), lines: emptySection(message), stalledLines: emptySection(message), executors: emptySection(message), quotaAccounts: emptySection(message), closedLines: emptySection(message), workRoots: emptySection(message) },
     ended: { items: [], totalRuns: 0, abnormalRuns: 0, note: null, errorMessage: message },
     currentLabel: label,
     scannedRoots: [],
@@ -192,7 +192,7 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   return {
     summary: { attention: attention.length, attentionTone: attention.some(item => item.tone === 'error') ? 'error' : attention.length > 0 ? 'warning' : null, runningSessions, runningDispatches, executors: executorSummary(data.quota, dispatch, now) },
     attention,
-    sections: { running: runningSection, lines: sectionOf(classified.active.map(lineRow)), executors, quotaAccounts, closedLines, workRoots: sectionOf(roots) },
+    sections: { running: runningSection, lines: sectionOf(classified.active.map(lineRow)), stalledLines: sectionOf(classified.stalled.map(lineRow)), executors, quotaAccounts, closedLines, workRoots: sectionOf(roots) },
     ended: endedView(dispatch, now),
     currentLabel: currentLabel(current),
     scannedRoots: data.scannedRoots,

@@ -23,6 +23,7 @@ const snapshot: Board = {
   sections: {
     running: section([{ ...row, dot: 'success', tag: 'line-one', right: '剛剛' }]),
     lines: section(),
+    stalledLines: section([]),
     executors: section([{ ...row, name: 'account', tag: 'Codex', right: '可用' }]),
     quotaAccounts: section([{ ...row, name: 'account', tag: 'Codex', dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '5 小時 · 週 ', tone: 'normal' }, { text: '28%', tone: 'warning' }] }]),
     closedLines: section([{ ...row, name: 'closed-row' }]),
@@ -35,9 +36,9 @@ const snapshot: Board = {
   dispatchDetail: null,
   errorMessage: null
 }
-const snapshotAnswer = (value: Board | null, shape = 'snapshot-10') => ({ value: { value: { shape, value }, version: 1 } })
+const snapshotAnswer = (value: Board | null, shape = 'snapshot-11') => ({ value: { value: { shape, value }, version: 1 } })
 const sectionKey = 'section-state'
-const expandAll: Record<string, SectionState> = { [sectionKey]: { running: false, lines: false, executors: false } }
+const expandAll: Record<string, SectionState> = { [sectionKey]: { running: false, lines: false, stalledLines: false, executors: false } }
 type Mounted = Awaited<ReturnType<Engine['ui']['mount']>>
 // 子畫面的入口只在總覽畫面；已停在子畫面時不重複進入。
 const openSubview = async (ui: Mounted, id: string) => { if (await ui.find({ type: 'Button', key: `open-${id}` })) await ui.press({ key: `open-${id}` }) }
@@ -261,9 +262,46 @@ test('R10 R11 section order, default collapse and titles', async ($, on) => {
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
-  for (const title of ['Session 與派工 1 項 ▾', '進行中的工作線 1 條 ▾', '執行者狀態 1 個 ▾', '派工歷史 3 筆 ›', '已結束或停擺的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
+  for (const title of ['Session 與派工 1 項 ▾', '進行中的工作線 1 條 ▾', '執行者狀態 1 個 ▾', '派工歷史 3 筆 ›', '已結束的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
   for (const id of ['running', 'lines', 'executors']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
   for (const id of ['quotaAccounts', 'endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: /^停擺的線/ })).toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).toBe(undefined)
+  expect((await ui.findAll({ type: 'Svg' })).filter(x => x.props.alt === '分隔線').length).toBe(3)
+  await ui.unmount()
+})
+test('R10c stalled lines get their own collapsible section between the active lines and the executors', async ($, on) => {
+  let stored: unknown
+  on('store.get', () => ({ value: stored }))
+  on('store.set', ($, e) => { stored = e.value; return { value: undefined } })
+  const stalled: Board = { ...snapshot, sections: { ...snapshot.sections, stalledLines: section([{ ...row, name: 'stalled-row' }, { ...row, name: 'stalled-row-2' }]) } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(stalled) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-stalledLines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
+  expect(await ui.find({ type: 'Text', text: '停擺的線 2 條 ▾' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'stalled-row' })).not.toBe(undefined)
+  expect((await ui.findAll({ type: 'Svg' })).filter(x => x.props.alt === '分隔線').length).toBe(4)
+  expect(await ui.find({ type: 'Text', text: '已結束的線 1 條 ›' })).not.toBe(undefined)
+  await ui.press({ key: 'toggle-stalledLines' })
+  expect(stored).toEqual({ stalledLines: true })
+  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '停擺的線 2 條 ▸' })).not.toBe(undefined)
+  await ui.press({ key: 'toggle-stalledLines' })
+  expect(stored).toEqual({ stalledLines: false })
+  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).not.toBe(undefined)
+  await ui.unmount()
+})
+test('R10d the closed lines subview is titled for ended lines only and does not list stalled lines', async ($, on) => {
+  mock.store(on)
+  const stalled: Board = { ...snapshot, sections: { ...snapshot.sections, stalledLines: section([{ ...row, name: 'stalled-row' }]) } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(stalled) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openSubview(ui, 'closedLines')
+  expect(await ui.find({ type: 'Text', text: '已結束的線 1 條' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'closed-row' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'stalled-row' })).toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).toBe(undefined)
   await ui.unmount()
 })
 test('R10b section titles show both numbers when only part of the rows is listed', async ($, on) => {
@@ -277,12 +315,12 @@ test('R10b section titles show both numbers when only part of the rows is listed
 test('R11b empty states say why and what to do next', async ($, on) => {
   const none = { rows: [], total: 0, errorMessage: null }
   mock.store(on, expandAll)
-  const empty: Board = { ...snapshot, summary: { ...snapshot.summary, runningSessions: 0, executors: null }, sections: { running: none, lines: none, executors: none, quotaAccounts: none, closedLines: none, workRoots: none }, ended: endedOf([]) }
+  const empty: Board = { ...snapshot, summary: { ...snapshot.summary, runningSessions: 0, executors: null }, sections: { running: none, lines: none, stalledLines: none, executors: none, quotaAccounts: none, closedLines: none, workRoots: none }, ended: endedOf([]) }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(empty) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   for (const text of [
     '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
-    '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。',
+    '最近 24 小時沒有活動的工作線，較早的線列在「停擺的線」與「已結束的線」。',
     '沒有 Codex 帳號資料，請確認派工帳號已登記。'
   ]) {
     const found = await ui.find({ type: 'Text', text })
@@ -292,7 +330,7 @@ test('R11b empty states say why and what to do next', async ($, on) => {
   for (const [id, text] of [
     ['quota', '沒有 Codex 帳號資料，請確認派工帳號已登記。'],
     ['dispatchHistory', '還沒有已結束的派工，派工完成後會列在這裡。'],
-    ['closedLines', '最近 30 天內沒有已結束或停擺的線。'],
+    ['closedLines', '最近 30 天內沒有已結束的線。'],
     ['workRoots', '沒有可掃描的工作目錄，請確認「掃描位置」設定。']
   ] as const) {
     await openSubview(ui, id)
@@ -377,7 +415,7 @@ test('R17 the closed lines subview opens from the navigation row and writes noth
   on('store.set', ($, e) => { stored = e.value; return { value: undefined } })
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ›' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束的線 1 條 ›' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).toBe(undefined)
   await ui.press({ key: 'open-closedLines' })
   expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).not.toBe(undefined)
@@ -435,7 +473,7 @@ test('R22 the main screen shows availability and the quota subview shows the rem
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: '剩 40%' })).toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '可用' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ›' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束的線 1 條 ›' })).not.toBe(undefined)
   await ui.press({ key: 'open-quota' })
   expect(await ui.find({ type: 'Text', text: '剩 40%' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '可用' })).toBe(undefined)
@@ -1005,7 +1043,7 @@ test('H12 landed line is folded', options, async ($, on) => {
   await finish(state)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Box', key: 'row-lines-0' })).toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ›' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束的線 1 條 ›' })).not.toBe(undefined)
   await ui.unmount()
 })
 for (const failure of ['exit', 'reject'] as const) test(`H13 branch ${failure}`, options, async ($, on) => {
@@ -1016,7 +1054,7 @@ for (const failure of ['exit', 'reject'] as const) test(`H13 branch ${failure}`,
   await finish(state)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Box', key: 'row-lines-0' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: /^已結束或停擺的線 0 條/ })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: /^已結束的線 0 條/ })).not.toBe(undefined)
   expect(scripts(state).length).toBe(1)
   await ui.unmount()
 })
@@ -1515,11 +1553,11 @@ test('board-session-scope the next refresh shows the panel session from the prev
 
 type Feed = { value: Board | null; shape: string }
 const boardFeed = (on: On): Feed => {
-  const feed: Feed = { value: null, shape: 'snapshot-10' }
+  const feed: Feed = { value: null, shape: 'snapshot-11' }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(feed.value, feed.shape) : next(e))
   return feed
 }
-const withMountedBoard = async ($: Engine, feed: Feed, value: Board | null, surface: 'desktop' | 'terminal', body: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<void>, shape = 'snapshot-10') => {
+const withMountedBoard = async ($: Engine, feed: Feed, value: Board | null, surface: 'desktop' | 'terminal', body: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<void>, shape = 'snapshot-11') => {
   feed.value = value
   feed.shape = shape
   const ui = await $.ui.mount({ ...PANE, surface })
@@ -1703,18 +1741,18 @@ test('Z7-t a snapshot with the previous shape is treated as absent and the curre
   await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
     expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).toBe(undefined)
     expect(await ui.find({ type: 'Box', key: 'row-running-0' })).not.toBe(undefined)
-  }, 'snapshot-10')
+  }, 'snapshot-11')
   await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
     expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Box', key: 'row-running-0' })).toBe(undefined)
-  }, 'snapshot-' + '9')
+  }, 'snapshot-' + '10')
 })
 test('Z7-w the empty lines section names the 24 hour window', async ($, on) => {
   mock.store(on)
   const feed = boardFeed(on)
   const value: Board = { ...snapshot, sections: { ...snapshot.sections, lines: { rows: [], total: 0, errorMessage: null } } }
   await withMountedBoard($, feed, value, 'desktop', async ui => {
-    const text = await ui.find({ type: 'Text', text: '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。' })
+    const text = await ui.find({ type: 'Text', text: '最近 24 小時沒有活動的工作線，較早的線列在「停擺的線」與「已結束的線」。' })
     expect(text?.props.size).toBe('caption')
     expect((await ui.findAll({ type: 'Text' })).some(item => String(item.text).includes('3 天'))).toBe(false)
   })
@@ -1843,7 +1881,7 @@ test('subviews-1 every subview opens from the overview and returns with the back
   mock.store(on)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  for (const [id, title] of [['quota', /^執行者額度/], ['dispatchHistory', /^派工歷史/], ['closedLines', /^已結束或停擺的線/], ['workRoots', /^工作目錄/]] as const) {
+  for (const [id, title] of [['quota', /^執行者額度/], ['dispatchHistory', /^派工歷史/], ['closedLines', /^已結束的線/], ['workRoots', /^工作目錄/]] as const) {
     await ui.press({ key: `open-${id}` })
     expect(await ui.find({ type: 'Button', key: 'back-overview' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
@@ -1878,7 +1916,7 @@ test('subviews-2 the overview shows four blocks, the navigation rows and the foo
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
-    for (const title of ['派工歷史 3 筆 ›', '已結束或停擺的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
+    for (const title of ['派工歷史 3 筆 ›', '已結束的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
     for (const key of ['toggle-endedDispatch', 'toggle-closedLines', 'toggle-workRoots']) expect(await ui.find({ type: 'Button', key })).toBe(undefined)
     for (const key of ['row-endedDispatch-0', 'row-closedLines-0', 'row-workRoots-0', 'row-quotaAccounts-0']) expect(await ui.find({ type: 'Box', key })).toBe(undefined)
     const texts = await ui.findAll({ type: 'Text' })

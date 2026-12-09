@@ -21,7 +21,7 @@ import { GIT_TIMEOUT_MS, parseWorktreeList, resolveCurrentRepo, buildWorkRootArg
 import type { CurrentRepo, GitProbe } from './board/workroots'
 
 const PANE = 'line-status-board'
-const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as Board | null, { shape: 'snapshot-10' })
+const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as Board | null, { shape: 'snapshot-11' })
 const collapsed = atom({ plugin: 'line-status-board', key: 'collapsed' } as const, null as SectionState | null, { shape: 'collapsed-2' })
 // 派工歷史的篩選與頁碼只存在於面板 Session，不寫入 store。
 const initialDispatchView: DispatchView = { filter: 'all', page: 1 }
@@ -62,11 +62,12 @@ type BoardOptions = { workRoots?: string; scriptPath?: string; notifySessionDone
 
 const EMPTY_TEXT: Record<RowGroupId, string> = {
   running: '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
-  lines: '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。',
+  lines: '最近 24 小時沒有活動的工作線，較早的線列在「停擺的線」與「已結束的線」。',
+  stalledLines: '目前沒有停擺的線。',
   executors: '沒有 Codex 帳號資料，請確認派工帳號已登記。',
   quotaAccounts: '沒有 Codex 帳號資料，請確認派工帳號已登記。',
   endedDispatch: '還沒有已結束的派工，派工完成後會列在這裡。',
-  closedLines: '最近 30 天內沒有已結束或停擺的線。',
+  closedLines: '最近 30 天內沒有已結束的線。',
   workRoots: '沒有可掃描的工作目錄，請確認「掃描位置」設定。'
 }
 const SCOPE_UNKNOWN_TEXT = '因狀態查詢失敗而無法判定掃描範圍，恢復後重新整理將自動補齊。'
@@ -821,6 +822,8 @@ export const register: Register = (on, pluginOptions = {}) => {
         {renderLightDivider('divider-running')}
         {renderSection('lines', counts(sections.lines), renderRows('lines', sections.lines))}
         {renderLightDivider('divider-lines')}
+        {sections.stalledLines.rows.length > 0 && renderSection('stalledLines', counts(sections.stalledLines), renderRows('stalledLines', sections.stalledLines))}
+        {sections.stalledLines.rows.length > 0 && renderLightDivider('divider-stalledLines')}
         {renderSection('executors', counts(sections.executors), renderRows('executors', sections.executors), <Button key="open-quota" label="查看額度 ›" {...TEXT_BUTTON} onPress={() => void setView($, 'quota')}><Text size="caption">查看額度 ›</Text></Button>)}
         {renderDivider()}
         {renderNav(board)}

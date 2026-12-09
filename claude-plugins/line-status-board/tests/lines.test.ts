@@ -92,7 +92,7 @@ test('lines mergeLines counts dispatch runs and history of the same line as acti
   expect(result.find(item => item.slug === 'a')?.lastActivityMs).toBe(nowMs - 10 * 60000)
   expect(result.find(item => item.slug === 'b')?.lastActivityMs).toBe(nowMs - 5 * DAY)
 })
-test('lines classification puts recent lines in progress, old ones in the closed group and drops lines past 30 days', () => {
+test('lines classification puts recent lines in progress, idle ones in the stalled group, landed ones in the closed group and drops lines past 30 days', () => {
   const result = classify([
     line('summary-only', { HasRequirementSummary: true, CreatedUtc: ago(HOUR) }),
     line('adhoc', { Kind: 'adhoc', CreatedUtc: ago(2 * HOUR) }),
@@ -103,15 +103,17 @@ test('lines classification puts recent lines in progress, old ones in the closed
     line('landed', { CheckpointType: 'developer-collected', CheckpointUpdatedUtc: ago(HOUR) })
   ], null, [], ['landed'])
   expect(result.active.map(item => item.slug)).toEqual(['summary-only', 'adhoc'])
-  expect(result.closed.map(item => item.slug)).toEqual(['landed', 'stalled', 'edge-29', 'no-signal'])
-  expect(result.active.concat(result.closed).some(item => item.slug === 'edge-31')).toBe(false)
-  expect(result.closed.find(item => item.slug === 'no-signal')?.lastActivityMs).toBe(null)
+  expect(result.closed.map(item => item.slug)).toEqual(['landed'])
+  expect(result.stalled.map(item => item.slug)).toEqual(['stalled', 'edge-29', 'no-signal'])
+  expect(result.active.concat(result.stalled, result.closed).some(item => item.slug === 'edge-31')).toBe(false)
+  expect(result.stalled.find(item => item.slug === 'no-signal')?.lastActivityMs).toBe(null)
 })
 test('lines classification keeps a line with a running session or an open dispatch in progress even after 40 days', () => {
   const old = { CheckpointType: 'design-accepted', CheckpointUpdatedUtc: ago(40 * DAY) }
   const dispatch = dispatchWith([{ LineSlug: 'with-run', State: 'running', StartedUtc: ago(40 * DAY) }])
   const result = classify([line('with-session', old), line('with-run', old), line('plain', old), line('broken', { Error: 'x', CheckpointUpdatedUtc: ago(40 * DAY) })], dispatch, ['with-session'])
   expect(result.active.map(item => item.slug).sort()).toEqual(['broken', 'with-run', 'with-session'])
+  expect(result.stalled).toEqual([])
   expect(result.closed).toEqual([])
 })
 test('lines classification sorts by last activity and breaks ties by slug', () => {
@@ -159,18 +161,29 @@ test('lines Z7-v classification uses the closure report and a 24 hour inactivity
   const closureOnly = classify([line('closed-fresh', { HasClosureReport: true, ReportUpdatedUtc: ago(HOUR) })])
   expect(closureOnly.closed.map(item => item.slug)).toEqual(['closed-fresh'])
   expect(closureOnly.active).toEqual([])
+  expect(closureOnly.stalled).toEqual([])
   // 有 Session 執行中或有開啟中派工：留在進行中。
   const withSession = classify([line('with-session', { HasClosureReport: true, ReportUpdatedUtc: ago(HOUR) })], null, ['with-session'])
   expect(withSession.active.map(item => item.slug)).toEqual(['with-session'])
   const withRun = classify([line('with-run', { HasClosureReport: true, ReportUpdatedUtc: ago(HOUR) })], dispatchWith([{ LineSlug: 'with-run', State: 'running', StartedUtc: ago(HOUR) }]))
   expect(withRun.active.map(item => item.slug)).toEqual(['with-run'])
-  // 沒有結案訊號：23 小時前進行中，25 小時前與 2 天前已結束或停擺。
+  // 沒有結案訊號：23 小時前進行中，25 小時前與 2 天前停擺。
   const byAge = classify([line('h23', { CreatedUtc: ago(23 * HOUR) }), line('h25', { CreatedUtc: ago(25 * HOUR) }), line('d2', { CreatedUtc: ago(2 * DAY) })])
   expect(byAge.active.map(item => item.slug)).toEqual(['h23'])
-  expect(byAge.closed.map(item => item.slug)).toEqual(['h25', 'd2'])
+  expect(byAge.stalled.map(item => item.slug)).toEqual(['h25', 'd2'])
+  expect(byAge.closed).toEqual([])
+  // 已落地或有結案報告的線即使超過 24 小時沒有活動，仍是已結束而不是停擺。
+  const oldClosed = classify([line('old-closure', { HasClosureReport: true, ReportUpdatedUtc: ago(5 * DAY) }), line('old-landed', { CheckpointUpdatedUtc: ago(5 * DAY) }), line('old-open', { CheckpointUpdatedUtc: ago(5 * DAY) })], null, [], ['old-landed'])
+  expect(oldClosed.closed.map(item => item.slug)).toEqual(['old-closure', 'old-landed'])
+  expect(oldClosed.stalled.map(item => item.slug)).toEqual(['old-open'])
+  // 沒有活動時間且未結案的線停擺；沒有活動時間但有結案報告的線已結束。
+  const noTime = classify([line('no-time-open'), line('no-time-closed', { HasClosureReport: true })])
+  expect(noTime.stalled.map(item => item.slug)).toEqual(['no-time-open'])
+  expect(noTime.closed.map(item => item.slug)).toEqual(['no-time-closed'])
   // 有結案訊號且超過 30 天不列出；帶 Error 的線留在進行中，不套用結案訊號與時間規則。
   const edge = classify([line('closed-old', { HasClosureReport: true, ReportUpdatedUtc: iso(nowMs - STALE_CUTOFF_MS - HOUR) }), line('broken', { Error: 'x', HasClosureReport: true, CheckpointUpdatedUtc: ago(10 * DAY) })])
   expect(edge.active.map(item => item.slug)).toEqual(['broken'])
+  expect(edge.stalled).toEqual([])
   expect(edge.closed).toEqual([])
   // 失敗徽章的時間窗仍是 STALE_MS（3 天），與 24 小時分類門檻不同。
   expect(STALE_MS).toBe(3 * DAY)

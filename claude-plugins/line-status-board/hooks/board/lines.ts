@@ -111,20 +111,22 @@ export function lineStage(line: MergedLine, context: StageContext): LineStage {
   if (line.checkpoint === 'other') return 'unknown'
   return line.hasSummary ? 'design' : 'clarify'
 }
-// 沒有 Session 與開啟中派工的線，最後活動超過這段時間即歸入已結束或停擺。
+// 沒有 Session 與開啟中派工的線，最後活動超過這段時間即不再視為進行中。
 export const INACTIVE_AFTER_MS = 24 * 60 * 60 * 1000
 export type ClassifyContext = { nowMs: number; running: ReadonlySet<string>; dispatch: Dispatch | null; landed: ReadonlySet<string> }
-// 進行中與已結束或停擺的分類：有 Session 執行中、開啟中派工或帶 Error 的線留在進行中；其餘超過 STALE_CUTOFF_MS 沒有活動的線不列出，
-// 已落地、有結案報告、沒有活動時間或超過 INACTIVE_AFTER_MS 沒有活動的線歸入已結束或停擺。兩者都依最後活動時間降冪，缺值排最後。
-export function classifyLines(merged: MergedLine[], context: ClassifyContext): { active: MergedLine[]; closed: MergedLine[] } {
+// 進行中、停擺與已結束的分類：有 Session 執行中、開啟中派工或帶 Error 的線留在進行中；其餘超過 STALE_CUTOFF_MS 沒有活動的線不列出。
+// 已落地或有結案報告的線歸入已結束；沒有活動時間或超過 INACTIVE_AFTER_MS 沒有活動、且未落地也沒有結案報告的線歸入停擺。三者都依最後活動時間降冪，缺值排最後。
+export function classifyLines(merged: MergedLine[], context: ClassifyContext): { active: MergedLine[]; stalled: MergedLine[]; closed: MergedLine[] } {
   const active: MergedLine[] = []
+  const stalled: MergedLine[] = []
   const closed: MergedLine[] = []
   for (const line of merged) {
     if (context.running.has(line.slug) || hasOpenRun(line.slug, context.dispatch) || line.error) { active.push(line); continue }
     if (line.lastActivityMs !== null && context.nowMs - line.lastActivityMs > STALE_CUTOFF_MS) continue
-    if (context.landed.has(line.slug) || line.hasClosure || line.lastActivityMs === null || context.nowMs - line.lastActivityMs > INACTIVE_AFTER_MS) closed.push(line)
+    if (context.landed.has(line.slug) || line.hasClosure) closed.push(line)
+    else if (line.lastActivityMs === null || context.nowMs - line.lastActivityMs > INACTIVE_AFTER_MS) stalled.push(line)
     else active.push(line)
   }
   const order = (a: MergedLine, b: MergedLine) => (b.lastActivityMs ?? -Infinity) - (a.lastActivityMs ?? -Infinity) || a.slug.localeCompare(b.slug)
-  return { active: active.sort(order), closed: closed.sort(order) }
+  return { active: active.sort(order), stalled: stalled.sort(order), closed: closed.sort(order) }
 }

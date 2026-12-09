@@ -40,9 +40,9 @@ const build = (document: Document, sessions: Session[] = [], waiting: WaitingEnt
 const session = (id: string, fields: Partial<Session> = {}): Session => ({ sessionId: id, title: `標題 ${id}`, cwd: 'C:\\repo', isRunning: false, lastActivityAt: ago(2 * HOUR), link: `claude://claude.ai/epitaxy/${id}`, ...fields })
 
 test('board section state falls back to the default collapsed set and toggles only the clicked section', () => {
-  expect(SECTION_IDS).toEqual(['running', 'lines', 'executors'])
+  expect(SECTION_IDS).toEqual(['running', 'lines', 'stalledLines', 'executors'])
   expect(SECTION_ORDER).toEqual(SECTION_IDS)
-  expect(SECTION_DEFAULT_COLLAPSED).toEqual({ running: false, lines: false, executors: false })
+  expect(SECTION_DEFAULT_COLLAPSED).toEqual({ running: false, lines: false, stalledLines: false, executors: false })
   expect(SECTION_IDS.filter(id => isCollapsed(null, id))).toEqual([])
   expect(isCollapsed(undefined, 'running')).toBe(false)
   expect(isCollapsed({ executors: false, running: true }, 'executors')).toBe(false)
@@ -53,7 +53,8 @@ test('board section state falls back to the default collapsed set and toggles on
   expect(toggleSection({ running: false }, 'lines')).toEqual({ running: false, lines: true })
 })
 test('board normalizeSectionState drops unknown keys and non-boolean values', () => {
-  expect(normalizeSectionState({ running: true, lines: 'yes', executors: false, stalledLines: true, endedDispatch: false, closedLines: true, workRoots: true })).toEqual({ running: true, executors: false })
+  expect(normalizeSectionState({ running: true, lines: 'yes', executors: false, stalledLines: true, endedDispatch: false, closedLines: true, workRoots: true })).toEqual({ running: true, stalledLines: true, executors: false })
+  expect(normalizeSectionState({ stalledLines: 'yes' })).toEqual({})
   expect(normalizeSectionState(null)).toEqual({})
   expect(normalizeSectionState('x')).toEqual({})
   expect(normalizeSectionState(['running'])).toEqual({})
@@ -66,8 +67,8 @@ test('board countText shows one number when shown equals total', () => {
   expect(countText('條', 3, 5)).toBe('顯示 3 條，共 5 條')
 })
 test('board section titles use the new names, units and collapse marks', () => {
-  expect(SECTION_TITLES).toEqual({ running: 'Session 與派工', lines: '進行中的工作線', executors: '執行者狀態' })
-  expect(SUBVIEW_TITLES).toEqual({ quota: '執行者額度', dispatchHistory: '派工歷史', closedLines: '已結束或停擺的線', workRoots: '工作目錄' })
+  expect(SECTION_TITLES).toEqual({ running: 'Session 與派工', lines: '進行中的工作線', stalledLines: '停擺的線', executors: '執行者狀態' })
+  expect(SUBVIEW_TITLES).toEqual({ quota: '執行者額度', dispatchHistory: '派工歷史', closedLines: '已結束的線', workRoots: '工作目錄' })
   expect(SUBVIEW_NAV_IDS).toEqual(['dispatchHistory', 'closedLines', 'workRoots'])
   expect(subviewCountSuffix('dispatchHistory', 3)).toBe(' 3 筆 ›')
   expect(subviewCountSuffix('closedLines', 0)).toBe(' 0 條 ›')
@@ -76,6 +77,7 @@ test('board section titles use the new names, units and collapse marks', () => {
   expect(sectionTitleText('running', { shown: 2, total: 2 }, false)).toBe('Session 與派工 2 項 ▾')
   expect(sectionTitleText('executors', { shown: 10, total: 35 }, true)).toBe('執行者狀態 顯示 10 個，共 35 個 ▸')
   expect(sectionTitleText('lines', null, true)).toBe('進行中的工作線 ▸')
+  expect(sectionTitleText('stalledLines', { shown: 2, total: 2 }, false)).toBe('停擺的線 2 條 ▾')
 })
 test('board Z7-c the running title shows how many run now next to the total and its name part carries no count', () => {
   expect(sectionTitleText('running', { shown: 5, total: 5, active: 3 }, false)).toBe('Session 與派工 3 執行中 · 共 5 項 ▾')
@@ -191,6 +193,22 @@ test('board buildBoard marks a closed line and keeps it out of the active group'
   expect(board.sections.closedLines.rows.map(item => [item.name, item.right])).toEqual([['done', '已結案 · 1 小時前']])
   expect(board.currentLabel).toBe('目前：repo')
 })
+test('board buildBoard puts unlanded lines without a closure report and idle for over 24 hours in the stalled group', () => {
+  const lines = [
+    { LineSlug: 'recent', WorkRoot: 'C:\repo', CheckpointType: 'design-accepted', CheckpointUpdatedUtc: ago(HOUR) },
+    { LineSlug: 'idle', WorkRoot: 'C:\repo', CheckpointType: 'design-accepted', CheckpointUpdatedUtc: ago(25 * HOUR) },
+    { LineSlug: 'no-signal', WorkRoot: 'C:\repo' },
+    { LineSlug: 'finished', WorkRoot: 'C:\repo', HasClosureReport: true, ReportUpdatedUtc: ago(26 * HOUR) },
+    { LineSlug: 'ancient', WorkRoot: 'C:\repo', CheckpointType: 'design-accepted', CheckpointUpdatedUtc: ago(31 * 24 * HOUR) }
+  ]
+  const board = build(documentOf({ lines }))
+  expect(board.sections.lines.rows.map(item => item.name)).toEqual(['recent'])
+  expect(board.sections.stalledLines.rows.map(item => [item.name, item.right])).toEqual([['idle', '開發中 · 1 天前'], ['no-signal', '釐清中']])
+  expect(board.sections.stalledLines.total).toBe(2)
+  expect(board.sections.stalledLines.errorMessage).toBe(null)
+  expect(board.sections.closedLines.rows.map(item => [item.name, item.right])).toEqual([['finished', '已結案 · 1 天前']])
+  expect(buildBoard({ ok: true, value: documentOf({ lines: [lines[0]] }) }, { ok: true, value: [] }, now, null, new Set<string>(), [], null).sections.stalledLines.rows).toEqual([])
+})
 test('board buildBoard keeps dispatch rows when the session list fails', () => {
   const runs: DispatchRun[] = [{ RunKey: 'run-1', LineSlug: 'line-a', State: 'running', TaskType: 'edit', StartedUtc: ago(HOUR) }]
   const board = buildBoard({ ok: true, value: documentOf({ dispatch: emptyDispatch({ runs, totalCount: 1 }) }) }, { ok: false, error: 'MCP 逾時' }, now, null, null, [], null)
@@ -211,7 +229,7 @@ test('board script failure produces an error board with an empty attention list'
   expect(board.errorMessage).toBe('找不到 JSON')
   expect(board.attention).toEqual([])
   expect(board.scannedRoots).toEqual([])
-  expect(Object.keys(board.sections)).toEqual(['running', 'lines', 'executors', 'quotaAccounts', 'closedLines', 'workRoots'])
+  expect(Object.keys(board.sections)).toEqual(['running', 'lines', 'stalledLines', 'executors', 'quotaAccounts', 'closedLines', 'workRoots'])
   expect(Object.values(board.sections).every(section => section.errorMessage === '找不到 JSON' && section.rows.length === 0)).toBe(true)
   expect(errorBoard('x', '目前：repo')).toMatchObject({ errorMessage: 'x', currentLabel: '目前：repo', summary: { attention: 0, executors: null } })
 })
@@ -380,7 +398,7 @@ test('P2-h independent errors', () => {
   expect(scriptError.sections.lines.errorMessage).toBe('script')
   const mcpError = buildBoard({ ok: true, value: doc }, { ok: false, error: 'mcp' }, new Date('2026-11-05T01:23:10Z'))
   expect(mcpError.sections.running.errorMessage).toBe('mcp')
-  expect(mcpError.sections.lines.rows.length + mcpError.sections.closedLines.rows.length).toBe(1)
+  expect(mcpError.sections.lines.rows.length + mcpError.sections.stalledLines.rows.length + mcpError.sections.closedLines.rows.length).toBe(1)
   expect(mcpError.sections.workRoots.rows.length).toBe(2)
   expect(mcpError.sections.executors.rows.length).toBe(1)
   expect(parseSessions({ structuredContent: { sessions: [] } }).ok).toBe(true)
@@ -466,7 +484,7 @@ test('F-004 invalid records are skipped independently', () => {
     expect(parsed.value.workRoots.length).toBe(1)
     expect(parsed.value.quota.length).toBe(1)
     const board = buildBoard(parsed, { ok: true, value: [] }, new Date())
-    expect(board.sections.lines.rows.length + board.sections.closedLines.rows.length).toBe(1)
+    expect(board.sections.lines.rows.length + board.sections.stalledLines.rows.length + board.sections.closedLines.rows.length).toBe(1)
   }
   const failed = errorBoard('格式錯誤')
   expect(failed.sections.running.errorMessage).toBe('格式錯誤')
@@ -512,7 +530,7 @@ test('board-session-scope lines still see running sessions in the other scanned 
   const sessions = [{ cwd: linked, name: 'line-one', title: 'agents-tree', isRunning: true }]
   const board = buildBoard({ ok: true, value: noteDoc }, { ok: true, value: sessions }, now, noteRepo)
   expect(board.sections.running.rows).toEqual([])
-  expect([...board.sections.lines.rows, ...board.sections.closedLines.rows].find(item => item.name === 'line-one')?.dot).toBe('success')
+  expect([...board.sections.lines.rows, ...board.sections.stalledLines.rows, ...board.sections.closedLines.rows].find(item => item.name === 'line-one')?.dot).toBe('success')
 })
 
 test('board-session-scope an unknown current repo falls back to the scanned roots', () => {
@@ -591,6 +609,7 @@ test('subviews-8 buildBoard never lists the coordination line in any line list o
   const board = buildBoard(parsed, { ok: true, value: sessions }, now, null, new Set<string>(), [], null)
   expect(board.sections.lines.rows.map(item => item.name)).toEqual(['line-one'])
   expect(board.sections.closedLines.rows.map(item => item.name)).not.toContain('coordination')
+  expect(board.sections.stalledLines.rows.map(item => item.name)).not.toContain('coordination')
   expect(board.sections.lines.rows.map(item => item.name)).not.toContain('coordination')
   expect(board.sections.running.rows.length).toBe(2)
   for (const item of board.sections.running.rows) {

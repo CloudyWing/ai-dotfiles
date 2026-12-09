@@ -8,7 +8,7 @@ export type BoardBadge = { text: string; tone: DotTone }
 export type BoardRow = { name: string; tag: string; right: string; rightShrink: boolean; dot: DotTone; detail: DetailSegment[] | null; bar: BoardBar | null; tone: 'normal' | 'error' | 'dim'; isCurrent: boolean; link: string | null; login: BoardLogin | null; extra?: DetailSegment[] | null; badge?: BoardBadge | null; icon?: IconId; wrap?: boolean; rightTone?: 'warning' | 'error' }
 export type QuotaStatus = { at: number | null; isQuerying: boolean }
 // 主畫面可收合的區塊。
-export type SectionId = 'running' | 'lines' | 'executors'
+export type SectionId = 'running' | 'lines' | 'stalledLines' | 'executors'
 // 以子畫面呈現的查閱清單。
 export type SubviewId = 'quota' | 'dispatchHistory' | 'closedLines' | 'workRoots'
 export type BoardListId = SectionId | 'quotaAccounts' | 'closedLines' | 'workRoots'
