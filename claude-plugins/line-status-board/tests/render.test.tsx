@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Board, BoardAttentionItem, BoardRow, CleanupItem, CleanupPlan, SectionState } from '../types'
 import type { Engine, On } from 'claude-code'
-import { DIVIDER_SVG, LIGHT_DIVIDER_SVG, KPI_CAPTION_MIN_COLUMNS, buildBoard } from '../hooks/board/board'
+import { DIVIDER_SVG, FOOTER_STACK_BELOW_COLUMNS, LIGHT_DIVIDER_SVG, KPI_CAPTION_MIN_COLUMNS, buildBoard } from '../hooks/board/board'
 import { BADGE_BG, DISABLED_TEXT, NEUTRAL_BADGE_BG, TONE_BG } from '../hooks/board/common'
 import { buttonTier } from '../hooks/board/buttons'
 import type { ButtonTier } from '../hooks/board/buttons'
@@ -261,27 +261,30 @@ test('R10 R11 section order, default collapse and titles', async ($, on) => {
   mock.store(on)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
+  expect(await keysOf(ui, 'Button')).toEqual(['toggle-executors', 'open-quota', 'toggle-running', 'toggle-lines', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
   for (const title of ['Session 與派工 1 項 ▾', '進行中的工作線 1 條 ▾', '執行者狀態 1 個 ▾', '派工歷史 3 筆 ›', '已結束的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
   for (const id of ['running', 'lines', 'executors']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
   for (const id of ['quotaAccounts', 'endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
   expect(await ui.find({ type: 'Text', text: /^停擺的線/ })).toBe(undefined)
   expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).toBe(undefined)
+  expect((await keysOf(ui, 'Box')).filter(key => String(key).startsWith('section-'))).toEqual(['section-executors', 'section-running', 'section-lines'])
   expect((await ui.findAll({ type: 'Svg' })).filter(x => x.props.alt === '分隔線').length).toBe(3)
   await ui.unmount()
 })
-test('R10c stalled lines get their own collapsible section between the active lines and the executors', async ($, on) => {
+test('R10c stalled lines get their own collapsible section after the active lines', async ($, on) => {
   let stored: unknown
   on('store.get', () => ({ value: stored }))
   on('store.set', ($, e) => { stored = e.value; return { value: undefined } })
   const stalled: Board = { ...snapshot, sections: { ...snapshot.sections, stalledLines: section([{ ...row, name: 'stalled-row' }, { ...row, name: 'stalled-row-2' }]) } }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(stalled) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-stalledLines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
+  expect(await keysOf(ui, 'Button')).toEqual(['toggle-executors', 'open-quota', 'toggle-running', 'toggle-lines', 'toggle-stalledLines', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
   expect(await ui.find({ type: 'Text', text: '停擺的線 2 條 ▾' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Box', key: 'row-stalledLines-0' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: 'stalled-row' })).not.toBe(undefined)
-  expect((await ui.findAll({ type: 'Svg' })).filter(x => x.props.alt === '分隔線').length).toBe(4)
+  const stalledDividers = (await ui.findAll({ type: 'Svg' })).filter(x => x.props.alt === '分隔線')
+  expect(stalledDividers.length).toBe(4)
+  expect([stalledDividers.filter(x => x.props.source === LIGHT_DIVIDER_SVG).length, stalledDividers.filter(x => x.props.source === DIVIDER_SVG).length]).toEqual([3, 1])
   expect(await ui.find({ type: 'Text', text: '已結束的線 1 條 ›' })).not.toBe(undefined)
   await ui.press({ key: 'toggle-stalledLines' })
   expect(stored).toEqual({ stalledLines: true })
@@ -319,7 +322,7 @@ test('R11b empty states say why and what to do next', async ($, on) => {
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(empty) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   for (const text of [
-    '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
+    '目前沒有執行中的 Session 或派工，也沒有最近 24 小時有活動的 Session，較舊的 Session 不列出。開始工作或派工後會列在這裡。',
     '最近 24 小時沒有活動的工作線，較早的線列在「停擺的線」與「已結束的線」。',
     '沒有 Codex 帳號資料，請確認派工帳號已登記。'
   ]) {
@@ -357,7 +360,7 @@ test('R12 R13 dot and number colours', async ($, on) => {
   mock.store(on, expandAll)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['success', 'inactive', 'inactive'])
+  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['inactive', 'success', 'inactive'])
   await openSubview(ui, 'workRoots')
   expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['warning'])
   expect((await ui.findAll({ type: 'Text' })).some(x => x.text === '3' && x.props.color === 'warning')).toBe(true)
@@ -373,7 +376,7 @@ test('R14 R15 dividers and icons', async ($, on) => {
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const svg = await ui.findAll({ type: 'Svg' })
-  expect(svg[0].props.alt).toBe('Session 圖示')
+  expect(svg[0].props.alt).toBe('額度圖示')
   const dividers = svg.filter(x => x.props.alt === '分隔線')
   expect(dividers.length).toBe(3)
   expect(dividers.every(x => x.props.height === 1 && x.props.width === undefined)).toBe(true)
@@ -1104,7 +1107,7 @@ test('R8 unloaded snapshot', async ($, on) => {
 })
 test('R9 current repo and sessions', options, async ($, on) => {
   const state = setup(on)
-  state.sessions = [{ cwd: state.cwd, title: 'Other session' }]
+  state.sessions = [{ cwd: state.cwd, title: 'Other session', lastActivityAt: Date.now() }]
   state.document = { scannedRoots: ['D:\\Work\\Other.wt\\feat'], lines: [], workRoots: [{ Path: 'C:\\Unrelated' }, { Path: 'D:\\Work\\Other' }], quota: [], warnings: [] }
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
@@ -1451,12 +1454,12 @@ test('board-session-scope the panel session is marked and raises no finished toa
   expect(await text()).toContain('Other one')
   expect(await text()).not.toContain('Elsewhere')
   self.isRunning = false
-  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }, { ...self }]
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false, lastActivityAt: Date.now() }, { ...self }]
   await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
   await finish(state, 2)
   expect(toasts).toEqual(['「Other one」已跑完'])
   state.self = null
-  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false, lastActivityAt: Date.now() }]
   await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
   await finish(state, 3)
   expect((await text()).filter(item => item.includes('This one'))).toEqual(['本 Session · This one'])
@@ -1501,7 +1504,7 @@ const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(reso
 test('board-session-scope a session lookup that never answers does not hold back the rest of the board', options, async ($, on) => {
   const state = setup(on)
   state.selfHang = true
-  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false, lastActivityAt: Date.now() }]
   state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
@@ -1519,7 +1522,7 @@ test('board-session-scope a late session lookup adds the panel session after the
   let answer: () => void = () => undefined
   state.selfGate = new Promise<void>(resolve => { answer = resolve })
   state.self = { sessionId: 'local_me', cwd: state.cwd, title: 'This one', isRunning: true, lastActivityAt: Date.now() }
-  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false, lastActivityAt: Date.now() }]
   state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
@@ -1537,7 +1540,7 @@ test('board-session-scope a late session lookup adds the panel session after the
 test('board-session-scope the next refresh shows the panel session from the previous answer while the lookup hangs', options, async ($, on) => {
   const state = setup(on)
   state.self = { sessionId: 'local_me', cwd: state.cwd, title: 'This one', isRunning: true, lastActivityAt: Date.now() }
-  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false }]
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false, lastActivityAt: Date.now() }]
   state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
@@ -1545,7 +1548,7 @@ test('board-session-scope the next refresh shows the panel session from the prev
   const texts = async () => (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
   expect(await texts()).toContain('本 Session · This one')
   state.selfHang = true
-  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other renamed', isRunning: false }]
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other renamed', isRunning: false, lastActivityAt: Date.now() }]
   await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
   await finish(state, 2)
   expect(await texts()).toContain('Other renamed')
@@ -1994,7 +1997,7 @@ test('subviews-2 the overview shows four blocks, the navigation rows and the foo
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
+    expect(await keysOf(ui, 'Button')).toEqual(['toggle-executors', 'open-quota', 'toggle-running', 'toggle-lines', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
     for (const title of ['派工歷史 3 筆 ›', '已結束的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
     for (const key of ['toggle-endedDispatch', 'toggle-closedLines', 'toggle-workRoots']) expect(await ui.find({ type: 'Button', key })).toBe(undefined)
     for (const key of ['row-endedDispatch-0', 'row-closedLines-0', 'row-workRoots-0', 'row-quotaAccounts-0']) expect(await ui.find({ type: 'Box', key })).toBe(undefined)
@@ -2108,7 +2111,7 @@ test('subviews-9 the footer stacks into two rows on a narrow pane', async ($, on
   mock.store(on)
   const feed = boardFeed(on)
   const footerBox = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).find(item => item.props.paddingTop === 'xs' && String(item.text).includes('最後更新') && String(item.text).includes('重新整理'))
-  for (const [columns, direction] of [[KPI_CAPTION_MIN_COLUMNS - 1, 'column'], [KPI_CAPTION_MIN_COLUMNS, 'row'], [40, 'row']] as const) {
+  for (const [columns, direction] of [[40, 'column'], [48, 'column'], [56, 'column'], [FOOTER_STACK_BELOW_COLUMNS - 1, 'column'], [FOOTER_STACK_BELOW_COLUMNS, 'row'], [FOOTER_STACK_BELOW_COLUMNS + 20, 'row']] as const) {
     feed.value = snapshot
     const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: columns }, surface: 'desktop' })
     expect([columns, (await footerBox(ui))?.props.flexDirection]).toEqual([columns, direction])
@@ -2126,5 +2129,65 @@ test('subviews-9 a disabled cleanup button is grey static text', async ($, on) =
     expect(disabled?.props.color).toBe(DISABLED_TEXT)
     expect(disabled?.props.dimColor).toBe(undefined)
     expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).toBe(undefined)
+  })
+})
+
+const ISO_HOUR = 3600000
+const sessionBoard = (sessions: object[], now: Date): Board => buildBoard({ ok: true, value: { scannedRoots: ['C:\\repo'], lines: [], workRoots: [], quota: [], warnings: [] } }, { ok: true, value: sessions }, now)
+test('layout-1 the overview lists the executors before the sessions and keeps the stalled lines last', async ($, on) => {
+  mock.store(on, expandAll)
+  const feed = boardFeed(on)
+  const stalled: Board = { ...withAttention, sections: { ...withAttention.sections, stalledLines: section([{ ...row, name: 'stalled-row' }]) } }
+  await withMountedBoard($, feed, stalled, 'desktop', async ui => {
+    const boxes = (await keysOf(ui, 'Box')).filter(key => key === 'kpi' || key === 'attention' || String(key).startsWith('section-'))
+    expect(boxes).toEqual(['kpi', 'attention', 'section-executors', 'section-running', 'section-lines', 'section-stalledLines'])
+    expect((await keysOf(ui, 'Button')).filter(key => String(key).startsWith('toggle-'))).toEqual(['toggle-executors', 'toggle-running', 'toggle-lines', 'toggle-stalledLines'])
+    const dividers = (await ui.findAll({ type: 'Svg' })).filter(item => item.props.alt === '分隔線')
+    expect([dividers.filter(item => item.props.source === LIGHT_DIVIDER_SVG).length, dividers.filter(item => item.props.source === DIVIDER_SVG).length]).toEqual([3, 1])
+  })
+  await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
+    expect((await keysOf(ui, 'Box')).filter(key => String(key).startsWith('section-'))).toEqual(['section-executors', 'section-running', 'section-lines'])
+    const dividers = (await ui.findAll({ type: 'Svg' })).filter(item => item.props.alt === '分隔線')
+    expect([dividers.filter(item => item.props.source === LIGHT_DIVIDER_SVG).length, dividers.filter(item => item.props.source === DIVIDER_SVG).length]).toEqual([2, 1])
+  })
+})
+test('layout-2 rows get vertical padding smaller than the section padding, in the overview and in the subviews', async ($, on) => {
+  mock.store(on, expandAll)
+  const feed = boardFeed(on)
+  const detailed: Board = { ...snapshot, sections: { ...snapshot.sections, executors: section([{ ...row, name: 'account', detail: [{ text: '第二行', tone: 'normal' }] }]) } }
+  await withMountedBoard($, feed, detailed, 'desktop', async ui => {
+    for (const key of ['row-executors-0', 'row-running-0', 'row-lines-0']) expect([key, (await ui.find({ type: 'Box', key }))?.props.paddingY]).toEqual([key, 'xs'])
+    for (const key of ['section-executors', 'section-running', 'section-lines']) {
+      const box = await ui.find({ type: 'Box', key })
+      expect([key, box?.props.paddingY, box?.props.gap]).toEqual([key, 'sm', 'xs'])
+    }
+    expect((await ui.find({ type: 'Text', text: '第二行' }))?.props.size).toBe('caption')
+    for (const [id, rowGroup] of [['dispatchHistory', 'endedDispatch'], ['closedLines', 'closedLines'], ['workRoots', 'workRoots'], ['quota', 'quotaAccounts']] as const) {
+      await openSubview(ui, id)
+      expect([rowGroup, (await ui.find({ type: 'Box', key: `row-${rowGroup}-0` }))?.props.paddingY]).toEqual([rowGroup, 'xs'])
+      await backToOverview(ui)
+    }
+  })
+})
+test('layout-3 the session block lists running and recent sessions and counts the older ones in the title', async ($, on) => {
+  mock.store(on, expandAll)
+  const feed = boardFeed(on)
+  const now = new Date()
+  const at = (ms: number) => now.getTime() - ms
+  const board = sessionBoard([
+    { sessionId: 'recent', cwd: 'C:\\repo', title: 'recent-one', isRunning: false, lastActivityAt: at(2 * ISO_HOUR) },
+    { sessionId: 'old-running', cwd: 'C:\\repo', title: 'old-running-one', isRunning: true, lastActivityAt: at(30 * ISO_HOUR) },
+    { sessionId: 'old', cwd: 'C:\\repo', title: 'old-idle-one', isRunning: false, lastActivityAt: at(25 * ISO_HOUR) },
+    { sessionId: 'unknown', cwd: 'C:\\repo', title: 'unknown-time-one', isRunning: false }
+  ], now)
+  await withMountedBoard($, feed, board, 'desktop', async ui => {
+    expect(await ui.find({ type: 'Text', text: /^Session 與派工 1 執行中 · 顯示 2 項，共 4 項 ▾$/ })).not.toBe(undefined)
+    for (const name of ['recent-one', 'old-running-one']) expect(await ui.find({ type: 'Text', text: name })).not.toBe(undefined)
+    for (const name of ['old-idle-one', 'unknown-time-one']) expect(await ui.find({ type: 'Text', text: name })).toBe(undefined)
+  })
+  const quiet = sessionBoard([{ sessionId: 'old', cwd: 'C:\\repo', title: 'old-idle-one', isRunning: false, lastActivityAt: at(48 * ISO_HOUR) }], now)
+  await withMountedBoard($, feed, quiet, 'desktop', async ui => {
+    expect(await ui.find({ type: 'Text', text: 'Session 與派工 顯示 0 項，共 1 項 ▾' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: /沒有最近 24 小時有活動的 Session，較舊的 Session 不列出/ })).not.toBe(undefined)
   })
 })

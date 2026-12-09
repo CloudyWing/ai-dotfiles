@@ -61,7 +61,7 @@ let lastWaiting: Set<string> | null = null
 type BoardOptions = { workRoots?: string; scriptPath?: string; notifySessionDone?: boolean }
 
 const EMPTY_TEXT: Record<RowGroupId, string> = {
-  running: '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
+  running: '目前沒有執行中的 Session 或派工，也沒有最近 24 小時有活動的 Session，較舊的 Session 不列出。開始工作或派工後會列在這裡。',
   lines: '最近 24 小時沒有活動的工作線，較早的線列在「停擺的線」與「已結束的線」。',
   stalledLines: '目前沒有停擺的線。',
   executors: '沒有 Codex 帳號資料，請確認派工帳號已登記。',
@@ -616,7 +616,7 @@ export const register: Register = (on, pluginOptions = {}) => {
     const renderRow = (sectionId: RowGroupId, item: BoardRow, index: number) => {
       const iconId: IconId = item.icon ?? SECTION_ICONS[sectionId]
       const target = Svg && iconId === 'sessions' ? sessionOpenTarget(SESSION_OPEN_MODE, item.link) : null
-      return <Box key={`row-${sectionId}-${index}`} flexDirection="row" gap="xs" paddingX="xs" backgroundColor={item.isCurrent ? CURRENT_BG : undefined} hover={{ backgroundColor: HOVER_BG }}>
+      return <Box key={`row-${sectionId}-${index}`} flexDirection="row" gap="xs" paddingX="xs" paddingY="xs" backgroundColor={item.isCurrent ? CURRENT_BG : undefined} hover={{ backgroundColor: HOVER_BG }}>
         <Box flexDirection="row" flexShrink={0} height={1} alignSelf="flex-start" alignItems="center" gap="xs">
           {Svg && <Svg source={iconSvg(iconId)} alt={ICON_ALT[iconId]} width={ICON_SIZE} height={ICON_SIZE} />}
           <Text color={item.dot}>●</Text>
@@ -647,7 +647,7 @@ export const register: Register = (on, pluginOptions = {}) => {
       const isClosed = isCollapsed(sectionState, id)
       const parts = sectionTitleParts(id, counts, isClosed)
       const toggleButton = <Button key={`toggle-${id}`} label={parts.name + parts.suffix} {...TEXT_BUTTON} onPress={() => void toggle($, id)}><Text size="footnote" weight="medium">{parts.name}<Text dimColor>{parts.suffix}</Text></Text></Button>
-      return <Box key={`section-${id}`} flexDirection="column" paddingY="xs">
+      return <Box key={`section-${id}`} flexDirection="column" gap="xs" paddingY="sm">
         {trailing === null ? toggleButton : <Box flexDirection="row" justifyContent="space-between" alignItems="center">{toggleButton}{trailing}</Box>}
         {!isClosed && <Box flexDirection="column" paddingLeft="xs">{content}</Box>}
       </Box>
@@ -818,13 +818,13 @@ export const register: Register = (on, pluginOptions = {}) => {
       return <>
         {renderKpi(board.summary)}
         {board.attention.length > 0 && renderAttentionCard(board.attention)}
+        {renderSection('executors', counts(sections.executors), renderRows('executors', sections.executors), <Button key="open-quota" label="查看額度 ›" {...TEXT_BUTTON} onPress={() => void setView($, 'quota')}><Text size="caption">查看額度 ›</Text></Button>)}
+        {renderLightDivider('divider-executors')}
         {renderSection('running', counts(sections.running), renderRows('running', sections.running))}
         {renderLightDivider('divider-running')}
         {renderSection('lines', counts(sections.lines), renderRows('lines', sections.lines))}
-        {renderLightDivider('divider-lines')}
+        {sections.stalledLines.rows.length > 0 && renderLightDivider('divider-lines')}
         {sections.stalledLines.rows.length > 0 && renderSection('stalledLines', counts(sections.stalledLines), renderRows('stalledLines', sections.stalledLines))}
-        {sections.stalledLines.rows.length > 0 && renderLightDivider('divider-stalledLines')}
-        {renderSection('executors', counts(sections.executors), renderRows('executors', sections.executors), <Button key="open-quota" label="查看額度 ›" {...TEXT_BUTTON} onPress={() => void setView($, 'quota')}><Text size="caption">查看額度 ›</Text></Button>)}
         {renderDivider()}
         {renderNav(board)}
       </>

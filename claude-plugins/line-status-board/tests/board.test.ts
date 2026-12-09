@@ -40,7 +40,7 @@ const build = (document: Document, sessions: Session[] = [], waiting: WaitingEnt
 const session = (id: string, fields: Partial<Session> = {}): Session => ({ sessionId: id, title: `標題 ${id}`, cwd: 'C:\\repo', isRunning: false, lastActivityAt: ago(2 * HOUR), link: `claude://claude.ai/epitaxy/${id}`, ...fields })
 
 test('board section state falls back to the default collapsed set and toggles only the clicked section', () => {
-  expect(SECTION_IDS).toEqual(['running', 'lines', 'stalledLines', 'executors'])
+  expect(SECTION_IDS).toEqual(['executors', 'running', 'lines', 'stalledLines'])
   expect(SECTION_ORDER).toEqual(SECTION_IDS)
   expect(SECTION_DEFAULT_COLLAPSED).toEqual({ running: false, lines: false, stalledLines: false, executors: false })
   expect(SECTION_IDS.filter(id => isCollapsed(null, id))).toEqual([])
@@ -288,7 +288,8 @@ test('P5-f1 f2 icons and divider', () => {
 
 test('P7 phase 4 snapshot includes only validated Session links', () => {
   const link = 'claude://claude.ai/epitaxy/local_123'
-  const sessions = [{ cwd: root, title: 'linked', link }, { cwd: root, title: 'invalid', link: `${link};bad` }, { cwd: root, title: 'missing', sessionId: 'local_123' }]
+  const lastActivityAt = Date.now()
+  const sessions = [{ cwd: root, title: 'linked', link, lastActivityAt }, { cwd: root, title: 'invalid', link: `${link};bad`, lastActivityAt }, { cwd: root, title: 'missing', sessionId: 'local_123', lastActivityAt }]
   const board = buildBoard({ ok: true, value: doc }, { ok: true, value: sessions }, new Date())
   expect(board.sections.running.rows.map(item => [item.name, item.link])).toEqual([['linked', link], ['invalid', null], ['missing', null]])
   for (const item of [...board.sections.executors.rows, ...board.sections.lines.rows, ...board.sections.closedLines.rows, ...board.sections.workRoots.rows]) expect(item.link).toBe(null)
@@ -418,7 +419,7 @@ test('P2-i truncation and limits', () => {
 
 test('P3-f g sessions and work roots', () => {
   const workRoots = [{ Path: root, DirtyCount: 0 }, { Path: linked, DirtyCount: 3, Branch: 'main', MainAhead: 1, MainBehind: 0, Upstream: 'origin', UpstreamAhead: 2 }, { Path: root + '\\null' }, { Path: root + '\\bad', Error: 'error' }]
-  const board = buildBoard({ ok: true, value: { ...doc, workRoots } }, { ok: true, value: [{ cwd: root, name: 'line-one', isRunning: true }, { cwd: root, name: 'other', isRunning: false }] }, new Date('2026-11-05T01:23:10Z'))
+  const board = buildBoard({ ok: true, value: { ...doc, workRoots } }, { ok: true, value: [{ cwd: root, name: 'line-one', isRunning: true }, { cwd: root, name: 'other', isRunning: false, lastActivityAt: Date.parse('2026-11-05T01:20:00Z') }] }, new Date('2026-11-05T01:23:10Z'))
   expect(board.sections.running.rows.map(x => x.dot)).toEqual(['success', 'inactive'])
   expect(board.sections.running.rows.map(x => x.tag)).toEqual(['line-one', ''])
   expect(board.sections.workRoots.rows.map(x => x.dot)).toEqual(['inactive', 'warning', 'inactive', 'error'])
@@ -518,7 +519,8 @@ test('P4-g3 old call', () => {
 
 test('board-session-scope the Session block lists only the current repo and its worktrees', () => {
   const now = new Date('2026-11-05T01:23:10Z')
-  const sessions = [{ cwd: root, title: 'agents' }, { cwd: linked, title: 'agents-tree' }, { cwd: noteRoot + '\\docs', title: 'note' }, { cwd: noteTree, title: 'note-tree' }, { cwd: 'D:\\outside', title: 'outside' }]
+  const lastActivityAt = now.getTime() - 60000
+  const sessions = [{ cwd: root, title: 'agents', lastActivityAt }, { cwd: linked, title: 'agents-tree', lastActivityAt }, { cwd: noteRoot + '\\docs', title: 'note', lastActivityAt }, { cwd: noteTree, title: 'note-tree', lastActivityAt }, { cwd: 'D:\\outside', title: 'outside', lastActivityAt }]
   const board = buildBoard({ ok: true, value: noteDoc }, { ok: true, value: sessions }, now, noteRepo)
   expect(sessionNames(board).sort()).toEqual(['note', 'note-tree'])
   expect(board.scannedRoots).toEqual(noteDoc.scannedRoots)
@@ -534,7 +536,8 @@ test('board-session-scope lines still see running sessions in the other scanned 
 })
 
 test('board-session-scope an unknown current repo falls back to the scanned roots', () => {
-  const sessions = [{ cwd: root, title: 'agents' }, { cwd: noteRoot, title: 'note' }, { cwd: 'D:\\outside', title: 'outside' }]
+  const lastActivityAt = Date.now()
+  const sessions = [{ cwd: root, title: 'agents', lastActivityAt }, { cwd: noteRoot, title: 'note', lastActivityAt }, { cwd: 'D:\\outside', title: 'outside', lastActivityAt }]
   const board = buildBoard({ ok: true, value: noteDoc }, { ok: true, value: sessions }, new Date(), null)
   expect(sessionNames(board).sort()).toEqual(['agents', 'note'])
   expect(sessionScopeRoots(null, noteDoc.scannedRoots)).toEqual(noteDoc.scannedRoots)
@@ -630,4 +633,33 @@ test('subviews-7 the executors section says quota data is pending when no quota 
   expect(pending.sections.quotaAccounts.warning).toBe(QUOTA_PENDING_TEXT)
   expect(held.sections.quotaAccounts.warning).toBe(undefined)
   expect(buildBoard({ ok: true, value: documentOf() }, { ok: true, value: [] }, now).sections.executors.warning).toBe(undefined)
+})
+
+test('layout-3 the Session block lists running, waiting, panel and last-24-hour sessions and counts every other one in the total', () => {
+  const entry = (id: string) => ({ key: 'waiting:' + id + ':c1', sessionId: id, callId: 'c1', kind: 'question' as const, tool: null, at: nowMs - 5000 })
+  const sessions = [
+    session('recent', { title: 'recent', lastActivityAt: ago(23 * HOUR) }),
+    session('edge', { title: 'edge', lastActivityAt: ago(DAY) }),
+    session('older', { title: 'older', lastActivityAt: ago(DAY + 1000) }),
+    session('old-running', { title: 'old-running', isRunning: true, lastActivityAt: ago(5 * DAY) }),
+    session('old-waiting', { title: 'old-waiting', lastActivityAt: ago(5 * DAY) }),
+    session('no-time', { title: 'no-time', lastActivityAt: undefined }),
+    session('bad-time', { title: 'bad-time', lastActivityAt: 'not a time' })
+  ]
+  const board = build(documentOf(), sessions, [entry('old-waiting')])
+  expect(board.sections.running.rows.map(item => item.name)).toEqual(['old-waiting', 'old-running', 'recent', 'edge'])
+  expect([board.sections.running.rows.length, board.sections.running.total]).toEqual([4, 7])
+  const self = session('me', { title: 'me', isRunning: false, lastActivityAt: ago(9 * DAY) })
+  const withSelf = buildBoard({ ok: true, value: documentOf() }, { ok: true, value: sessions }, now, null, new Set<string>(), [], self)
+  expect(withSelf.sections.running.rows.map(item => item.name)).toEqual([SELF_SESSION_LABEL + ' · me', 'old-running', 'recent', 'edge'])
+  expect(withSelf.sections.running.total).toBe(8)
+  const allOld = build(documentOf(), [session('old', { lastActivityAt: ago(3 * DAY) })])
+  expect([allOld.sections.running.rows.length, allOld.sections.running.total]).toEqual([0, 1])
+  expect(sectionTitleParts('running', { shown: 0, total: 1 }, false).suffix).toBe(' 顯示 0 項，共 1 項 ▾')
+})
+test('layout-3 the row limit still caps the listed sessions while the total counts the older ones', () => {
+  const many = Array.from({ length: SESSION_LIMIT + 3 }, (_, index) => session('s' + index, { title: 'many-' + index, lastActivityAt: ago((index + 1) * 1000) }))
+  const old = session('old', { title: 'old-idle', lastActivityAt: ago(4 * DAY) })
+  const board = build(documentOf(), [...many, old])
+  expect([board.sections.running.rows.length, board.sections.running.total]).toEqual([SESSION_LIMIT, SESSION_LIMIT + 4])
 })

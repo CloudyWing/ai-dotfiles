@@ -3,6 +3,8 @@ import { STORE_ID, clip, isRecord, isUnder, toEpochMs } from './common'
 import type { Result } from './common'
 
 export const SESSION_LIMIT = 15
+// 主畫面只列最近這段時間內有活動的閒置 Session。
+export const SESSION_RECENT_MS = 24 * 60 * 60 * 1000
 export const SESSION_LINK_PATTERN = /^claude:\/\/claude\.ai\/epitaxy\/[A-Za-z0-9_-]+$/
 export const SESSION_OPEN_MODE: 'link' | 'process' | 'off' = 'process'
 export function sortSessionsByActivity(sessions: Session[]): Session[] {

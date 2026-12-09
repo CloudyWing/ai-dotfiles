@@ -606,7 +606,7 @@ test('Z2a the running section renders dispatch rows, an empty state and a copy b
     await ui.unmount()
     current = empty
     const blank = await $.ui.mount({ ...PANE, surface })
-    expect(await blank.find({ type: 'Text', text: '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。' })).not.toBe(undefined)
+    expect(await blank.find({ type: 'Text', text: '目前沒有執行中的 Session 或派工，也沒有最近 24 小時有活動的 Session，較舊的 Session 不列出。開始工作或派工後會列在這裡。' })).not.toBe(undefined)
     expect(await blank.find({ type: 'Button', key: 'copy-dispatch' })).toBe(undefined)
     await blank.unmount()
   }

@@ -1,5 +1,5 @@
 import type { Board, BoardRow, BoardSection, BoardSummary, DotTone, IconId, RowGroupId, SectionId, SectionState, SubviewId } from '../../types'
-import { ICON_SIZE, TONE_HEX, clockText, leafName, normalizePath, relativeTime, row } from './common'
+import { ICON_SIZE, TONE_HEX, clockText, displayWidth, leafName, normalizePath, relativeTime, row, toEpochMs } from './common'
 import type { Result } from './common'
 import { buildAttention } from './attention'
 import { dispatchDetailText, dispatchRow, endedView, isOpenState, latestLineRun, lineDispatchBadge, lineHasOpenReview } from './dispatch'
@@ -7,7 +7,7 @@ import { STAGE_LABELS, classifyLines, isLanded, lineStage, lineTone, mapSessionT
 import type { LandedContext, MergedLine } from './lines'
 import { executorRows, executorSummary, quotaAccountRows } from './quota'
 import type { Document } from './script'
-import { SESSION_LIMIT, filterSessions, scopedSessions, sessionDisplayName, sessionLink, sessionTone, sortSessionsByActivity, withSelfSession } from './sessions'
+import { SESSION_LIMIT, SESSION_RECENT_MS, filterSessions, scopedSessions, sessionDisplayName, sessionLink, sessionTone, sortSessionsByActivity, withSelfSession } from './sessions'
 import type { Session } from './sessions'
 import { scopedWaiting, staleWaitingText, waitingDiagnostics, waitingText } from './waiting'
 import type { WaitingEntry } from './waiting'
@@ -37,7 +37,8 @@ export const DIVIDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000"
 // 預設展開的區塊之間的淡分隔線，與區塊群組之間的主分隔線區分層級。
 export const LIGHT_DIVIDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1" viewBox="0 0 1000 1" preserveAspectRatio="none"><rect width="1000" height="1" fill="#80808026"/></svg>'
 export function dividerText(columns: number | undefined): string { return '─'.repeat(Math.min(200, Math.max(10, Math.floor(columns ?? 40)))) }
-export const SECTION_IDS: SectionId[] = ['running', 'lines', 'stalledLines', 'executors']
+// 主畫面區塊由上而下的順序。
+export const SECTION_IDS: SectionId[] = ['executors', 'running', 'lines', 'stalledLines']
 export const SECTION_ORDER: SectionId[] = SECTION_IDS
 export const SECTION_KEY = 'section-state'
 export const SECTION_DEFAULT_COLLAPSED: Record<SectionId, boolean> = { running: false, lines: false, stalledLines: false, executors: false }
@@ -55,8 +56,10 @@ export function subviewCountSuffix(id: SubviewId, count: number | null): string 
 export const ATTENTION_TITLE = '需要你處理'
 // 面板欄數低於此值時，三格摘要條省略說明列（窄版三欄寬度不足）；初值待實機調整。
 export const KPI_CAPTION_MIN_COLUMNS = 36
-// 面板欄數低於此值時，頁尾改為兩列（第一列最後更新，第二列按鈕）。
-export const FOOTER_STACK_BELOW_COLUMNS = KPI_CAPTION_MIN_COLUMNS
+// 頁尾單列所需的欄數：最後更新（含更新中）、三個按鈕的標籤寬度、每顆按鈕的左右內距與邊框、元素之間的間距。
+// 面板欄數低於此值時，頁尾改為兩列（第一列最後更新，第二列按鈕）。以最寬的情況估算，使更新中的切換不改變版面。
+export const FOOTER_BUTTON_CHROME_COLUMNS = 4
+export const FOOTER_STACK_BELOW_COLUMNS = displayWidth('最後更新 00:00:00 更新中…') + ['複製派工診斷', '清理…', '重新整理'].reduce((sum, label) => sum + displayWidth(label) + FOOTER_BUTTON_CHROME_COLUMNS, 0) + 3
 // 各區塊的預設圖示；列自帶 icon 時以列為準。
 export const SECTION_ICONS: Record<RowGroupId, IconId> = { running: 'sessions', lines: 'lines', stalledLines: 'lines', executors: 'quota', quotaAccounts: 'quota', endedDispatch: 'dispatch', closedLines: 'lines', workRoots: 'workRoots' }
 export const QUOTA_PENDING_TEXT = '尚未取得額度資料，稍後自動查詢。'
@@ -143,7 +146,10 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   const others = shown.filter(session => !isSelf(session) && !(session.sessionId && activeIds.has(session.sessionId)))
   const byActivity = sortSessionsByActivity(others)
   const orderedSessions = [...shown.filter(isSelf), ...activeWaiting.map(item => item.session).filter(session => !isSelf(session)), ...byActivity.filter(session => session.isRunning === true), ...byActivity.filter(session => session.isRunning !== true)]
-  const sessionRows = orderedSessions.map(session => ({ ...sessionRow(session), icon: 'sessions' as const }))
+  // 主畫面只列面板自己、等你的、執行中的，以及最近 24 小時有活動的 Session；較舊或無法判定活動時間的閒置 Session 只計入總數。
+  const isListed = (session: Session) => isSelf(session) || (session.sessionId !== undefined && activeIds.has(session.sessionId)) || session.isRunning === true || isRecent(session)
+  const isRecent = (session: Session) => { const at = toEpochMs(session.lastActivityAt); return at !== null && nowMs - at <= SESSION_RECENT_MS }
+  const sessionRows = orderedSessions.filter(isListed).map(session => ({ ...sessionRow(session), icon: 'sessions' as const }))
   function sessionRow(session: Session): BoardRow {
     const tag = mapSessionToLine(session, data) || ''
     const item = session.sessionId ? waitingBySession.get(session.sessionId) : undefined
@@ -154,7 +160,7 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   const openRuns = (dispatch?.runs ?? []).filter(run => isOpenState(run.State))
   const runningSessions = shown.filter(session => session.isRunning === true).length
   const runningDispatches = openRuns.filter(run => run.State === 'running').length
-  const runningSection: BoardSection = { rows: [...sessionRows.slice(0, SESSION_LIMIT), ...openRuns.map(run => ({ ...dispatchRow(run, now), icon: 'dispatch' as const }))], total: sessionRows.length + openRuns.length, errorMessage: sessions.ok ? null : sessions.error, active: runningSessions + runningDispatches }
+  const runningSection: BoardSection = { rows: [...sessionRows.slice(0, SESSION_LIMIT), ...openRuns.map(run => ({ ...dispatchRow(run, now), icon: 'dispatch' as const }))], total: orderedSessions.length + openRuns.length, errorMessage: sessions.ok ? null : sessions.error, active: runningSessions + runningDispatches }
   if (dispatch?.warnings.length) runningSection.warning = dispatch.warnings.join(' / ')
 
   const merged = mergeLines(data.lines, dispatch)
