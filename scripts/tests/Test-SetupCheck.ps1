@@ -804,6 +804,40 @@ try {
         $true
     }
 
+    # 帳號目錄中指向 repo 且目標不存在的檔位連結（codex-profile-orphan）。沒有 Symbolic Link 權限時以 Junction 建立：先建目標目錄，建好連結後刪掉目標目錄。
+    Test-Case 'ORPHAN01-broken-profile-link-is-wrong-target' {
+        $fixture = New-Fixture
+        $brokenTarget = Join-Path $fixture.ConfigRoot 'scripts\codex-profiles\advisor.config.toml'
+        $brokenLink = Join-Path $fixture.AccountHome 'advisor.config.toml'
+        if ($canLink) { $null = New-Item -ItemType SymbolicLink -Path $brokenLink -Target $brokenTarget }
+        else {
+            $null = New-Item -ItemType Directory -Path $brokenTarget
+            $null = New-Item -ItemType Junction -Path $brokenLink -Target $brokenTarget
+            Remove-Item -LiteralPath $brokenTarget -Force
+        }
+        $result = Invoke-CheckRun -Fixture $fixture
+        Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
+        $items = @($result.Items | Where-Object { $_.category -ceq 'codex-profile-orphan' })
+        Assert-True ($items.Count -eq 1) ('應只有 1 筆 codex-profile-orphan，實際 ' + $items.Count)
+        Assert-True ($items[0].status -ceq 'wrong-target' -and $items[0].path.EndsWith('advisor.config.toml', [StringComparison]::OrdinalIgnoreCase)) ('項目：' + $items[0].status + ' ' + $items[0].path)
+        Assert-OthersOk -Fixture $fixture -Items $result.Items -Except @('codex-profile-orphan|\advisor.config.toml')
+        Assert-True ($result.Run.ExitCode -eq 1) ("結束碼應為 1，實際 $($result.Run.ExitCode)")
+        Assert-True ($null -ne (Get-Item -LiteralPath $brokenLink -Force -ErrorAction SilentlyContinue)) '-Check 不得刪除斷鍊連結'
+        $true
+    }
+    Test-Case 'ORPHAN02-no-broken-link-is-ok-per-account' {
+        $fixture = New-Fixture
+        $result = Invoke-CheckRun -Fixture $fixture
+        $items = @($result.Items | Where-Object { $_.category -ceq 'codex-profile-orphan' })
+        Assert-True ($items.Count -eq 1 -and $items[0].status -ceq 'ok') '一個帳號沒有斷鍊時應有一筆 ok'
+        Assert-True ($items[0].path -ceq $fixture.AccountHome) '路徑應為帳號目錄'
+        $true
+    }
+    Test-Case 'ORPHAN03-setup-check-never-removes' {
+        $checkText = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts\lib\setup-check.ps1'))
+        Assert-True ($checkText -cnotmatch 'Remove-Item') 'setup-check.ps1 不得含 Remove-Item'
+        $true
+    }
 }
 catch {
     $failed++

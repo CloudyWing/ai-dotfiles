@@ -755,6 +755,22 @@ foreach ($account in $machineAccounts) {
     if (-not (Test-Path -LiteralPath $accountConfigPath -PathType Leaf)) {
         Write-Warning ('  帳號 ' + $account.name + ' 缺少 ' + $accountConfigPath + '。請以 scripts\New-CodexDispatchAccount.ps1 -Name ' + $account.name + ' 補齊，說明見 README.md「Codex 派工環境」。')
     }
+    # 帳號目錄中指向 repo 且目標已不存在的檔位連結（退役檔位的殘留）直接刪除；產生檔與登錄表不一致時不刪除。
+    if ($profileSpecs.Count -gt 0 -and $profileGeneratedStale) {
+        Write-Host '  產生檔與登錄表不一致，本次不刪除斷鍊檔位連結。'
+    }
+    elseif ($profileSpecs.Count -gt 0) {
+        foreach ($brokenResult in @(Remove-CodexProfileBrokenLink -Directory $account.codex_home -RepoRoot $configRoot -WhatIf:$WhatIfPreference)) {
+            switch ($brokenResult.action) {
+                'removed' { Write-Host ('  🧹 已刪除指向不存在目標的檔位連結 ' + $brokenResult.path + '（原目標 ' + $brokenResult.target + '）') -ForegroundColor Magenta }
+                'would-remove' { Write-Host ('  將刪除指向不存在目標的檔位連結 ' + $brokenResult.path + '（原目標 ' + $brokenResult.target + '）') }
+                default {
+                    Write-Warning ('  ' + $brokenResult.path + ' 刪除失敗：' + $brokenResult.error)
+                    $profileBlockedCount++
+                }
+            }
+        }
+    }
     if ($profileSpecs.Count -eq 0 -or $profileGeneratedStale) { continue }
     $linkResults = @(New-CodexProfileAccountLink -AccountHome $account.codex_home -ProfileDirectory $profileGeneratedDirectory -Spec $profileSpecs -WhatIf:$WhatIfPreference)
     foreach ($linkResult in $linkResults) {

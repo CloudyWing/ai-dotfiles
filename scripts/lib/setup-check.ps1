@@ -2,7 +2,7 @@
 # Setup-AIGlobalConfig.ps1 -Check 的比對與輸出：只讀取現況並與預期比對，不建立、不修改、不刪除任何東西。
 # 由 Setup 在 -Check 時以 dot-source 載入，預期狀態（連結清單、掃描範圍、hooksPath 等）由 Setup 的同一份變數傳入。
 # 本檔使用 Setup 已定義的 Get-BrokenConfigLink、Get-ClaudePluginSpec，
-# 已載入的檔位設定檔模組函式（Read-CodexProfileSpec、Sync-CodexProfileGeneratedFile、Get-CodexProfileAccountState、Read-CodexAccountConfiguration 等），
+# 已載入的檔位設定檔模組函式（Read-CodexProfileSpec、Sync-CodexProfileGeneratedFile、Get-CodexProfileAccountState、Get-CodexProfileBrokenLink、Read-CodexAccountConfiguration 等），
 # 以及 lib\claude-user-config.ps1 的唯讀函式（Invoke-ClaudeCli、Get-ClaudeList、Get-ClaudeProperty、Read-ClaudeSettingsFile、Get-ClaudeSettingsPlan、
 # Get-ClaudeRequiredOfficialPlugin），lib\agy-settings.ps1 的 Test-AgyPermissionSettings 與 Setup 定義的 Get-AgyLegacyConfigLink，
 # 以及 entry\10-path.ps1 的唯讀函式（Get-EntryUserEnvironmentKey、Get-EntryUserPathValue、Get-EntryPathState）。不呼叫任何寫入函式。
@@ -32,6 +32,7 @@ $script:SetupCheckCategoryLabel = [ordered]@{
     'codex-machine'         = 'Codex 派工帳號登記'
     'codex-profile-generated' = 'Codex 檔位產生檔'
     'codex-profile-link'    = 'Codex 檔位設定檔連結'
+    'codex-profile-orphan'  = 'Codex 帳號目錄的斷鍊檔位連結'
     'codex-mcp-command'     = 'Codex 帳號的 MCP 指令'
     'agy-cli'               = 'Antigravity（agy）安裝'
     'agy-permissions'       = 'Antigravity 全域權限設定'
@@ -409,6 +410,14 @@ function Get-SetupCheckCodexItem {
                     $items.Add((New-SetupCheckItem -Category 'codex-profile-link' -Path $path -Expected $state.expected_target -Actual $actual -Status 'wrong-target' -Detail ('帳號 ' + $account.name + '；狀態 ' + $state.state)))
                 }
             }
+        }
+        # 帳號目錄中指向 repo 且目標已不存在的檔位連結（退役檔位的殘留）：產生檔與登錄表一致時重跑 Setup 會刪除，不一致時 Setup 不刪除。
+        $brokenLinks = @(Get-CodexProfileBrokenLink -Directory $account.codex_home -RepoRoot $configRoot)
+        if ($brokenLinks.Count -eq 0) {
+            $items.Add((New-SetupCheckItem -Category 'codex-profile-orphan' -Path $account.codex_home -Expected '沒有指向不存在目標的檔位連結' -Actual '無' -Status 'ok' -Detail ('帳號 ' + $account.name)))
+        }
+        foreach ($brokenLink in $brokenLinks) {
+            $items.Add((New-SetupCheckItem -Category 'codex-profile-orphan' -Path $brokenLink.path -Expected '連結已移除或目標存在' -Actual $brokenLink.target -Status 'wrong-target' -Detail ('帳號 ' + $account.name + '；指向 repo 但目標不存在；產生檔與登錄表一致時重跑 Setup 會刪除')))
         }
         # 登錄表宣告 mcpServers 而省略 command 的伺服器：指令由帳號目錄 config.toml 提供（enabled = false），缺少時該檔位載入失敗。
         foreach ($spec in $specs) {

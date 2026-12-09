@@ -839,6 +839,84 @@ try {
         Assert-True (Test-Path -LiteralPath (Join-Path $directory 'default.config.toml')) '不得刪除'
     }
 
+    # ---------- 帳號目錄的斷鍊檔位連結（退役檔位的殘留） ----------
+    # 沒有 Symbolic Link 權限時，連結以 Junction 建立：先建立目標目錄，建好連結後刪掉目標目錄，使連結指向不存在的路徑。
+    function New-BrokenTestLink {
+        param([string]$Path, [string]$Target)
+        if ($canSymlink) { $null = New-Item -ItemType SymbolicLink -Path $Path -Target $Target; return }
+        $null = New-Item -ItemType Directory -Path $Target
+        $null = New-Item -ItemType Junction -Path $Path -Target $Target
+        Remove-Item -LiteralPath $Target -Force
+    }
+    function New-ValidTestLink {
+        param([string]$Path, [string]$Target)
+        if ($canSymlink) {
+            Write-TestUtf8 -Path $Target -Text 'x'
+            $null = New-Item -ItemType SymbolicLink -Path $Path -Target $Target
+            return
+        }
+        $null = New-Item -ItemType Directory -Path $Target
+        $null = New-Item -ItemType Junction -Path $Path -Target $Target
+    }
+    function New-BrokenLinkEnvironment {
+        param([string]$Name)
+        $root = New-TestDirectory -Name $Name
+        $repo = Join-Path $root 'repo'
+        $generated = Join-Path $repo 'scripts\codex-profiles'
+        $account = Join-Path $root 'account'
+        $outside = Join-Path $root 'outside'
+        $backup = Join-Path $root 'repo-backup'
+        foreach ($directory in @($generated, $account, $outside, $backup)) { $null = New-Item -ItemType Directory -Path $directory -Force }
+        New-BrokenTestLink -Path (Join-Path $account 'advisor.config.toml') -Target (Join-Path $generated 'advisor.config.toml')
+        New-ValidTestLink -Path (Join-Path $account 'review.config.toml') -Target (Join-Path $generated 'review.config.toml')
+        New-BrokenTestLink -Path (Join-Path $account 'outside.config.toml') -Target (Join-Path $outside 'x.config.toml')
+        New-BrokenTestLink -Path (Join-Path $account 'backup.config.toml') -Target (Join-Path $backup 'x.config.toml')
+        Write-TestUtf8 -Path (Join-Path $account 'config.toml') -Text 'model = "x"'
+        Write-TestUtf8 -Path (Join-Path $account 'regular.config.toml') -Text 'x'
+        return [pscustomobject]@{ Root = $root; Repo = $repo; Generated = $generated; Account = $account }
+    }
+    Test-Case 'BROKEN-LIST 只列出指向 repo 內且目標不存在的連結（指向 repo 外、目標存在、一般檔案、前綴邊界相近的路徑都不列入）' {
+        $e = New-BrokenLinkEnvironment -Name 'broken-list'
+        $found = @(Get-CodexProfileBrokenLink -Directory $e.Account -RepoRoot $e.Repo)
+        Assert-Equal 1 $found.Count
+        Assert-Equal (Join-Path $e.Account 'advisor.config.toml') $found[0].path
+        Assert-Equal (Join-Path $e.Generated 'advisor.config.toml') $found[0].target
+    }
+    Test-Case 'BROKEN-LIST-EMPTY 目錄不存在或沒有連結時回傳空陣列' {
+        $e = New-BrokenLinkEnvironment -Name 'broken-empty'
+        Assert-Equal 0 @(Get-CodexProfileBrokenLink -Directory (Join-Path $e.Root 'no-such') -RepoRoot $e.Repo).Count
+        $plain = New-TestDirectory -Name 'broken-plain'
+        Write-TestUtf8 -Path (Join-Path $plain 'a.config.toml') -Text 'x'
+        Assert-Equal 0 @(Get-CodexProfileBrokenLink -Directory $plain -RepoRoot $e.Repo).Count
+    }
+    Test-Case 'BROKEN-REMOVE 刪除斷鍊連結，同目錄的 config.toml、目標存在的連結、一般檔案與其他斷鍊連結不變' {
+        $e = New-BrokenLinkEnvironment -Name 'broken-remove'
+        $configSha = Get-FileSha -Path (Join-Path $e.Account 'config.toml')
+        $regularSha = Get-FileSha -Path (Join-Path $e.Account 'regular.config.toml')
+        $results = @(Remove-CodexProfileBrokenLink -Directory $e.Account -RepoRoot $e.Repo)
+        Assert-Equal 1 $results.Count
+        Assert-Equal 'removed' $results[0].action
+        Assert-True ($null -eq (Get-Item -LiteralPath (Join-Path $e.Account 'advisor.config.toml') -Force -ErrorAction SilentlyContinue)) '斷鍊連結應已刪除'
+        Assert-Equal $configSha (Get-FileSha -Path (Join-Path $e.Account 'config.toml'))
+        Assert-Equal $regularSha (Get-FileSha -Path (Join-Path $e.Account 'regular.config.toml'))
+        foreach ($name in @('review.config.toml', 'outside.config.toml', 'backup.config.toml')) {
+            Assert-True ($null -ne (Get-Item -LiteralPath (Join-Path $e.Account $name) -Force -ErrorAction SilentlyContinue)) ($name + ' 不得被刪除')
+        }
+        Assert-Equal 0 @(Get-CodexProfileBrokenLink -Directory $e.Account -RepoRoot $e.Repo).Count
+    }
+    Test-Case 'BROKEN-REMOVE-WHATIF -WhatIf 只回報 would-remove，不刪除' {
+        $e = New-BrokenLinkEnvironment -Name 'broken-whatif'
+        $results = @(Remove-CodexProfileBrokenLink -Directory $e.Account -RepoRoot $e.Repo -WhatIf)
+        Assert-Equal 'would-remove' $results[0].action
+        Assert-True ($null -ne (Get-Item -LiteralPath (Join-Path $e.Account 'advisor.config.toml') -Force -ErrorAction SilentlyContinue)) 'WhatIf 不得刪除'
+    }
+    Test-Case 'BROKEN-NOT-RESIDUE 斷鍊連結刪除後，Get-CodexProfileResidue 不再列出它' {
+        $e = New-BrokenLinkEnvironment -Name 'broken-residue'
+        Assert-Equal @((Join-Path $e.Account 'advisor.config.toml')) @(Get-CodexProfileResidue -Directory $e.Account -RetiredName @('advisor'))
+        $null = Remove-CodexProfileBrokenLink -Directory $e.Account -RepoRoot $e.Repo
+        Assert-Equal 0 @(Get-CodexProfileResidue -Directory $e.Account -RetiredName @('advisor')).Count
+    }
+
     # ---------- 派工前比對（函式層） ----------
     Test-Case 'CONSIST-MATCH 帳號檔位檔是指向產生檔的連結（以替身表示連結正確）且內容相同：無 finding；CRLF 與 LF 視為相同' {
         $e = New-LinkEnvironment -Name 'consist-ok'

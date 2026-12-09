@@ -396,6 +396,57 @@ function Get-CodexProfileResidue {
     return @($found)
 }
 
+function Get-CodexProfileBrokenLink {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][string]$RepoRoot
+    )
+
+    # 唯讀。目錄第一層 *.config.toml 中，指向 repo 內且目標已不存在的連結（退役檔位的殘留）。
+    # 一般檔案、目標存在的連結與指向 repo 外的連結不列入；repo 邊界以路徑分隔符判定，.ai-agents-backup 不算 .ai-agents 的子路徑。
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return @() }
+    $rootPrefix = $RepoRoot.TrimEnd('\')
+    $rootPrefixWithSeparator = $rootPrefix + [System.IO.Path]::DirectorySeparatorChar
+    $found = foreach ($item in @(Get-ChildItem -LiteralPath $Directory -Filter '*.config.toml' -Force -ErrorAction SilentlyContinue)) {
+        if (-not ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
+        $targetText = (@(if ($item.Target) { $item.Target } else { $item.LinkTarget }) -join '')
+        if ([string]::IsNullOrWhiteSpace($targetText)) { continue }
+        $resolved = if ([System.IO.Path]::IsPathRooted($targetText)) { $targetText } else { Join-Path $Directory $targetText }
+        $resolved = [System.IO.Path]::GetFullPath($resolved)
+        $isWithinRepo = [System.String]::Equals($resolved, $rootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $resolved.StartsWith($rootPrefixWithSeparator, [System.StringComparison]::OrdinalIgnoreCase)
+        if (-not $isWithinRepo) { continue }
+        if (Test-Path -LiteralPath $resolved) { continue }
+        [pscustomobject]@{ path = $item.FullName; target = $resolved }
+    }
+    return @($found)
+}
+
+function Remove-CodexProfileBrokenLink {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][string]$RepoRoot
+    )
+
+    # 刪除 Get-CodexProfileBrokenLink 列出的連結，只移除連結本身。action：removed、would-remove、remove-failed。
+    $results = foreach ($broken in @(Get-CodexProfileBrokenLink -Directory $Directory -RepoRoot $RepoRoot)) {
+        $action = 'removed'
+        $errorText = $null
+        if (-not $PSCmdlet.ShouldProcess($broken.path, '刪除指向不存在目標的檔位連結')) { $action = 'would-remove' }
+        else {
+            try { Remove-Item -LiteralPath $broken.path -Force -ErrorAction Stop }
+            catch {
+                $action = 'remove-failed'
+                $errorText = $_.Exception.Message
+            }
+        }
+        [pscustomobject]@{ path = $broken.path; target = $broken.target; action = $action; error = $errorText }
+    }
+    return @($results)
+}
+
 function Test-CodexProfileConsistency {
     [CmdletBinding()]
     param(

@@ -59,7 +59,7 @@ Setup 完成下列項目，重跑只補缺少的部分。
 - 安裝並啟用本 repo 的 plugin（hook 與狀態看板）與必裝的官方外掛 `microsoft-docs`。
 - 把 `templates/claude-settings.shared.json` 的共用項目加進 `~/.claude/settings.json`，不覆寫既有值。授權（`permissions`）與個人偏好不在範本內，由你自行設定。
 - 設定本 repo 的 Git Hook 與機器層 Git 排除清單。
-- 替已登記的 Codex 派工帳號建立檔位設定檔的連結。
+- 替已登記的 Codex 派工帳號建立檔位設定檔的連結，並刪除指向已移除檔位的失效連結。
 - 把 `~/.ai-agents/bin` 加入使用者 PATH，讓 `wing-ai` 可在任意目錄執行。
 - 已安裝 agy 時，建立 agy 全域規則的連結。
 
@@ -77,7 +77,7 @@ Setup 完成下列項目，重跑只補缺少的部分。
 ~\.ai-agents\scripts\Setup-AIGlobalConfig.ps1 -Check
 ```
 
-檢查範圍是前置軟體、各工具的連結、plugin 與必裝的官方外掛、`settings.json` 的共用項目、Git Hook 設定、派工帳號的檔位設定檔連結，以及 agy 的安裝與權限設定。agy 屬選用，未安裝時只列一則備註，不影響結束碼。MCP 登記由 `Register-McpServer.ps1 -Check` 檢查。Claude Code 與 agy 的登入狀態、Codex CLI 不在檢查範圍。
+檢查範圍是前置軟體、各工具的連結、plugin 與必裝的官方外掛、`settings.json` 的共用項目、Git Hook 設定、使用者 PATH 是否含入口命令的目錄、派工帳號的檔位設定檔連結與其中失效的連結，以及 agy 的安裝與權限設定。agy 屬選用，未安裝時只列一則備註，不影響結束碼。MCP 登記由 `Register-McpServer.ps1 -Check` 檢查。Claude Code 與 agy 的登入狀態、Codex CLI 不在檢查範圍。
 
 ### 選裝的官方外掛
 
