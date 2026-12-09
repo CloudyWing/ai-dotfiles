@@ -6,13 +6,16 @@
 .DESCRIPTION
 腳本不拉 repo、不下載、不安裝、不啟動服務；這些伺服器的安裝與啟動依 README 手動完成。不需要系統管理員身分。
 
--McpLab     把範本 templates\claude-mcp-servers.json 的 11 個伺服器登記到 Claude Code 使用者層，名稱不變，已存在者不覆寫。
--InfraLab   把 infra-lab 登記到 Claude Code 使用者層。首次登記需要 -InfraLabDistro 與 -InfraLabWslRepo，值取自在 WSL 內執行 task mcp:config 印出的命令；登記後存於 ~\.claude.json，重跑不必再提供。
--Playwright 把 Playwright MCP（cmd /c npx -y @playwright/mcp@latest，與 Codex test 檔位相同）登記到 Claude Code 使用者層，名稱 playwright，已存在者不覆寫。
+-McpLab     把範本 templates\claude-mcp-servers.json 的 11 個伺服器登記到 Claude Code 使用者層，名稱不變，已存在者預設不覆寫。主機預設 127.0.0.1，可用 -McpLabHost 指定，埠號依範本。
+-McpLabHost mcp-lab 的主機名稱或 IPv4 位址（只接受英數、連字號與句點分隔的標籤）。只能與 -McpLab，或沒有指定項目的 -Check 一起使用；-Check 時省略則取已登記的主機。
+-Replace    已登記但內容與預期不同的項目改用預期內容：先把 ~\.claude.json 備份到 -BackupRoot，再以 claude mcp remove 移除舊登記並重新登記。不能與 -Check 一起使用。
+            取代失敗時訊息含備份檔路徑；舊登記已移除而新登記失敗時以結束碼 1 回報。沒有 -Replace 時已存在而不同的項目維持保留，只回報。
+-InfraLab   把 infra-lab 登記到 Claude Code 使用者層（已存在而不同時，加 -Replace 取代）。首次登記需要 -InfraLabDistro 與 -InfraLabWslRepo，值取自在 WSL 內執行 task mcp:config 印出的命令；登記後存於 ~\.claude.json，重跑不必再提供。
+-Playwright 把 Playwright MCP（cmd /c npx -y @playwright/mcp@latest，與 Codex test 檔位相同）登記到 Claude Code 使用者層，名稱 playwright，已存在者預設不覆寫。
             以環境變數 PLAYWRIGHT_MCP_OUTPUT_DIR 設定輸出目錄，預設為 %LOCALAPPDATA%\ai-agents\playwright-mcp（這台電腦的所有專案共用），可用 -PlaywrightOutputDir 指定（相對路徑會先轉成絕對路徑）。
             預設值與目前的工作目錄、repo 或連結的 worktree 無關，從任何位置執行結果相同。只有未指定 -PlaywrightOutputDir 時才需要 %LOCALAPPDATA%，未設定時不登記並回報，改以 -PlaywrightOutputDir 指定即可登記。腳本不安裝 Node.js、Chrome 或 Playwright 瀏覽器。
 -FlaUI      把 FlaUI.Mcp 執行檔路徑寫入 Codex 桌面版設定檔（~\.codex\config.toml）的 [mcp_servers.flaui-mcp] 的 command，並同步更新 .local\machine.json 的 codex_accounts 登記的每個派工帳號的 config.toml；
-            同一個路徑也登記到 Claude Code 使用者層（名稱 flaui-mcp，已存在者不覆寫）。Claude 端的登記只在執行檔存在且路徑為絕對路徑時進行，不受 Codex 桌面版設定檔是否存在影響。
+            同一個路徑也登記到 Claude Code 使用者層（名稱 flaui-mcp，已存在者預設不覆寫）。Claude 端的登記只在執行檔存在且路徑為絕對路徑時進行，不受 Codex 桌面版設定檔是否存在影響。
             同一個路徑另外寫入 -MachineConfigPath 指定的 machine.json 的 mcp_commands.flaui-mcp，供 agy 的 test 派工取得 FlaUI.Mcp 的執行檔（agy 入口只讀這個位置，不讀 Claude 或 Codex 的設定）。
             只新增或更新這個鍵，其餘內容（含 codex_accounts 與鍵的順序）不變；值已相同時不寫入；machine.json 不存在時建立只含 schema 與 mcp_commands 的檔案；schema 不是 ai-agents.machine.v1、mcp_commands 不是物件或檔案不是合法 JSON 時不寫入並回報。
             與 Claude 端相同，只依執行檔存在且路徑為絕對路徑進行，不受 Codex 桌面版設定檔是否存在影響；執行檔或路徑無效的問題由桌面版步驟計一次，不重複計數。
@@ -31,6 +34,9 @@
 
 .EXAMPLE
 Register-McpServer.ps1 -McpLab
+
+.EXAMPLE
+Register-McpServer.ps1 -McpLab -McpLabHost 192.168.1.20 -Replace
 
 .EXAMPLE
 Register-McpServer.ps1 -InfraLab -InfraLabDistro Ubuntu -InfraLabWslRepo /opt/infra-lab
@@ -57,6 +63,8 @@ param(
     [string]$CodexConfigPath = (Join-Path $env:USERPROFILE '.codex\config.toml'),
     [string]$MachineConfigPath,
     [string]$BackupRoot,
+    [string]$McpLabHost,
+    [switch]$Replace,
     [switch]$Check
 )
 
@@ -80,9 +88,10 @@ if ($Playwright) { $targets += 'playwright' }
 if ($targets.Count -eq 0) {
     if (-not $Check) {
         Write-Host @'
-用法：Register-McpServer.ps1 [-McpLab] [-InfraLab] [-FlaUI] [-Playwright] [-Check] [-WhatIf]
+用法：Register-McpServer.ps1 [-McpLab [-McpLabHost <主機>]] [-InfraLab] [-FlaUI] [-Playwright] [-Replace] [-Check] [-WhatIf]
 
-  -McpLab      登記 mcp-lab 的 11 個伺服器到 Claude Code 使用者層
+  -McpLab      登記 mcp-lab 的 11 個伺服器到 Claude Code 使用者層（主機預設 127.0.0.1，可用 -McpLabHost 指定，埠號依範本）
+  -Replace     已登記但與預期不同的項目改用預期內容（先備份 ~\.claude.json）；不能與 -Check 一起使用
   -InfraLab    登記 infra-lab 到 Claude Code 使用者層（首次需要 -InfraLabDistro 與 -InfraLabWslRepo）
   -FlaUI       把 FlaUI.Mcp 的執行檔路徑寫入 Codex 桌面版設定檔與各派工帳號的設定檔，登記到 Claude Code 使用者層，並寫入 machine.json 的 mcp_commands.flaui-mcp 供 agy 使用（預設 %LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe，可用 -FlaUIPath 指定）
   -Playwright  登記 Playwright MCP 到 Claude Code 使用者層（輸出目錄預設為 %LOCALAPPDATA%\ai-agents\playwright-mcp，可用 -PlaywrightOutputDir 指定）
@@ -98,6 +107,20 @@ if ($targets.Count -eq 0) {
 
 if (($InfraLabDistro -or $InfraLabWslRepo) -and $targets -notcontains 'infra-lab') {
     Write-Error '-InfraLabDistro 與 -InfraLabWslRepo 只用於 infra-lab，請一併指定 -InfraLab。' -ErrorAction Continue
+    exit 1
+}
+if ($PSBoundParameters.ContainsKey('McpLabHost')) {
+    if ($targets -notcontains 'mcp-lab') {
+        Write-Error '-McpLabHost 只用於 mcp-lab，請一併指定 -McpLab（或不指定項目只做 -Check）。' -ErrorAction Continue
+        exit 1
+    }
+    if (-not (Test-ClaudeMcpHostName -HostName $McpLabHost)) {
+        Write-Error '-McpLabHost 不是有效的主機名稱或 IPv4 位址（只接受英數、連字號與句點分隔的標籤，總長不超過 253）。' -ErrorAction Continue
+        exit 1
+    }
+}
+if ($Replace -and $Check) {
+    Write-Error '-Replace 不能與 -Check 一起使用；-Check 是唯讀檢查。' -ErrorAction Continue
     exit 1
 }
 if ($PSBoundParameters.ContainsKey('FlaUIPath') -and $targets -notcontains 'flaui') {
@@ -143,11 +166,11 @@ if ($PSBoundParameters.ContainsKey('PlaywrightOutputDir')) { $PlaywrightOutputDi
 
 if ($Check) {
     $checkExitCode = Invoke-McpRegistrationCheck -Target $targets -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcpPath -CodexConfigPath $CodexConfigPath -FlaUIPath $FlaUIPath -InfraLabDistro $InfraLabDistro -InfraLabWslRepo $InfraLabWslRepo -MachineConfigPath $MachineConfigPath `
-        -PlaywrightOutputDir $PlaywrightOutputDir
+        -PlaywrightOutputDir $PlaywrightOutputDir -McpLabHost $McpLabHost
     exit $checkExitCode
 }
 
 $registration = Invoke-McpRegistration -Target $targets -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcpPath -CodexConfigPath $CodexConfigPath -FlaUIPath $FlaUIPath `
-    -BackupRoot $BackupRoot -InfraLabDistro $InfraLabDistro -InfraLabWslRepo $InfraLabWslRepo -MachineConfigPath $MachineConfigPath -PlaywrightOutputDir $PlaywrightOutputDir -WhatIf:$WhatIfPreference
+    -BackupRoot $BackupRoot -InfraLabDistro $InfraLabDistro -InfraLabWslRepo $InfraLabWslRepo -MachineConfigPath $MachineConfigPath -PlaywrightOutputDir $PlaywrightOutputDir -McpLabHost $McpLabHost -Replace:$Replace -WhatIf:$WhatIfPreference
 if ($registration.Problems -gt 0) { exit 1 }
 exit 0

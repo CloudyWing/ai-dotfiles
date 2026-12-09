@@ -2,8 +2,8 @@
 # Claude Code 使用者層設定模組：MCP 登記範本與計畫（含不經範本的固定形狀 stdio 登記計畫）、官方外掛安裝、settings.json 合併、前置軟體與連接埠探測。
 # 由 Setup-AIGlobalConfig.ps1 與 Register-McpServer.ps1 在版本判斷之後以 dot-source 載入，只定義函式，不在載入時執行任何動作。
 # Claude CLI 的呼叫函式（Invoke-ClaudeCli、Get-ClaudeList、Get-ClaudeProperty）定義在本檔；測試以同名函式替身取代。
-# 寫入邊界：MCP 登記只經 Claude CLI 的 mcp add 子命令；使用者層登記檔只做唯讀讀取，且一律以 -AsHashTable 剖析（該檔含僅大小寫不同的鍵）。
-# 檔案寫入只發生在 Invoke-ClaudeSettingsApply（備份、manifest.txt、暫存檔與取代 settings.json），以及 Register-McpServer.ps1 的 Codex 設定檔寫入；
+# 寫入邊界：MCP 登記只經 Claude CLI 的 mcp add 子命令，以及只在 -Replace 下執行的 mcp remove 子命令；使用者層登記檔只做唯讀讀取與備份，且一律以 -AsHashTable 剖析（該檔含僅大小寫不同的鍵）。
+# 檔案寫入只發生在 Invoke-ClaudeSettingsApply（備份、manifest.txt、暫存檔與取代 settings.json）、Invoke-ClaudeMcpRegister 在 -Replace 前的使用者層登記檔備份，以及 Register-McpServer.ps1 的 Codex 設定檔寫入；
 # 兩者共用本檔的受保護寫入（Resolve-ConfigWriteTarget、Save-ConfigFileBackup、Write-ConfigFileGuarded）：連結解析到實際目標、備份取自讀到的位元組、取代前確認原檔未被改動。
 
 function Invoke-ClaudeCli {
@@ -191,6 +191,57 @@ function Test-ClaudeMcpInfraLabValue {
     return $true
 }
 
+function Test-ClaudeMcpHostName {
+    [CmdletBinding()]
+    param([AllowNull()][AllowEmptyString()][string]$HostName)
+
+    # 白名單理由同 Test-ClaudeMcpInfraLabValue：主機名稱會進入 claude 的命令列，claude 可能是 .cmd 外殼。
+    # 只接受英數、連字號與以句點分隔的標籤（含 IPv4 位址），每個標籤不超過 63 字元、不以連字號開頭或結尾，總長不超過 253。結尾以 \z 判定。
+    if ([string]::IsNullOrEmpty($HostName)) { return $false }
+    return ($HostName -cmatch '^(?=.{1,253}\z)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\z')
+}
+
+function ConvertTo-ClaudeMcpHttpUrl {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$TemplateUrl,
+        [Parameter(Mandatory)][string]$HostName
+    )
+
+    # 範本網址的格式由 Read-ClaudeMcpTemplate 鎖定為 http://127.0.0.1:<埠號>/mcp，只換掉主機。
+    return $TemplateUrl.Replace('http://127.0.0.1:', ('http://' + $HostName + ':'))
+}
+
+function Get-ClaudeMcpRegisteredHttpHost {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Template,
+        [AllowNull()]$Existing
+    )
+
+    # 範本中已登記的 http 伺服器若網址都符合 http://<主機>:<範本埠號>/mcp 且主機一致，回傳該主機；
+    # 沒有任何已登記者、任一筆格式或埠號不符、主機未通過 Test-ClaudeMcpHostName 或主機不一致時回傳 $null。
+    if ($null -eq $Existing -or $Existing -isnot [System.Collections.IDictionary]) { return $null }
+    $hosts = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($server in @($Template | Where-Object { $_.Type -eq 'http' })) {
+        if (-not $Existing.Contains($server.Name)) { continue }
+        $entryUrl = Get-ClaudeMcpEntryValue $Existing[$server.Name] 'url'
+        if ($entryUrl -isnot [string]) { return $null }
+        $match = [regex]::Match($entryUrl, '^http://(?<host>[^/:]+):(?<port>\d{2,5})/mcp\z')
+        if (-not $match.Success) { return $null }
+        $templatePort = [regex]::Match($server.Url, ':(?<port>\d{2,5})/mcp\z').Groups['port'].Value
+        if ($match.Groups['port'].Value -cne $templatePort) { return $null }
+        $registeredHost = $match.Groups['host'].Value
+        if (-not (Test-ClaudeMcpHostName -HostName $registeredHost)) { return $null }
+        $hosts.Add($registeredHost)
+    }
+    if ($hosts.Count -eq 0) { return $null }
+    foreach ($candidate in $hosts) {
+        if ($candidate -ine $hosts[0]) { return $null }
+    }
+    return $hosts[0]
+}
+
 function Get-ClaudeMcpEntryValue {
     # 取使用者層登記項目的欄位值；項目不是物件或欄位不存在時回傳 $null。
     # 以 `,` 包一層再回傳，避免管線把單元素陣列展開成單一值、把 [] 展開成 $null，使型別檢查看到的是檔案裡的原始型別。
@@ -218,36 +269,47 @@ function Get-ClaudeMcpPlan {
         [Parameter(Mandatory)][object[]]$Template,
         [AllowNull()]$Existing,
         [AllowNull()][AllowEmptyString()][string]$Distro,
-        [AllowNull()][AllowEmptyString()][string]$WslRepo
+        [AllowNull()][AllowEmptyString()][string]$WslRepo,
+        # http 伺服器的主機（預設 127.0.0.1），網址由範本的埠號與此主機組成。
+        [string]$HttpHost = '127.0.0.1'
     )
 
+    if (-not (Test-ClaudeMcpHostName -HostName $HttpHost)) { throw "HttpHost 未通過主機名稱驗證：$HttpHost" }
     $plan = New-Object 'System.Collections.Generic.List[object]'
     foreach ($server in $Template) {
         $name = $server.Name
         $differing = New-Object 'System.Collections.Generic.List[string]'
         $action = 'unchanged'
         $arguments = $null
+        # ReplaceArguments：可組出新登記內容時等於 add 的引數（-Replace 取代既有登記用），否則 $null。
+        $replaceArguments = $null
+        $expectedUrl = $null
         $exists = ($null -ne $Existing) -and ($Existing -is [System.Collections.IDictionary]) -and $Existing.Contains($name)
 
         if ($server.Type -eq 'http') {
+            $expectedUrl = ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $server.Url -HostName $HttpHost
+            $replaceArguments = @('mcp', 'add', '--transport', 'http', '--scope', 'user', $name, $expectedUrl)
             if (-not $exists) {
                 $action = 'add'
-                $arguments = @('mcp', 'add', '--transport', 'http', '--scope', 'user', $name, $server.Url)
+                $arguments = $replaceArguments
             }
             else {
                 $entry = $Existing[$name]
                 $entryType = Get-ClaudeMcpEntryValue $entry 'type'
                 $entryUrl = Get-ClaudeMcpEntryValue $entry 'url'
                 if ($entryType -isnot [string] -or $entryType -cne 'http') { $differing.Add('type') }
-                if ($entryUrl -isnot [string] -or $entryUrl -ne $server.Url) { $differing.Add('url') }
+                if ($entryUrl -isnot [string] -or $entryUrl -ne $expectedUrl) { $differing.Add('url') }
             }
         }
         else {
             $valuesValid = Test-ClaudeMcpInfraLabValue -Distro $Distro -WslRepo $WslRepo
+            if ($valuesValid) {
+                $replaceArguments = @('mcp', 'add', '--transport', 'stdio', '--scope', 'user', $name, '--', $server.Command) + @(Get-ClaudeMcpStdioArguments -Server $server -Distro $Distro -WslRepo $WslRepo)
+            }
             if (-not $exists) {
                 if ($valuesValid) {
                     $action = 'add'
-                    $arguments = @('mcp', 'add', '--transport', 'stdio', '--scope', 'user', $name, '--', $server.Command) + @(Get-ClaudeMcpStdioArguments -Server $server -Distro $Distro -WslRepo $WslRepo)
+                    $arguments = $replaceArguments
                 }
                 else { $action = 'needs-values' }
             }
@@ -278,10 +340,12 @@ function Get-ClaudeMcpPlan {
 
         if ($action -eq 'unchanged' -and $differing.Count -gt 0) { $action = 'differs' }
         $plan.Add([pscustomobject]@{
-                Name           = $name
-                Action         = $action
-                DifferingField = $differing.ToArray()
-                Arguments      = $arguments
+                Name             = $name
+                Action           = $action
+                DifferingField   = $differing.ToArray()
+                Arguments        = $arguments
+                ReplaceArguments = $replaceArguments
+                ExpectedUrl      = $expectedUrl
             })
     }
     return $plan.ToArray()
@@ -318,20 +382,26 @@ function Get-ClaudeFixedStdioMcpPlan {
     $action = 'unchanged'
     $arguments = $null
 
-    if (-not $exists) {
-        $pathsValid = $true
-        foreach ($pathValue in @($Definition.PathValues)) {
-            if (-not (Test-ClaudeMcpLocalPath -Path $pathValue)) { $pathsValid = $false }
+    # ReplaceArguments：路徑全部通過驗證時等於 add 的引數（-Replace 取代既有登記用），否則 $null。
+    $pathsValid = $true
+    foreach ($pathValue in @($Definition.PathValues)) {
+        if (-not (Test-ClaudeMcpLocalPath -Path $pathValue)) { $pathsValid = $false }
+    }
+    $replaceArguments = $null
+    if ($pathsValid) {
+        # -e 之後緊接 --transport：伺服器名稱不得直接接在 --env 之後。
+        $replaceArguments = @('mcp', 'add')
+        if ($null -ne $Definition.Env) {
+            foreach ($key in $Definition.Env.Keys) { $replaceArguments += @('-e', ('{0}={1}' -f $key, $Definition.Env[$key])) }
         }
+        $replaceArguments += @('--transport', 'stdio', '--scope', 'user', $name, '--', $Definition.Command)
+        $replaceArguments += @($Definition.Args)
+    }
+
+    if (-not $exists) {
         if ($pathsValid) {
             $action = 'add'
-            # -e 之後緊接 --transport：伺服器名稱不得直接接在 --env 之後。
-            $arguments = @('mcp', 'add')
-            if ($null -ne $Definition.Env) {
-                foreach ($key in $Definition.Env.Keys) { $arguments += @('-e', ('{0}={1}' -f $key, $Definition.Env[$key])) }
-            }
-            $arguments += @('--transport', 'stdio', '--scope', 'user', $name, '--', $Definition.Command)
-            $arguments += @($Definition.Args)
+            $arguments = $replaceArguments
         }
         else { $action = 'invalid-path' }
     }
@@ -376,10 +446,12 @@ function Get-ClaudeFixedStdioMcpPlan {
         if ($differing.Count -gt 0) { $action = 'differs' }
     }
     return [pscustomobject]@{
-        Name           = $name
-        Action         = $action
-        DifferingField = $differing.ToArray()
-        Arguments      = $arguments
+        Name             = $name
+        Action           = $action
+        DifferingField   = $differing.ToArray()
+        Arguments        = $arguments
+        ReplaceArguments = $replaceArguments
+        ExpectedUrl      = $null
     }
 }
 
@@ -393,7 +465,10 @@ function Get-ClaudeMcpPlanMessage {
 
     if ($Item.Action -eq 'differs') {
         $fields = @($Item.DifferingField) -join '、'
-        return "$($Item.Name) 的 $fields 與範本不同，保留現有登記；要改用範本時，先執行 claude mcp remove $($Item.Name) --scope user 再重新執行登記腳本"
+        $message = "$($Item.Name) 的 $fields 與預期不同，保留現有登記；要改用預期內容時加上 -Replace 重新執行"
+        $expectedUrl = Get-ClaudeProperty -Object $Item -Name 'ExpectedUrl'
+        if (-not [string]::IsNullOrEmpty([string]$expectedUrl)) { $message += "（預期網址：$expectedUrl）" }
+        return $message
     }
     if ($Item.Action -eq 'needs-values') {
         return "$($Item.Name) 尚未登記，且缺少或未通過驗證的 -InfraLabDistro、-InfraLabWslRepo；值取自在 WSL 內執行 task mcp:config 時印出的命令，補上兩個參數後重新執行登記腳本"
@@ -402,11 +477,56 @@ function Get-ClaudeMcpPlanMessage {
 }
 
 function Invoke-ClaudeMcpRegister {
+    # -Replace 且項目為 differs 時取代既有登記：第一次取代前把使用者層登記檔（UserMcpPath）讀到的位元組備份到 BackupRoot，
+    # 接著 claude mcp remove，成功後才 add。remove 失敗回傳 failed（不 add）；add 失敗回傳 replace-failed（舊登記已移除，訊息含備份檔路徑）。
+    # 項目沒有 ReplaceArguments（缺少或未通過驗證的值）時回傳 needs-values，不備份、不 remove。
     [CmdletBinding(SupportsShouldProcess)]
-    param([Parameter(Mandatory)][object[]]$Plan)
+    param(
+        [Parameter(Mandatory)][object[]]$Plan,
+        [switch]$Replace,
+        [string]$BackupRoot,
+        [string]$UserMcpPath
+    )
 
     $results = New-Object 'System.Collections.Generic.List[object]'
+    $backupContext = New-ConfigBackupContext
+    $backupPath = $null
     foreach ($item in $Plan) {
+        if ($Replace -and $item.Action -eq 'differs') {
+            $replaceArguments = Get-ClaudeProperty -Object $item -Name 'ReplaceArguments'
+            if ($null -eq $replaceArguments) {
+                $results.Add([pscustomobject]@{ Name = $item.Name; Status = 'needs-values'; Message = "$($item.Name) 與預期不同，但缺少或未通過驗證的值，無法取代；補上有效的值後重新執行" })
+                continue
+            }
+            if (-not $PSCmdlet.ShouldProcess($item.Name, '取代 MCP 登記（使用者層）')) {
+                $results.Add([pscustomobject]@{ Name = $item.Name; Status = 'whatif'; Message = '預演，未執行' })
+                continue
+            }
+            try {
+                if ($null -eq $backupPath) {
+                    if ([string]::IsNullOrEmpty($BackupRoot) -or [string]::IsNullOrEmpty($UserMcpPath)) { throw '取代登記需要 BackupRoot 與 UserMcpPath，未備份，未取代。' }
+                    $originalBytes = [IO.File]::ReadAllBytes($UserMcpPath)
+                    $backupPath = Save-ConfigFileBackup -Context $backupContext -BackupRoot $BackupRoot -RelativePath 'claude\.claude.json' -Bytes $originalBytes -SourcePath $UserMcpPath -Operation 'mcp-replace'
+                }
+                $removed = Invoke-ClaudeCli -Arguments @('mcp', 'remove', $item.Name, '--scope', 'user')
+                if ($null -eq $removed) { throw '找不到 claude 命令。' }
+                if ($removed.ExitCode -ne 0) { throw ("移除舊登記失敗，結束碼 {0}：{1}" -f $removed.ExitCode, $removed.Output.Trim()) }
+            }
+            catch {
+                $results.Add([pscustomobject]@{ Name = $item.Name; Status = 'failed'; Message = $_.Exception.Message })
+                continue
+            }
+            try {
+                $added = Invoke-ClaudeCli -Arguments $replaceArguments
+                if ($null -eq $added) { throw '找不到 claude 命令。' }
+                if ($added.ExitCode -ne 0) { throw ("結束碼 {0}：{1}" -f $added.ExitCode, $added.Output.Trim()) }
+                $results.Add([pscustomobject]@{ Name = $item.Name; Status = 'replaced'; Message = '' })
+            }
+            catch {
+                $results.Add([pscustomobject]@{ Name = $item.Name; Status = 'replace-failed'; Message = ("舊登記已移除，新登記失敗；備份檔：{0}；原因：{1}" -f $backupPath, $_.Exception.Message) })
+            }
+            continue
+        }
         if ($item.Action -ne 'add') {
             $results.Add([pscustomobject]@{ Name = $item.Name; Status = $item.Action; Message = (Get-ClaudeMcpPlanMessage -Item $item) })
             continue
@@ -853,11 +973,12 @@ function Get-WslStatus {
 }
 
 function Get-TcpPortOpenMap {
-    # 同時對 127.0.0.1 的多個連接埠發起連線，再一次等待；不送任何請求內容。回傳 連接埠 → 是否可連線 的 hashtable。
+    # 同時對指定主機（預設 127.0.0.1）的多個連接埠發起連線，再一次等待；不送任何請求內容。回傳 連接埠 → 是否可連線 的 hashtable。
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][int[]]$Port,
-        [int]$TimeoutMs = 500
+        [int]$TimeoutMs = 500,
+        [string]$HostName = '127.0.0.1'
     )
 
     $clients = @{}
@@ -867,7 +988,7 @@ function Get-TcpPortOpenMap {
         foreach ($item in $Port) {
             $client = New-Object System.Net.Sockets.TcpClient
             $clients[$item] = $client
-            $tasks[$item] = $client.ConnectAsync('127.0.0.1', $item)
+            $tasks[$item] = $client.ConnectAsync($HostName, $item)
         }
         # 連線被拒的埠會使 WaitAll 擲出 AggregateException；各埠的結果在下方逐一以 Task.Status 判定，這裡的例外不需處理。
         try { [void][System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($tasks.Values), $TimeoutMs) }
@@ -994,7 +1115,12 @@ function Invoke-ClaudeMcpStep {
         [AllowNull()][AllowEmptyString()][string]$InfraLabDistro,
         [AllowNull()][AllowEmptyString()][string]$InfraLabWslRepo,
         # 只處理指定的群組：mcp-lab（範本中 type 為 http 的 11 個伺服器）與 infra-lab（stdio 的 infra-lab）；省略時處理範本全部。
-        [ValidateSet('mcp-lab', 'infra-lab')][string[]]$Group = @()
+        [ValidateSet('mcp-lab', 'infra-lab')][string[]]$Group = @(),
+        # mcp-lab（http 伺服器）的主機，預設 127.0.0.1。
+        [string]$HttpHost = '127.0.0.1',
+        # 已登記但與預期不同的項目改用預期內容（先備份到 BackupRoot）。
+        [switch]$Replace,
+        [string]$BackupRoot
     )
 
     if ($null -eq (Get-Command -Name 'claude' -CommandType Application -ErrorAction SilentlyContinue)) { throw '找不到 claude CLI，略過 MCP 登記。' }
@@ -1004,12 +1130,14 @@ function Invoke-ClaudeMcpStep {
     }
     $registered = Get-ClaudeUserMcpServer -Path $UserMcpPath
     if ($null -ne $registered.Error) { throw ("使用者層登記檔無法讀取（原因：{0}），略過 MCP 登記。" -f $registered.Error) }
-    $plan = @(Get-ClaudeMcpPlan -Template $template -Existing $registered.Servers -Distro $InfraLabDistro -WslRepo $InfraLabWslRepo)
-    $results = @(Invoke-ClaudeMcpRegister -Plan $plan -WhatIf:$WhatIfPreference)
+    $plan = @(Get-ClaudeMcpPlan -Template $template -Existing $registered.Servers -Distro $InfraLabDistro -WslRepo $InfraLabWslRepo -HttpHost $HttpHost)
+    $results = @(Invoke-ClaudeMcpRegister -Plan $plan -Replace:$Replace -BackupRoot $BackupRoot -UserMcpPath $UserMcpPath -WhatIf:$WhatIfPreference)
     foreach ($result in $results) {
         switch ($result.Status) {
             'added' { Write-Host ("  ✅  MCP 登記：{0}" -f $result.Name) -ForegroundColor DarkGreen }
             'whatif' { Write-Host ("  MCP 登記（預演，未執行）：{0}" -f $result.Name) }
+            'replaced' { Write-Host ("  ✅  MCP 登記已取代為預期內容：{0}" -f $result.Name) -ForegroundColor DarkGreen }
+            'replace-failed' { Write-Warning ("MCP 登記取代失敗：{0}：{1}" -f $result.Name, $result.Message) }
             'failed' { Write-Warning ("MCP 登記失敗：{0}：{1}" -f $result.Name, $result.Message) }
             'differs' { Write-Warning $result.Message }
             'needs-values' { Write-Warning $result.Message }

@@ -394,7 +394,7 @@ try {
         $existing['mcp-reader'] = [ordered]@{ type = 'http'; url = 'http://127.0.0.1:19999/mcp'; headers = [ordered]@{ Authorization = 'secret-placeholder' } }
         $differsResult = @(Invoke-ClaudeMcpRegister -Plan @(Get-ClaudeMcpPlan -Template $template -Existing $existing)) | Where-Object { $_.Name -eq 'mcp-reader' }
         @($results | Where-Object { $_.Status -eq 'failed' }).Count -eq 11 -and $needs.Status -eq 'needs-values' -and $needs.Message -match '-InfraLabDistro' -and
-        $differsResult.Status -eq 'differs' -and $differsResult.Message -match 'claude mcp remove mcp-reader --scope user' -and $differsResult.Message -notmatch '19999|secret-placeholder'
+        $differsResult.Status -eq 'differs' -and $differsResult.Message -match 'mcp-reader 的 url 與預期不同' -and $differsResult.Message -match '-Replace' -and $differsResult.Message -match '預期網址：http://127\.0\.0\.1:9840/mcp' -and $differsResult.Message -notmatch '19999|secret-placeholder'
     }
 
     # ---- 官方外掛 ----
@@ -950,7 +950,7 @@ try {
         $differs = Invoke-Captured { Invoke-ClaudeMcpStep -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -InfraLabDistro $infraLabDistro -InfraLabWslRepo $infraLabRepo }
         $emptyMcp = New-UserMcpFile -Exclude ($template | ForEach-Object { $_.Name })
         $whatIf = Invoke-Captured { Invoke-ClaudeMcpStep -McpTemplatePath $mcpTemplatePath -UserMcpPath $emptyMcp -InfraLabDistro $infraLabDistro -InfraLabWslRepo $infraLabRepo -WhatIf }
-        $null -eq $differs.Error -and (($differs.Warnings -join "`n") -match 'claude mcp remove mcp-reader --scope user') -and (($differs.Warnings -join "`n") -notmatch '19999') -and
+        $null -eq $differs.Error -and (($differs.Warnings -join "`n") -match 'mcp-reader 的 url 與預期不同.*-Replace') -and (($differs.Warnings -join "`n") -notmatch '19999') -and
         $null -eq $whatIf.Error -and $script:CliCalls.Count -eq 0 -and @($whatIf.Result | Where-Object { $_.Status -eq 'whatif' }).Count -eq 12
     }
     Test-Case 'ST09 MCP 步驟：登記檔無法讀取、範本無效或找不到 claude 時擲出例外且零次呼叫；登記檔不存在時全部登記' {
@@ -1160,12 +1160,14 @@ try {
         $removeLines = @($libText -split "`r?`n" | Where-Object { $_ -match 'Remove-Item|\.Delete\(|\[IO\.File\]::Delete' })
         $removeLines.Count -eq 1 -and $removeLines[0].Contains('$temporaryPath')
     }
-    Test-Case 'G05 .claude.json 字串只出現在 Get-ClaudeUserMcpServer 與檔頭註解' {
+    Test-Case 'G05 .claude.json 字串只出現在 Get-ClaudeUserMcpServer、檔頭註解，以及 Invoke-ClaudeMcpRegister 的備份相對路徑' {
         $reader = Get-FunctionRange -Name 'Get-ClaudeUserMcpServer'
+        $register = Get-FunctionRange -Name 'Invoke-ClaudeMcpRegister'
         $hits = @($tokens | Where-Object { $_.Kind -ne 'Comment' -and $_.Text -match '\.claude\.json' })
-        $outside = @($hits | Where-Object { $_.Extent.StartOffset -lt $reader.StartOffset -or $_.Extent.EndOffset -gt $reader.EndOffset })
+        $outside = @($hits | Where-Object { ($_.Extent.StartOffset -lt $reader.StartOffset -or $_.Extent.EndOffset -gt $reader.EndOffset) -and ($_.Extent.StartOffset -lt $register.StartOffset -or $_.Extent.EndOffset -gt $register.EndOffset) })
+        $inRegister = @($hits | Where-Object { $_.Extent.StartOffset -ge $register.StartOffset -and $_.Extent.EndOffset -le $register.EndOffset })
         Assert-True ($hits.Count -gt 0) '沒有找到 .claude.json 的引用，檢查失效'
-        $outside.Count -eq 0
+        $outside.Count -eq 0 -and $inRegister.Count -eq 1 -and $inRegister[0].Text -ceq "'claude\.claude.json'"
     }
     Test-Case 'G06 取代檔案使用建在實際目標旁的暫存檔與覆寫式 Move；settings.json 的寫入經過連結解析與取代前比對' {
         $guard = (Get-FunctionRange -Name 'Write-ConfigFileGuarded').Text
@@ -1368,6 +1370,138 @@ try {
         $flauiArray = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = [ordered]@{ type = @('stdio'); command = @($flauiExecutable); args = @(); env = [ordered]@{} } }
         $flauiEmptyArgs = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = [ordered]@{ type = 'stdio'; command = $flauiExecutable; args = @(); env = [ordered]@{} } }
         $bad.Count -eq 0 -and $flauiArray.Action -ceq 'differs' -and (@($flauiArray.DifferingField) -join ',') -ceq 'type,command' -and $flauiEmptyArgs.Action -ceq 'unchanged'
+    }
+    # ---- 主機驗證、網址代入、主機推斷與 -Replace（需求 #6） ----
+    Test-Case 'H01 Test-ClaudeMcpHostName：接受 127.0.0.1、lab.example.local、host-1；拒絕空白、分號、冒號、結尾連字號、空字串與過長名稱' {
+        $good = @('127.0.0.1', 'lab.example.local', 'host-1', 'A', 'a1.b2')
+        $bad = @('a b', 'x;y', '::1', 'host:9800', '-host', 'host-', 'a..b', '', $null, "host`n", 'a_b', ('a' * 64), (('a' * 60 + '.') * 5 + 'a'))
+        @($good | Where-Object { -not (Test-ClaudeMcpHostName -HostName $_) }).Count -eq 0 -and @($bad | Where-Object { Test-ClaudeMcpHostName -HostName $_ }).Count -eq 0
+    }
+    Test-Case 'H02 ConvertTo-ClaudeMcpHttpUrl：只換主機，埠號與路徑不變' {
+        (ConvertTo-ClaudeMcpHttpUrl -TemplateUrl 'http://127.0.0.1:9800/mcp' -HostName '10.0.0.5') -ceq 'http://10.0.0.5:9800/mcp'
+    }
+    Test-Case 'H03 Get-ClaudeMcpRegisteredHttpHost：11 筆同主機回傳該主機；沒有登記、主機不一致、埠號不符、格式不符回傳 null' {
+        $labTemplate = @($template | Where-Object { $_.Type -eq 'http' })
+        $same = @{}
+        foreach ($server in $labTemplate) { $same[$server.Name] = [ordered]@{ type = 'http'; url = (ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $server.Url -HostName 'lab.example.local') } }
+        $mixed = @{} + $same
+        $mixed[$labTemplate[0].Name] = [ordered]@{ type = 'http'; url = (ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $labTemplate[0].Url -HostName '10.0.0.5') }
+        $wrongPort = @{} + $same
+        $wrongPort[$labTemplate[1].Name] = [ordered]@{ type = 'http'; url = 'http://lab.example.local:1/mcp' }
+        $badShape = @{} + $same
+        $badShape[$labTemplate[2].Name] = [ordered]@{ type = 'http'; url = 'https://lab.example.local:9802/mcp' }
+        $badHost = @{ ($labTemplate[0].Name) = [ordered]@{ type = 'http'; url = 'http://a;b:9800/mcp' } }
+        $partial = @{ ($labTemplate[0].Name) = [ordered]@{ type = 'http'; url = (ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $labTemplate[0].Url -HostName 'one.example') } }
+        (Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing $same) -ceq 'lab.example.local' -and
+        $null -eq (Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing @{}) -and
+        $null -eq (Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing $mixed) -and
+        $null -eq (Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing $wrongPort) -and
+        $null -eq (Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing $badShape) -and
+        $null -eq (Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing $badHost) -and
+        (Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing $partial) -ceq 'one.example'
+    }
+    Test-Case 'H04 Get-ClaudeMcpPlan -HttpHost：add 與 ReplaceArguments 使用代入後的網址，預設為 127.0.0.1；已登記的網址以代入後的網址比對；非法主機擲出例外' {
+        $server = @($template | Where-Object { $_.Name -ceq 'mcp-reader' })
+        $added = @(Get-ClaudeMcpPlan -Template $server -Existing @{} -HttpHost '10.0.0.5')[0]
+        $default = @(Get-ClaudeMcpPlan -Template $server -Existing @{})[0]
+        $matches = @(Get-ClaudeMcpPlan -Template $server -Existing @{ 'mcp-reader' = [ordered]@{ type = 'http'; url = 'http://10.0.0.5:9840/mcp' } } -HttpHost '10.0.0.5')[0]
+        $differs = @(Get-ClaudeMcpPlan -Template $server -Existing @{ 'mcp-reader' = [ordered]@{ type = 'http'; url = 'http://127.0.0.1:9840/mcp' } } -HttpHost '10.0.0.5')[0]
+        $added.Action -ceq 'add' -and $added.Arguments[-1] -ceq 'http://10.0.0.5:9840/mcp' -and $added.ReplaceArguments[-1] -ceq 'http://10.0.0.5:9840/mcp' -and
+        $default.Arguments[-1] -ceq 'http://127.0.0.1:9840/mcp' -and $matches.Action -ceq 'unchanged' -and $differs.Action -ceq 'differs' -and
+        $differs.ReplaceArguments[-1] -ceq 'http://10.0.0.5:9840/mcp' -and $differs.ExpectedUrl -ceq 'http://10.0.0.5:9840/mcp' -and
+        (Test-Throws { Get-ClaudeMcpPlan -Template $server -Existing @{} -HttpHost 'a b' })
+    }
+    Test-Case 'H05 ReplaceArguments：infra-lab 值通過驗證時等於 add 引數、否則 null；固定形狀 stdio 路徑有效時有值、無效時 null' {
+        $infra = @($template | Where-Object { $_.Name -ceq 'infra-lab' })
+        $existing = @{ 'infra-lab' = [ordered]@{ type = 'stdio'; command = 'wsl.exe'; args = @('-d', 'Old', '-e', 'bash', '/old/scripts/mcp.sh'); env = [ordered]@{} } }
+        $valid = @(Get-ClaudeMcpPlan -Template $infra -Existing $existing -Distro $infraLabDistro -WslRepo $infraLabRepo)[0]
+        $noValues = @(Get-ClaudeMcpPlan -Template $infra -Existing $existing -Distro '' -WslRepo '')[0]
+        $definition = [pscustomobject]@{ Name = 'fixed-x'; Command = 'C:\tools\x.exe'; Args = @(); Env = $null; CommandMatch = 'path'; PathValues = @('C:\tools\x.exe') }
+        $badDefinition = [pscustomobject]@{ Name = 'fixed-x'; Command = 'C:\to"ols\x.exe'; Args = @(); Env = $null; CommandMatch = 'path'; PathValues = @('C:\to"ols\x.exe') }
+        $fixedDiffers = Get-ClaudeFixedStdioMcpPlan -Definition $definition -Existing @{ 'fixed-x' = [ordered]@{ type = 'stdio'; command = 'C:\other.exe'; args = @(); env = [ordered]@{} } }
+        $fixedBad = Get-ClaudeFixedStdioMcpPlan -Definition $badDefinition -Existing @{ 'fixed-x' = [ordered]@{ type = 'stdio'; command = 'C:\other.exe'; args = @(); env = [ordered]@{} } }
+        $valid.Action -ceq 'differs' -and $valid.ReplaceArguments[-1] -ceq ($infraLabRepo + '/scripts/mcp.sh') -and $null -eq $noValues.ReplaceArguments -and
+        $fixedDiffers.Action -ceq 'differs' -and $fixedDiffers.ReplaceArguments -contains 'fixed-x' -and $null -eq $fixedBad.ReplaceArguments
+    }
+    Test-Case 'H06 differs 訊息：含欄位與 -Replace、http 附預期網址，不含現有值，不再提 claude mcp remove' {
+        $server = @($template | Where-Object { $_.Name -ceq 'mcp-reader' })
+        $item = @(Get-ClaudeMcpPlan -Template $server -Existing @{ 'mcp-reader' = [ordered]@{ type = 'http'; url = 'http://secret-host:1234/mcp' } } -HttpHost '10.0.0.5')[0]
+        $message = Get-ClaudeMcpPlanMessage -Item $item
+        $message -match 'mcp-reader 的 url 與預期不同' -and $message -match '-Replace' -and $message -match '預期網址：http://10\.0\.0\.5:9840/mcp' -and $message -notmatch 'secret-host|1234|claude mcp remove'
+    }
+    Test-Case 'H07 -Replace 成功：先備份 .claude.json，再 remove 後 add（順序固定），結果為 replaced；備份位元組等於執行前' {
+        Reset-Stubs
+        $userMcp = New-UserMcpFile
+        $before = [IO.File]::ReadAllBytes($userMcp)
+        $server = @($template | Where-Object { $_.Name -ceq 'mcp-reader' })
+        $plan = @(Get-ClaudeMcpPlan -Template $server -Existing (Get-ClaudeUserMcpServer -Path $userMcp).Servers -HttpHost '10.0.0.5')
+        $backupRoot = Join-Path (New-TestDirectory) 'backups'
+        $results = @(Invoke-ClaudeMcpRegister -Plan $plan -Replace -BackupRoot $backupRoot -UserMcpPath $userMcp)
+        $backupFile = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Filter '.claude.json')
+        $results.Count -eq 1 -and $results[0].Status -ceq 'replaced' -and $script:CliCalls.Count -eq 2 -and
+        (Join-Arguments $script:CliCalls[0]) -ceq (Join-Arguments @('mcp', 'remove', 'mcp-reader', '--scope', 'user')) -and
+        $script:CliCalls[1][-1] -ceq 'http://10.0.0.5:9840/mcp' -and $script:CliCalls[1][1] -ceq 'add' -and
+        $backupFile.Count -eq 1 -and (Get-TestHash $backupFile[0].FullName) -ceq (Get-FileHash -InputStream ([IO.MemoryStream]::new($before)) -Algorithm SHA256).Hash -and
+        (Get-TestHash $userMcp) -ceq (Get-FileHash -InputStream ([IO.MemoryStream]::new($before)) -Algorithm SHA256).Hash
+    }
+    Test-Case 'H08 -Replace 的 remove 失敗：Status 為 failed，沒有 add 紀錄' {
+        Reset-Stubs
+        $userMcp = New-UserMcpFile
+        $server = @($template | Where-Object { $_.Name -ceq 'mcp-reader' })
+        $plan = @(Get-ClaudeMcpPlan -Template $server -Existing (Get-ClaudeUserMcpServer -Path $userMcp).Servers -HttpHost '10.0.0.5')
+        $script:CliHandler = { param($Arguments) if ($Arguments[1] -ceq 'remove') { [pscustomobject]@{ ExitCode = 1; Output = 'remove boom' } } else { [pscustomobject]@{ ExitCode = 0; Output = '' } } }
+        $results = @(Invoke-ClaudeMcpRegister -Plan $plan -Replace -BackupRoot (Join-Path (New-TestDirectory) 'backups') -UserMcpPath $userMcp)
+        $results[0].Status -ceq 'failed' -and $results[0].Message -match 'remove boom' -and $script:CliCalls.Count -eq 1 -and $script:CliCalls[0][1] -ceq 'remove'
+    }
+    Test-Case 'H09 -Replace 的 add 失敗：Status 為 replace-failed，訊息含備份檔路徑與「舊登記已移除，新登記失敗」' {
+        Reset-Stubs
+        $userMcp = New-UserMcpFile
+        $server = @($template | Where-Object { $_.Name -ceq 'mcp-reader' })
+        $plan = @(Get-ClaudeMcpPlan -Template $server -Existing (Get-ClaudeUserMcpServer -Path $userMcp).Servers -HttpHost '10.0.0.5')
+        $script:CliHandler = { param($Arguments) if ($Arguments[1] -ceq 'add') { [pscustomobject]@{ ExitCode = 1; Output = 'add boom' } } else { [pscustomobject]@{ ExitCode = 0; Output = '' } } }
+        $backupRoot = Join-Path (New-TestDirectory) 'backups'
+        $results = @(Invoke-ClaudeMcpRegister -Plan $plan -Replace -BackupRoot $backupRoot -UserMcpPath $userMcp)
+        $backupFile = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Filter '.claude.json')
+        $results[0].Status -ceq 'replace-failed' -and $results[0].Message -match '舊登記已移除，新登記失敗' -and $backupFile.Count -eq 1 -and $results[0].Message.Contains($backupFile[0].FullName) -and $results[0].Message -match 'add boom'
+    }
+    Test-Case 'H10 不帶 -Replace：differs 不呼叫 remove 與 add；-Replace 而缺少有效值（needs-values）時不備份、不 remove；-WhatIf 零次呼叫零備份' {
+        Reset-Stubs
+        $userMcp = New-UserMcpFile
+        $server = @($template | Where-Object { $_.Name -ceq 'mcp-reader' })
+        $plan = @(Get-ClaudeMcpPlan -Template $server -Existing (Get-ClaudeUserMcpServer -Path $userMcp).Servers -HttpHost '10.0.0.5')
+        $plain = @(Invoke-ClaudeMcpRegister -Plan $plan)
+        $callsPlain = $script:CliCalls.Count
+        $infra = @($template | Where-Object { $_.Name -ceq 'infra-lab' })
+        $infraPlan = @(Get-ClaudeMcpPlan -Template $infra -Existing @{ 'infra-lab' = [ordered]@{ type = 'stdio'; command = 'other.exe'; args = @('-d', 'Old', '-e', 'bash', '/old/scripts/mcp.sh'); env = [ordered]@{} } } -Distro '' -WslRepo '')
+        $backupRoot = Join-Path (New-TestDirectory) 'backups'
+        $needs = @(Invoke-ClaudeMcpRegister -Plan $infraPlan -Replace -BackupRoot $backupRoot -UserMcpPath $userMcp)
+        $whatIf = @(Invoke-ClaudeMcpRegister -Plan $plan -Replace -BackupRoot $backupRoot -UserMcpPath $userMcp -WhatIf)
+        $plain[0].Status -ceq 'differs' -and $callsPlain -eq 0 -and $needs[0].Status -ceq 'needs-values' -and $whatIf[0].Status -ceq 'whatif' -and $script:CliCalls.Count -eq 0 -and -not (Test-Path -LiteralPath $backupRoot)
+    }
+    Test-Case 'H11 Get-TcpPortOpenMap -HostName：預設與指定 127.0.0.1 相同；指定不存在的主機名稱回傳 false 而不擲出例外' {
+        $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+        $listener.Start()
+        try {
+            $port = $listener.LocalEndpoint.Port
+            $default = Get-TcpPortOpenMap -Port @($port) -TimeoutMs 1000
+            $explicit = Get-TcpPortOpenMap -Port @($port) -TimeoutMs 1000 -HostName '127.0.0.1'
+            $unknown = Get-TcpPortOpenMap -Port @($port) -TimeoutMs 1000 -HostName 'no-such-host.invalid'
+        }
+        finally { $listener.Stop() }
+        $default[$port] -and $explicit[$port] -and -not $unknown[$port]
+    }
+    Test-Case 'H12 Invoke-ClaudeMcpStep：-HttpHost 轉為登記網址，-Replace 取代差異項並印出已取代' {
+        Reset-Stubs
+        $emptyMcp = New-UserMcpFile -Exclude ($template | ForEach-Object { $_.Name })
+        $added = Invoke-Captured { Invoke-ClaudeMcpStep -McpTemplatePath $mcpTemplatePath -UserMcpPath $emptyMcp -InfraLabDistro $infraLabDistro -InfraLabWslRepo $infraLabRepo -Group @('mcp-lab') -HttpHost '10.0.0.5' }
+        $urls = @($script:CliCalls | ForEach-Object { $_[-1] })
+        Reset-Stubs
+        $userMcp = New-UserMcpFile
+        $backupRoot = Join-Path (New-TestDirectory) 'backups'
+        $replaced = Invoke-Captured { Invoke-ClaudeMcpStep -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -InfraLabDistro $infraLabDistro -InfraLabWslRepo $infraLabRepo -Group @('mcp-lab') -HttpHost '10.0.0.5' -Replace -BackupRoot $backupRoot }
+        $null -eq $added.Error -and $urls.Count -eq 11 -and @($urls | Where-Object { $_ -match '^http://10\.0\.0\.5:\d+/mcp$' }).Count -eq 11 -and
+        $null -eq $replaced.Error -and @($replaced.Result | Where-Object { $_.Status -ceq 'replaced' }).Count -eq 11 -and $script:CliCalls.Count -eq 22 -and
+        (($replaced.Info -join "`n") -match '已取代為預期內容') -and @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Filter '.claude.json').Count -eq 1
     }
     Test-Case 'FS12 範本計畫（Get-ClaudeMcpPlan）同樣依原始型別判定：http 的 type 或 url、infra-lab 的 type 或 command 為單元素陣列時 differs' {
         $httpServer = @($template | Where-Object { $_.Type -eq 'http' })[0]

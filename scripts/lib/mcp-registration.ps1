@@ -3,7 +3,7 @@
 # 由 Register-McpServer.ps1 在版本判斷之後以 dot-source 載入，只定義函式，不在載入時執行任何動作。
 # 本檔使用 lib\claude-user-config.ps1 的函式（範本讀取、登記計畫、Claude CLI 呼叫、WSL 與連接埠探測），
 # 以及 codex-run\45-profile-sync.ps1 的 Read-CodexAccountConfigState、Test-CodexMcpServerMentioned（讀取 TOML 設定檔的編碼與行尾、判斷伺服器是否可能已被定義）。
-# 寫入邊界：Claude 端只經 claude mcp add（Invoke-ClaudeMcpStep 與 Invoke-ClaudeFixedStdioMcpStep）；Codex 設定檔只在 Set-FlaUIMcpCommand（桌面版）與 Set-FlaUIMcpAccountCommand（.local\machine.json 登記的派工帳號）內寫入，
+# 寫入邊界：Claude 端只經 claude mcp add，以及只在 -Replace 下執行的 claude mcp remove（Invoke-ClaudeMcpStep 與 Invoke-ClaudeFixedStdioMcpStep，取代前先備份使用者層登記檔）；Codex 設定檔只在 Set-FlaUIMcpCommand（桌面版）與 Set-FlaUIMcpAccountCommand（.local\machine.json 登記的派工帳號）內寫入，
 # 兩者都只新增或更新 [mcp_servers.flaui-mcp] 的 command（派工帳號缺少該表時依 Setup 複製的形式追加整張表，含 enabled = false），其餘位元組不變；
 # 每個檔案寫入前各備份一份（同一次執行共用一個備份目錄，以相對路徑區分來源），寫入前確認原檔自讀取後未被改動，設定檔是連結時寫入連結指向的實際檔案；
 # 不建立設定檔，不刪除 .codex 目錄下的任何檔案（暫存檔只在寫入流程內建立並取代原檔）。
@@ -625,37 +625,42 @@ function Get-ClaudeFixedStdioCheckItem {
 }
 
 function Invoke-ClaudeFixedStdioMcpStep {
-    # 固定形狀 stdio 登記（Playwright MCP、FlaUI.Mcp）到 Claude Code 使用者層：只經 Invoke-ClaudeMcpRegister（claude mcp add），已存在不覆寫。
-    # 前置失敗（找不到 claude CLI、登記檔無法讀取）以例外回報，由呼叫端計為問題；各項結果的 Status 為 added、whatif、unchanged、differs、invalid-path、failed。
+    # 固定形狀 stdio 登記（Playwright MCP、FlaUI.Mcp）到 Claude Code 使用者層：只經 Invoke-ClaudeMcpRegister，已存在且不同時預設保留；加 -Replace 時改用預期內容（先備份到 BackupRoot）。
+    # 前置失敗（找不到 claude CLI、登記檔無法讀取）以例外回報，由呼叫端計為問題；各項結果的 Status 為 added、whatif、unchanged、differs、invalid-path、failed、replaced、replace-failed、needs-values。
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)][object[]]$Definition,
-        [Parameter(Mandatory)][string]$UserMcpPath
+        [Parameter(Mandatory)][string]$UserMcpPath,
+        [switch]$Replace,
+        [string]$BackupRoot
     )
 
     if ($null -eq (Get-Command -Name 'claude' -CommandType Application -ErrorAction SilentlyContinue)) { throw '找不到 claude CLI，略過 MCP 登記。' }
     $registered = Get-ClaudeUserMcpServer -Path $UserMcpPath
     if ($null -ne $registered.Error) { throw ("使用者層登記檔無法讀取（原因：{0}），略過 MCP 登記。" -f $registered.Error) }
     $plan = @(foreach ($item in $Definition) { Get-ClaudeFixedStdioMcpPlan -Definition $item -Existing $registered.Servers })
-    $results = @(Invoke-ClaudeMcpRegister -Plan $plan -WhatIf:$WhatIfPreference)
+    $results = @(Invoke-ClaudeMcpRegister -Plan $plan -Replace:$Replace -BackupRoot $BackupRoot -UserMcpPath $UserMcpPath -WhatIf:$WhatIfPreference)
     foreach ($result in $results) {
         switch ($result.Status) {
             'added' { Write-Host ("  ✅  MCP 登記：{0}" -f $result.Name) -ForegroundColor DarkGreen }
+            'replaced' { Write-Host ("  ✅  MCP 登記已取代為預期內容：{0}" -f $result.Name) -ForegroundColor DarkGreen }
             'whatif' { Write-Host ("  MCP 登記（預演，未執行）：{0}" -f $result.Name) }
             'failed' { Write-Warning ("MCP 登記失敗：{0}：{1}" -f $result.Name, $result.Message) }
+            'replace-failed' { Write-Warning ("MCP 登記取代失敗：{0}：{1}" -f $result.Name, $result.Message) }
+            'needs-values' { Write-Warning $result.Message }
             'differs' { Write-Warning $result.Message }
             'invalid-path' { Write-Warning $result.Message }
         }
     }
     $unchangedNames = @($results | Where-Object { $_.Status -eq 'unchanged' } | ForEach-Object { $_.Name })
     if ($unchangedNames.Count -gt 0) { Write-Host ("  MCP 登記：{0} 已登記且與預期相符" -f ($unchangedNames -join '、')) -ForegroundColor DarkGray }
-    if (@($results | Where-Object { $_.Status -eq 'added' }).Count -gt 0) { Write-Host '  新登記的 MCP 需要重新啟動 Claude Code 的 Session 才會載入。' }
+    if (@($results | Where-Object { $_.Status -in @('added', 'replaced') }).Count -gt 0) { Write-Host '  新登記的 MCP 需要重新啟動 Claude Code 的 Session 才會載入。' }
     return $results
 }
 
 function Get-ClaudeMcpCheckItem {
     # Claude Code 使用者層的 MCP 登記（只讀）。Group 為 mcp-lab 與 infra-lab 的子集。
-    # mcp-lab 服務是否啟動只對 127.0.0.1 的埠做連線探測，不送請求內容，結果只寫入備註；infra-lab 選取時另檢查 WSL 是否存在。
+    # mcp-lab 的預期主機依序取 -McpLabHost、已登記 http 伺服器一致的主機、127.0.0.1；服務是否啟動只對該主機的埠做連線探測，不送請求內容，結果只寫入備註；infra-lab 選取時另檢查 WSL 是否存在。
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][ValidateSet('mcp-lab', 'infra-lab')][string[]]$Group,
@@ -663,7 +668,8 @@ function Get-ClaudeMcpCheckItem {
         [Parameter(Mandatory)][string]$UserMcpPath,
         [AllowNull()][AllowEmptyString()][string]$InfraLabDistro,
         [AllowNull()][AllowEmptyString()][string]$InfraLabWslRepo,
-        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Note
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Note,
+        [AllowNull()][AllowEmptyString()][string]$McpLabHost
     )
 
     $target =if ($Group.Count -eq 1) { $Group[0] } else { 'claude' }
@@ -673,15 +679,22 @@ function Get-ClaudeMcpCheckItem {
 
     $items = New-Object 'System.Collections.Generic.List[object]'
     $registered = Get-ClaudeUserMcpServer -Path $UserMcpPath
+    # 預期主機：有 -McpLabHost 用它；否則已登記 http 伺服器一致的主機；再否則 127.0.0.1。
+    $expectedHost = '127.0.0.1'
+    if (-not [string]::IsNullOrEmpty($McpLabHost)) { $expectedHost = $McpLabHost }
+    elseif ($null -eq $registered.Error) {
+        $registeredHost = Get-ClaudeMcpRegisteredHttpHost -Template $template -Existing $registered.Servers
+        if (-not [string]::IsNullOrEmpty($registeredHost)) { $expectedHost = $registeredHost }
+    }
     if ($null -ne $registered.Error) {
         $items.Add((New-McpCheckItem -Target $target -Name '使用者層登記' -Status 'unknown' -Expected '使用者層登記可讀取' -Detail ('使用者層登記檔無法讀取（原因：' + $registered.Error + '）')))
     }
     else {
-        $plan = @(Get-ClaudeMcpPlan -Template $template -Existing $registered.Servers -Distro $InfraLabDistro -WslRepo $InfraLabWslRepo)
+        $plan = @(Get-ClaudeMcpPlan -Template $template -Existing $registered.Servers -Distro $InfraLabDistro -WslRepo $InfraLabWslRepo -HttpHost $expectedHost)
         foreach ($server in $template) {
             $planItem = @($plan | Where-Object { $_.Name -ceq $server.Name })[0]
             $targetName = if ($server.Type -eq 'http') { 'mcp-lab' } else { 'infra-lab' }
-            $expectedText = if ($server.Type -eq 'http') { $server.Url } else { 'stdio，經 ' + $server.Command + ' 啟動' }
+            $expectedText = if ($server.Type -eq 'http') { ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $server.Url -HostName $expectedHost } else { 'stdio，經 ' + $server.Command + ' 啟動' }
             switch ($planItem.Action) {
                 'unchanged' { $items.Add((New-McpCheckItem -Target $targetName -Name $server.Name -Status 'ok' -Expected $expectedText)) }
                 'differs' { $items.Add((New-McpCheckItem -Target $targetName -Name $server.Name -Status 'mismatch' -Expected $expectedText -Detail (Get-ClaudeMcpPlanMessage -Item $planItem))) }
@@ -698,10 +711,10 @@ function Get-ClaudeMcpCheckItem {
             $httpServers = @($template | Where-Object { $_.Type -eq 'http' })
             $ports = @($httpServers | ForEach-Object { ([uri]$_.Url).Port } | Sort-Object -Unique)
             if ($ports.Count -gt 0) {
-                $openMap = Get-TcpPortOpenMap -Port $ports -TimeoutMs 500
+                $openMap = Get-TcpPortOpenMap -Port $ports -TimeoutMs 500 -HostName $expectedHost
                 $closedNames = @($httpServers | Where-Object { -not $openMap[([uri]$_.Url).Port] } | ForEach-Object { $_.Name })
                 if ($closedNames.Count -gt 0) {
-                    $Note.Add(('mcp-lab 的 ' + $closedNames.Count + ' 個埠無回應（' + ($closedNames -join '、') + '）；依 mcp-lab repo 的 README 啟動服務。服務未啟動不影響本檢查的結果。'))
+                    $Note.Add(('mcp-lab（' + $expectedHost + '）的 ' + $closedNames.Count + ' 個埠無回應（' + ($closedNames -join '、') + '）；依 mcp-lab repo 的 README 啟動服務。服務未啟動不影響本檢查的結果。'))
                 }
             }
         }
@@ -730,14 +743,16 @@ function Invoke-McpRegistrationCheck {
         [AllowNull()][AllowEmptyString()][string]$MachineConfigPath,
         # Playwright MCP 的輸出目錄（絕對路徑）；省略時依 Resolve-PlaywrightOutputDir 取預設值 <LocalAppData>\ai-agents\playwright-mcp。LocalAppData 供測試注入，省略時讀 %LOCALAPPDATA%。
         [AllowNull()][AllowEmptyString()][string]$PlaywrightOutputDir,
-        [AllowNull()][AllowEmptyString()][string]$LocalAppData = $env:LOCALAPPDATA
+        [AllowNull()][AllowEmptyString()][string]$LocalAppData = $env:LOCALAPPDATA,
+        # mcp-lab 的預期主機；省略時取已登記 http 伺服器一致的主機，再否則 127.0.0.1。
+        [AllowNull()][AllowEmptyString()][string]$McpLabHost
     )
 
     $notes = New-Object 'System.Collections.Generic.List[string]'
     $items = New-Object 'System.Collections.Generic.List[object]'
     $claudeGroups = @($Target | Where-Object { $_ -notin @('flaui', 'playwright') })
     if ($claudeGroups.Count -gt 0) {
-        foreach ($item in @(Get-ClaudeMcpCheckItem -Group $claudeGroups -McpTemplatePath $McpTemplatePath -UserMcpPath $UserMcpPath -InfraLabDistro $InfraLabDistro -InfraLabWslRepo $InfraLabWslRepo -Note $notes)) { $items.Add($item) }
+        foreach ($item in @(Get-ClaudeMcpCheckItem -Group $claudeGroups -McpTemplatePath $McpTemplatePath -UserMcpPath $UserMcpPath -InfraLabDistro $InfraLabDistro -InfraLabWslRepo $InfraLabWslRepo -Note $notes -McpLabHost $McpLabHost)) { $items.Add($item) }
     }
     $registeredFixed = $null
     if ($Target -contains 'flaui' -or $Target -contains 'playwright') { $registeredFixed = Get-ClaudeUserMcpServer -Path $UserMcpPath }
@@ -790,7 +805,8 @@ function Invoke-McpRegistrationCheck {
 
 function Invoke-McpRegistration {
     # 登記所選項目，只寫設定。回傳 Problems（沒有完成的項目數，腳本以此決定結束碼）與各項結果。
-    # differs（已登記但與範本不同）只回報、保留現有登記，不算問題；失敗、缺值、FlaUI 執行檔或設定檔不存在、設定檔寫法無法確定算問題。
+    # differs（已登記但與預期不同）在沒有 -Replace 時只回報、保留現有登記，不算問題；失敗、缺值、FlaUI 執行檔或設定檔不存在、設定檔寫法無法確定算問題。
+    # -Replace 時 differs 的項目改用預期內容（先備份使用者層登記檔）；replace-failed 與缺值（needs-values）算問題。
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)][ValidateSet('mcp-lab', 'infra-lab', 'flaui', 'playwright')][string[]]$Target,
@@ -806,7 +822,10 @@ function Invoke-McpRegistration {
         [AllowNull()][AllowEmptyString()][string]$MachineConfigPath,
         # Playwright MCP 的輸出目錄（絕對路徑）；省略時依 Resolve-PlaywrightOutputDir 取預設值 <LocalAppData>\ai-agents\playwright-mcp。LocalAppData 供測試注入，省略時讀 %LOCALAPPDATA%。
         [AllowNull()][AllowEmptyString()][string]$PlaywrightOutputDir,
-        [AllowNull()][AllowEmptyString()][string]$LocalAppData = $env:LOCALAPPDATA
+        [AllowNull()][AllowEmptyString()][string]$LocalAppData = $env:LOCALAPPDATA,
+        # mcp-lab（http 伺服器）的主機，預設 127.0.0.1；埠號依範本。
+        [AllowNull()][AllowEmptyString()][string]$McpLabHost,
+        [switch]$Replace
     )
 
     $problems = 0
@@ -825,8 +844,9 @@ function Invoke-McpRegistration {
             if ($claudeGroups -contains 'infra-lab' -and (Get-WslStatus) -cne 'ok') {
                 Write-Warning '找不到可用的 WSL（找不到 wsl 命令，或 wsl --status 的結束碼非零）。登記只寫設定，仍會繼續；infra-lab 要等 WSL 可用才能啟動。'
             }
-            $claudeResults = @(Invoke-ClaudeMcpStep -McpTemplatePath $McpTemplatePath -UserMcpPath $UserMcpPath -InfraLabDistro $InfraLabDistro -InfraLabWslRepo $InfraLabWslRepo -Group $claudeGroups -WhatIf:$WhatIfPreference)
-            $problems += @($claudeResults | Where-Object { $_.Status -in @('failed', 'needs-values') }).Count
+            $httpHost = if ([string]::IsNullOrEmpty($McpLabHost)) { '127.0.0.1' } else { $McpLabHost }
+            $claudeResults = @(Invoke-ClaudeMcpStep -McpTemplatePath $McpTemplatePath -UserMcpPath $UserMcpPath -InfraLabDistro $InfraLabDistro -InfraLabWslRepo $InfraLabWslRepo -Group $claudeGroups -HttpHost $httpHost -Replace:$Replace -BackupRoot $BackupRoot -WhatIf:$WhatIfPreference)
+            $problems += @($claudeResults | Where-Object { $_.Status -in @('failed', 'needs-values', 'replace-failed') }).Count
         }
         catch {
             Write-Warning $_.Exception.Message
@@ -930,8 +950,8 @@ function Invoke-McpRegistration {
         else {
             Write-Host "`n>>> 正在登記 Claude Code 的 MCP 伺服器（$((@($fixedDefinitions | ForEach-Object { $_.Name })) -join '、')）..." -ForegroundColor Cyan
             try {
-                $fixedStdioResults = @(Invoke-ClaudeFixedStdioMcpStep -Definition $fixedDefinitions.ToArray() -UserMcpPath $UserMcpPath -WhatIf:$WhatIfPreference)
-                $problems += @($fixedStdioResults | Where-Object { $_.Status -in @('failed', 'invalid-path') }).Count
+                $fixedStdioResults = @(Invoke-ClaudeFixedStdioMcpStep -Definition $fixedDefinitions.ToArray() -UserMcpPath $UserMcpPath -Replace:$Replace -BackupRoot $BackupRoot -WhatIf:$WhatIfPreference)
+                $problems += @($fixedStdioResults | Where-Object { $_.Status -in @('failed', 'invalid-path', 'replace-failed', 'needs-values') }).Count
             }
             catch {
                 Write-Warning $_.Exception.Message

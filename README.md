@@ -169,7 +169,7 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 
 ### MCP 伺服器的安裝與登記
 
-mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目，先手動安裝，再以 `scripts\Register-McpServer.ps1` 登記。各項的安裝步驟與登記參數見 [docs/mcp-servers.md](./docs/mcp-servers.md)。
+mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目，先手動安裝，再執行 `wing-ai mcp` 以問答方式登記，Playwright MCP 缺少 Node.js 或 Chrome 時會詢問後以 winget 安裝。要直接指定參數時使用 `wing-ai Register-McpServer`。各項的安裝步驟與登記參數見 [docs/mcp-servers.md](./docs/mcp-servers.md)。
 
 ### Codex 派工環境
 
@@ -289,7 +289,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 | 腳本 | 用途 |
 | --- | --- |
 | `Setup-AIGlobalConfig.ps1` | 建立各工具的連結、安裝 plugin、套用 `settings.json` 共用範本、設定 Git Hook；`-Check` 唯讀檢查 |
-| `Register-McpServer.ps1` | 登記 mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP；`-Check` 唯讀檢查 |
+| `Register-McpServer.ps1` | 登記 mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP；`-McpLabHost` 指定 mcp-lab 主機，`-Replace` 改用預期內容重新登記，`-Check` 唯讀檢查 |
 | `New-CodexDispatchAccount.ps1` | 建立並登記 Codex 派工帳號 |
 
 **派工**

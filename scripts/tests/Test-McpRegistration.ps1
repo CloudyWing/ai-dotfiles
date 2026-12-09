@@ -737,7 +737,7 @@ try {
         [IO.File]::WriteAllText($userMcp, $json, $utf8)
         $codex = New-CodexFixture -Text $baseConfig
         $captured = Invoke-Captured { Invoke-McpRegistration -Target @('mcp-lab') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $codex.Backups -InfraLabDistro '' -InfraLabWslRepo '' }
-        $null -eq $captured.Error -and $script:CliCalls.Count -eq 0 -and $captured.Result[0].Problems -eq 0 -and (($captured.Warnings -join "`n") -match 'claude mcp remove mcp-reader --scope user') -and (($captured.Warnings -join "`n") -notmatch '19999')
+        $null -eq $captured.Error -and $script:CliCalls.Count -eq 0 -and $captured.Result[0].Problems -eq 0 -and (($captured.Warnings -join "`n") -match 'mcp-reader 的 url 與預期不同.*-Replace') -and (($captured.Warnings -join "`n") -notmatch '19999')
     }
     Test-Case 'RG06 問題計入結束碼：infra-lab 缺值、FlaUI 執行檔不存在（Claude 步驟略過、不重複計數）、桌面版設定檔不存在（Claude 步驟仍登記）、mcp add 失敗各算一個問題' {
         Reset-Stubs
@@ -825,7 +825,7 @@ try {
         }
         finally { $openListener.Stop() }
         $text = $captured.Info -join "`n"
-        $captured.Result[0] -eq 0 -and $text -match '備註：mcp-lab 的 1 個埠無回應（mcp-closed-test）' -and $text -notmatch 'mcp-open-test）'
+        $captured.Result[0] -eq 0 -and $text -match '備註：mcp-lab（127\.0\.0\.1）的 1 個埠無回應（mcp-closed-test）' -and $text -notmatch 'mcp-open-test）'
     }
     Test-Case 'CK04 選 infra-lab 時 WSL 不存在：結束碼 1 並附補救方式；只選 mcp-lab 時不檢查 WSL，結束碼不受 WSL 影響' {
         Reset-Stubs
@@ -1662,6 +1662,122 @@ try {
         $explicitFlaUI.ExitCode -eq 0
     }
 
+    # ---- -McpLabHost 與 -Replace（需求 #6）：腳本以子行程執行，假 claude 記錄引數 ----
+    function Write-UserClaudeJson {
+        # 在子行程的 USERPROFILE 寫入 .claude.json：mcp-lab 的 11 個 http 項目，主機由 HostMap（名稱到主機）指定，其餘為 DefaultHost。
+        param([object]$Environment, [string]$DefaultHost, [hashtable]$HostMap = @{})
+        $servers = [ordered]@{}
+        foreach ($server in @($template | Where-Object { $_.Type -eq 'http' })) {
+            $serverHost = if ($HostMap.ContainsKey($server.Name)) { $HostMap[$server.Name] } else { $DefaultHost }
+            $servers[$server.Name] = [ordered]@{ type = 'http'; url = (ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $server.Url -HostName $serverHost) }
+        }
+        $path = Join-Path $Environment.UserProfile '.claude.json'
+        [IO.File]::WriteAllText($path, (@{ mcpServers = $servers } | ConvertTo-Json -Depth 8), $utf8)
+        return $path
+    }
+    function Set-FailingClaude {
+        # 假 claude：把引數記入 CALLLOG；第二個引數（add 或 remove）等於環境變數 CLAUDE_FAIL_SUB 時以結束碼 1 結束。
+        param([object]$Environment)
+        [IO.File]::WriteAllText((Join-Path $Environment.Bin 'claude.cmd'), "@echo off`r`necho %* >> `"%CLAUDE_CALL_LOG%`"`r`nif `"%2`"==`"%CLAUDE_FAIL_SUB%`" exit /b 1`r`nexit /b 0`r`n", $utf8)
+    }
+    Test-Case 'MH01 -McpLab -McpLabHost：11 次 mcp add 的網址都是 http://<主機>:<範本埠>/mcp；之後不帶主機的 -Check -McpLab 推斷出該主機，結束碼 0、11 項符合' {
+        $environment = New-ScriptEnvironment
+        $run = Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', '127.0.0.2')
+        $calls = @(Get-Content -LiteralPath $environment.CallLog)
+        $http = @($template | Where-Object { $_.Type -eq 'http' })
+        $allMatch = $true
+        foreach ($server in $http) {
+            $expectedUrl = ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $server.Url -HostName '127.0.0.2'
+            if (@($calls | Where-Object { $_ -match ('^mcp add --transport http --scope user ' + [regex]::Escape($server.Name) + ' ' + [regex]::Escape($expectedUrl) + '\s*$') }).Count -ne 1) { $allMatch = $false }
+        }
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.2'
+        $check = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-McpLab')
+        $okLines = @($check.StdOut -split "`r?`n" | Where-Object { $_ -match '^\s*\[符合\] mcp-' })
+        $run.ExitCode -eq 0 -and $calls.Count -eq 11 -and $allMatch -and $check.ExitCode -eq 0 -and $okLines.Count -eq 11
+    }
+    Test-Case 'MH02 -Check 的主機推斷：-McpLabHost 明示時以它為預期（已登記的主機不同則內容不符）；已登記主機不一致時不帶主機的 -Check 回報內容不符且結束碼 1' {
+        $environment = New-ScriptEnvironment
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.2'
+        $explicitSame = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-McpLab', '-McpLabHost', '127.0.0.2')
+        $explicitOther = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-McpLab', '-McpLabHost', '127.0.0.3')
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.2' -HostMap @{ 'mcp-reader' = '127.0.0.3' }
+        $mixed = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-McpLab')
+        $mixedReader = @($mixed.StdOut -split "`r?`n" | Where-Object { $_ -match '^\s*\[內容不符\] mcp-reader' })
+        $explicitSame.ExitCode -eq 0 -and $explicitOther.ExitCode -eq 1 -and $mixed.ExitCode -eq 1 -and $mixedReader.Count -eq 1 -and $mixedReader[0] -match '-Replace' -and $mixedReader[0] -notmatch '127\.0\.0\.3'
+    }
+    Test-Case 'MH03 不帶 -Replace 對內容不同的登記：沒有任何 claude 呼叫（含 remove），輸出含欄位與 -Replace，不含現有網址，結束碼 0' {
+        $environment = New-ScriptEnvironment
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.1'
+        $run = Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', '127.0.0.2')
+        $text = $run.StdOut + $run.StdErr
+        $run.ExitCode -eq 0 -and -not (Test-Path -LiteralPath $environment.CallLog) -and $text -match 'url 與預期不同' -and $text -match '-Replace' -and $text -notmatch 'http://127\.0\.0\.1:98'
+    }
+    Test-Case 'MH04 -Replace：每個差異項先 mcp remove 再 mcp add（新主機），-BackupRoot 下有 claude\.claude.json 且位元組等於執行前' {
+        $environment = New-ScriptEnvironment
+        $userJson = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.1'
+        $beforeHash = (Get-FileHash -LiteralPath $userJson -Algorithm SHA256).Hash
+        $backupRoot = Join-Path $environment.Root 'backups'
+        $run = Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', '127.0.0.2', '-Replace', '-BackupRoot', $backupRoot)
+        $calls = @(Get-Content -LiteralPath $environment.CallLog)
+        $backupFile = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Filter '.claude.json' -ErrorAction SilentlyContinue)
+        $http = @($template | Where-Object { $_.Type -eq 'http' })
+        $orderOk = $calls.Count -eq 22
+        for ($i = 0; $orderOk -and $i -lt 11; $i++) {
+            $server = $http[$i]
+            if ($calls[2 * $i] -notmatch ('^mcp remove ' + [regex]::Escape($server.Name) + ' --scope user\s*$')) { $orderOk = $false }
+            if ($calls[2 * $i + 1] -notmatch ('^mcp add --transport http --scope user ' + [regex]::Escape($server.Name) + ' ' + [regex]::Escape((ConvertTo-ClaudeMcpHttpUrl -TemplateUrl $server.Url -HostName '127.0.0.2')) + '\s*$')) { $orderOk = $false }
+        }
+        $run.ExitCode -eq 0 -and $orderOk -and $backupFile.Count -eq 1 -and $backupFile[0].Directory.Name -ceq 'claude' -and (Get-FileHash -LiteralPath $backupFile[0].FullName -Algorithm SHA256).Hash -ceq $beforeHash -and (Get-FileHash -LiteralPath $userJson -Algorithm SHA256).Hash -ceq $beforeHash
+    }
+    Test-Case 'MH05 -Replace 的 add 失敗：結束碼 1，輸出含「舊登記已移除，新登記失敗」與備份檔路徑' {
+        $environment = New-ScriptEnvironment
+        Set-FailingClaude -Environment $environment
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.1'
+        $backupRoot = Join-Path $environment.Root 'backups'
+        $env:CLAUDE_FAIL_SUB = 'add'
+        try { $run = Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', '127.0.0.2', '-Replace', '-BackupRoot', $backupRoot) }
+        finally { $env:CLAUDE_FAIL_SUB = $null }
+        $backupFile = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Filter '.claude.json' -ErrorAction SilentlyContinue)
+        $text = $run.StdOut + $run.StdErr
+        $run.ExitCode -eq 1 -and $text -match '舊登記已移除，新登記失敗' -and $backupFile.Count -eq 1 -and $text.Contains($backupFile[0].FullName)
+    }
+    Test-Case 'MH06 -Replace 的 remove 失敗：結束碼 1，假 claude 沒有任何 mcp add 紀錄' {
+        $environment = New-ScriptEnvironment
+        Set-FailingClaude -Environment $environment
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.1'
+        $env:CLAUDE_FAIL_SUB = 'remove'
+        try { $run = Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', '127.0.0.2', '-Replace', '-BackupRoot', (Join-Path $environment.Root 'backups')) }
+        finally { $env:CLAUDE_FAIL_SUB = $null }
+        $calls = @(Get-Content -LiteralPath $environment.CallLog)
+        $run.ExitCode -eq 1 -and $calls.Count -eq 11 -and @($calls | Where-Object { $_ -match '^mcp add' }).Count -eq 0 -and @($calls | Where-Object { $_ -match '^mcp remove' }).Count -eq 11
+    }
+    Test-Case 'MH07 參數交叉檢查：無效主機（a b、x;y、::1）、-McpLabHost 搭配 -InfraLab、-Replace 搭配 -Check 都結束碼 1，且不呼叫 claude、不改檔案' {
+        $environment = New-ScriptEnvironment
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.1'
+        $before = Get-FileSnapshot -Directory $environment.UserProfile
+        $runs = @(
+            (Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', 'a b')),
+            (Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', 'x;y')),
+            (Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', '::1')),
+            (Invoke-RegisterScript -Environment $environment -Arguments @('-InfraLab', '-McpLabHost', '127.0.0.1', '-InfraLabDistro', $infraLabDistro, '-InfraLabWslRepo', $infraLabRepo)),
+            (Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-Replace', '-Check'))
+        )
+        @($runs | Where-Object { $_.ExitCode -ne 1 }).Count -eq 0 -and -not (Test-Path -LiteralPath $environment.CallLog) -and (Get-FileSnapshot -Directory $environment.UserProfile) -ceq $before
+    }
+    Test-Case 'MH08 -Replace 搭配 -WhatIf：不呼叫 claude、不建立備份' {
+        $environment = New-ScriptEnvironment
+        $null = Write-UserClaudeJson -Environment $environment -DefaultHost '127.0.0.1'
+        $backupRoot = Join-Path $environment.Root 'backups'
+        $run = Invoke-RegisterScript -Environment $environment -Arguments @('-McpLab', '-McpLabHost', '127.0.0.2', '-Replace', '-BackupRoot', $backupRoot, '-WhatIf')
+        $run.ExitCode -eq 0 -and -not (Test-Path -LiteralPath $environment.CallLog) -and -not (Test-Path -LiteralPath $backupRoot)
+    }
+    Test-Case 'MH09 Read-Host 與 ReadLine 不出現在 Register-McpServer.ps1、mcp-registration.ps1、claude-user-config.ps1；-Replace 不以 Write-ConfigFileGuarded 寫入使用者層登記檔' {
+        $paths = @($scriptPath, $libPath, (Join-Path $repoRoot 'scripts\lib\claude-user-config.ps1'))
+        $hits = @(Select-String -LiteralPath $paths -Pattern 'Read-Host|ReadLine')
+        $libAstClaude = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'scripts\lib\claude-user-config.ps1'), [ref]$null, [ref]$null)
+        $registerRange = ($libAstClaude.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Invoke-ClaudeMcpRegister' }, $true))[0].Extent.Text
+        $hits.Count -eq 0 -and $registerRange -cnotmatch 'Write-ConfigFileGuarded|WriteAllBytes|WriteAllText'
+    }
     # ---- 靜態檢查 ----
     $scriptText = [IO.File]::ReadAllText($scriptPath)
     $libText = [IO.File]::ReadAllText($libPath)
