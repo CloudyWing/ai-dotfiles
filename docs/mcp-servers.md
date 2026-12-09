@@ -48,7 +48,7 @@ wing-ai mcp -Replace mcp-lab
 
 來源為 [FlaUI-MCP](https://github.com/starpia-forge/FlaUI-MCP) 的 Releases。選符合平台（x64 或 arm64）的壓縮檔，`self-contained` 版不需要 .NET，`framework-dependent` 版需要 .NET 8 Runtime。
 
-1. 有用 Codex 時，確認已安裝 Codex 桌面版，且 `~/.codex/config.toml` 已存在。`-FlaUI` 不會建立這個檔。
+1. 有用 Codex 時，確認已安裝 Codex 桌面版，且 `~/.codex/config.toml` 已存在。`-FlaUI` 不會建立這個檔。沒有這個檔也沒有登記派工帳號時，`-FlaUI` 略過 Codex 端，只登記到 Claude Code；有登記派工帳號而缺少這個檔時，回報未完成。
 2. 解壓到 `%LOCALAPPDATA%\Programs\FlaUI-MCP`。路徑不帶版號，升級時設定不必改。
 3. 執行 `wing-ai mcp flaui`。預設路徑沒有檔案時會詢問執行檔路徑。
 4. 之後每次新建派工帳號，或 FlaUI.Mcp 換了位置（以 `-FlaUIPath` 指定新路徑），都重新執行一次。換了位置時，Claude Code 端的 `flaui-mcp` 登記不會自動更新，加上 `-Replace` 重新執行。

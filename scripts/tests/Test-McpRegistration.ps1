@@ -739,14 +739,15 @@ try {
         $captured = Invoke-Captured { Invoke-McpRegistration -Target @('mcp-lab') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $codex.Backups -InfraLabDistro '' -InfraLabWslRepo '' }
         $null -eq $captured.Error -and $script:CliCalls.Count -eq 0 -and $captured.Result[0].Problems -eq 0 -and (($captured.Warnings -join "`n") -match 'mcp-reader 的 url 與預期不同.*-Replace') -and (($captured.Warnings -join "`n") -notmatch '19999')
     }
-    Test-Case 'RG06 問題計入結束碼：infra-lab 缺值、FlaUI 執行檔不存在（Claude 步驟略過、不重複計數）、桌面版設定檔不存在（Claude 步驟仍登記）、mcp add 失敗各算一個問題' {
+    Test-Case 'RG06 問題計入結束碼：infra-lab 缺值、FlaUI 執行檔不存在（Claude 步驟略過、不重複計數）、有登記派工帳號而桌面版設定檔不存在（Claude 步驟仍登記）、mcp add 失敗各算一個問題' {
         Reset-Stubs
         $userMcp = New-UserMcpFile -Exclude (@($template | ForEach-Object { $_.Name }) + @('playwright', 'flaui-mcp'))
         $codex = New-CodexFixture
         $noValues = Invoke-Captured { Invoke-McpRegistration -Target @('infra-lab') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $codex.Backups -InfraLabDistro '' -InfraLabWslRepo '' }
         $noExe = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath (Join-Path $codex.Directory 'none.exe') -BackupRoot $codex.Backups -InfraLabDistro '' -InfraLabWslRepo '' }
         $callsAfterNoExe = $script:CliCalls.Count
-        $noConfig = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $codex.Backups -InfraLabDistro '' -InfraLabWslRepo '' }
+        $registeredAccounts = New-AccountFixture -Config @{ 'acct-a' = $accountPresentConfig }
+        $noConfig = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $codex.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $registeredAccounts.Machine }
         $callsAfterNoConfig = $script:CliCalls.Count
         $script:CliHandler = { param($Arguments) [pscustomobject]@{ ExitCode = 1; Output = 'boom' } }
         $addFails = Invoke-Captured { Invoke-McpRegistration -Target @('infra-lab') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $codex.Backups -InfraLabDistro $infraLabDistro -InfraLabWslRepo $infraLabRepo }
@@ -844,9 +845,15 @@ try {
         $codex = New-CodexFixture -Text $presentConfig
         $differs = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath (Join-Path $codex.Directory 'none\FlaUI.Mcp.exe') -InfraLabDistro '' -InfraLabWslRepo '' }
         $noConfig = New-CodexFixture
-        $missing = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $noConfig.Config -FlaUIPath $noConfig.Executable -InfraLabDistro '' -InfraLabWslRepo '' }
+        $accounts = New-AccountFixture -Config @{ 'acct-a' = $accountPresentConfig }
+        $missing = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $noConfig.Config -FlaUIPath $noConfig.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $accounts.Machine }
+        $noCodex = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $noConfig.Config -FlaUIPath $noConfig.Executable -InfraLabDistro '' -InfraLabWslRepo '' }
         $differsText = $differs.Info -join "`n"
-        $differs.Result[0] -eq 1 -and $differsText -match '\[內容不符\] flaui-mcp' -and $differsText -match 'X:\\old\\FlaUI\.Mcp\.exe' -and $differsText -match '備註：FlaUI\.Mcp 執行檔不存在' -and $missing.Result[0] -eq 1 -and -not (Test-Path -LiteralPath $noConfig.Config)
+        $missingText = $missing.Info -join "`n"
+        $noCodexText = $noCodex.Info -join "`n"
+        $differs.Result[0] -eq 1 -and $differsText -match '\[內容不符\] flaui-mcp' -and $differsText -match 'X:\\old\\FlaUI\.Mcp\.exe' -and $differsText -match '備註：FlaUI\.Mcp 執行檔不存在' -and
+        $missing.Result[0] -eq 1 -and $missingText -match '桌面版設定檔 .* 不存在' -and -not (Test-Path -LiteralPath $noConfig.Config) -and
+        $noCodexText -match '未檢查 Codex 端的 flaui-mcp' -and $noCodexText -notmatch '桌面版設定檔 .* 不存在；'
     }
     Test-Case 'CK06 登記檔無法讀取為無法判定（結束碼 1）；登記檔不存在時所選的 11 個項目各為缺少' {
         Reset-Stubs
@@ -1388,11 +1395,21 @@ try {
         $relative = Invoke-FlaUIClaudeRegistration -Codex $codex -UserMcp (New-UserMcpFile -Exclude @('flaui-mcp')) -ExecutablePath '.\FlaUI.Mcp.exe'
         $script:CliCalls.Count -eq 0 -and $missing.Result[0].Problems -eq 1 -and $relative.Result[0].Problems -eq 1 -and (($missing.Info -join "`n") -match '略過 Claude Code 使用者層的 flaui-mcp 登記') -and (($relative.Info -join "`n") -match '略過 Claude Code 使用者層的 flaui-mcp 登記')
     }
-    Test-Case 'FC03 Codex 桌面版設定檔不存在不阻擋 Claude 步驟：仍登記 flaui-mcp（一次 mcp add），問題數為 1（只由桌面版設定檔缺失計）' {
+    Test-Case 'FC03 沒有 Codex 桌面版設定檔也沒有登記派工帳號：略過 Codex 端且不計為問題，仍登記 flaui-mcp（一次 mcp add）' {
         Reset-Stubs
         $codex = New-CodexFixture
         $captured = Invoke-FlaUIClaudeRegistration -Codex $codex -UserMcp (New-UserMcpFile -Exclude @('flaui-mcp'))
-        $script:CliCalls.Count -eq 1 -and $captured.Result[0].FlaUIResult.Status -eq 'config-missing' -and $captured.Result[0].Problems -eq 1 -and @($captured.Result[0].ClaudeFixedStdioResults | ForEach-Object { $_.Status }) -join ',' -ceq 'added' -and -not (Test-Path -LiteralPath $codex.Config)
+        $script:CliCalls.Count -eq 1 -and $captured.Result[0].FlaUIResult.Status -eq 'config-missing' -and $captured.Result[0].Problems -eq 0 -and @($captured.Result[0].ClaudeFixedStdioResults | ForEach-Object { $_.Status }) -join ',' -ceq 'added' -and -not (Test-Path -LiteralPath $codex.Config) -and
+        (($captured.Info -join "`n") -match '略過 Codex 端') -and @($captured.Warnings).Count -eq 0
+    }
+    Test-Case 'FC03b 沒有 Codex 桌面版設定檔但有登記派工帳號：桌面版缺失計為 1 個問題，派工帳號不更動' {
+        Reset-Stubs
+        $codex = New-CodexFixture
+        $accounts = New-AccountFixture -Config @{ 'acct-a' = $accountPresentConfig }
+        $before = Get-FileText -Path (Get-AccountConfigPath -Fixture $accounts -Name 'acct-a')
+        $captured = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath (New-UserMcpFile -Exclude @('flaui-mcp')) -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $accounts.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $accounts.Machine }
+        $null -eq $captured.Error -and $captured.Result[0].FlaUIResult.Status -eq 'config-missing' -and $captured.Result[0].Problems -eq 1 -and
+        (Get-FileText -Path (Get-AccountConfigPath -Fixture $accounts -Name 'acct-a')) -ceq $before -and -not (($captured.Info -join "`n") -match '略過 Codex 端')
     }
     Test-Case 'FC04 整個 Claude 端前置失敗只計一個問題：只選 FlaUI 且登記檔無法讀取、或找不到 claude 時問題數為 1，桌面版仍照常寫入，零次 mcp add' {
         Reset-Stubs

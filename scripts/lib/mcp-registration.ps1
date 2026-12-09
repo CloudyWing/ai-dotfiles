@@ -757,8 +757,15 @@ function Invoke-McpRegistrationCheck {
     $registeredFixed = $null
     if ($Target -contains 'flaui' -or $Target -contains 'playwright') { $registeredFixed = Get-ClaudeUserMcpServer -Path $UserMcpPath }
     if ($Target -contains 'flaui') {
-        $items.Add((Get-FlaUIMcpCheckItem -ConfigPath $CodexConfigPath -ExecutablePath $FlaUIPath -Note $notes))
-        foreach ($accountItem in @(Get-FlaUIAccountCheckItem -MachineConfigPath $MachineConfigPath -DesktopConfigPath $CodexConfigPath -Note $notes)) { $items.Add($accountItem) }
+        # 沒有 Codex 桌面版設定檔且沒有登記派工帳號時視為不使用 Codex，Codex 端不列為缺少，只在備註說明。
+        $registeredForCheck = Get-FlaUIRegisteredAccount -MachineConfigPath $MachineConfigPath
+        if (-not (Test-Path -LiteralPath $CodexConfigPath) -and $null -eq $registeredForCheck.Error -and $registeredForCheck.Accounts.Count -eq 0) {
+            $notes.Add("沒有 Codex 桌面版設定檔 $CodexConfigPath，也沒有登記的派工帳號，未檢查 Codex 端的 flaui-mcp。")
+        }
+        else {
+            $items.Add((Get-FlaUIMcpCheckItem -ConfigPath $CodexConfigPath -ExecutablePath $FlaUIPath -Note $notes))
+            foreach ($accountItem in @(Get-FlaUIAccountCheckItem -MachineConfigPath $MachineConfigPath -DesktopConfigPath $CodexConfigPath -Note $notes)) { $items.Add($accountItem) }
+        }
         $items.Add((Get-ClaudeFixedStdioCheckItem -Definition (Get-FlaUIClaudeMcpDefinition -ExecutablePath $FlaUIPath) -Registered $registeredFixed -Target 'flaui' -ItemName 'flaui-mcp（Claude Code）' `
                     -Expected ('stdio，command 為 ' + $FlaUIPath) -RegisterHint '執行 Register-McpServer.ps1 -FlaUI 登記（Claude Code 使用者層）'))
         if (-not [string]::IsNullOrWhiteSpace($MachineConfigPath)) { $items.Add((Get-FlaUIMachineCheckItem -MachineConfigPath $MachineConfigPath -ExecutablePath $FlaUIPath)) }
@@ -858,16 +865,25 @@ function Invoke-McpRegistration {
     if ($Target -contains 'flaui') {
         Write-Host "`n>>> 正在寫入 Codex 桌面版的 flaui-mcp 指令..." -ForegroundColor Cyan
         $flauiResult = Set-FlaUIMcpCommand -ConfigPath $CodexConfigPath -ExecutablePath $FlaUIPath -BackupRoot $BackupRoot -BackupContext $backupContext -WhatIf:$WhatIfPreference
-        switch ($flauiResult.Status) {
-            { $_ -in @('added', 'updated') } { Write-Host ('  ✅  ' + $flauiResult.Message) -ForegroundColor DarkGreen; if ($flauiResult.BackupPath) { Write-Host ('    原檔備份：' + $flauiResult.BackupPath) } }
-            'unchanged' { Write-Host ('  ' + $flauiResult.Message) -ForegroundColor DarkGray }
-            'whatif' { Write-Host ('  ' + $flauiResult.Message) }
-            default { Write-Warning $flauiResult.Message; $problems++ }
+        # 沒有 Codex 桌面版設定檔且沒有登記派工帳號時視為不使用 Codex：略過 Codex 端，不計為問題。有登記派工帳號時仍需要桌面版設定檔。
+        $codexUnused = $false
+        if ($flauiResult.Status -ceq 'config-missing') {
+            $registeredForSkip = Get-FlaUIRegisteredAccount -MachineConfigPath $MachineConfigPath
+            $codexUnused = ($null -eq $registeredForSkip.Error -and $registeredForSkip.Accounts.Count -eq 0)
+        }
+        if ($codexUnused) { Write-Host "  沒有 Codex 桌面版設定檔 $CodexConfigPath，也沒有登記的派工帳號，略過 Codex 端。" -ForegroundColor DarkGray }
+        else {
+            switch ($flauiResult.Status) {
+                { $_ -in @('added', 'updated') } { Write-Host ('  ✅  ' + $flauiResult.Message) -ForegroundColor DarkGreen; if ($flauiResult.BackupPath) { Write-Host ('    原檔備份：' + $flauiResult.BackupPath) } }
+                'unchanged' { Write-Host ('  ' + $flauiResult.Message) -ForegroundColor DarkGray }
+                'whatif' { Write-Host ('  ' + $flauiResult.Message) }
+                default { Write-Warning $flauiResult.Message; $problems++ }
+            }
         }
 
         # 摘要的內容：桌面版的結果與派工帳號的件數。訊息只含路徑、帳號名稱與原因，不印出設定檔的其他內容。
-        $desktopLabel = switch ($flauiResult.Status) { 'added' { '新增' } 'updated' { '更新' } 'unchanged' { '未變更' } 'whatif' { '預覽（未寫入）' } default { '未完成' } }
-        $accountSummary = '派工帳號 未處理'
+        $desktopLabel = if ($codexUnused) { '略過（未使用 Codex）' } else { switch ($flauiResult.Status) { 'added' { '新增' } 'updated' { '更新' } 'unchanged' { '未變更' } 'whatif' { '預覽（未寫入）' } default { '未完成' } } }
+        $accountSummary = if ($codexUnused) { '派工帳號 沒有登記' } else { '派工帳號 未處理' }
         $accountUpdated = 0
         $accountUnchanged = 0
         $accountSkipped = 0
@@ -906,7 +922,7 @@ function Invoke-McpRegistration {
                 $accountSummary = if ($WhatIfPreference) { "派工帳號 預覽將更新 $accountPreview、未變更 $accountUnchanged、略過 $accountSkipped" } else { "派工帳號 已更新 $accountUpdated、未變更 $accountUnchanged、略過 $accountSkipped" }
             }
         }
-        else {
+        elseif (-not $codexUnused) {
             Write-Warning '桌面版的 flaui-mcp 沒有完成，派工帳號沒有被更動。請排除上面桌面版的問題後，重新執行同一個命令。'
         }
 
