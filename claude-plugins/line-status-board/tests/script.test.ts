@@ -55,3 +55,14 @@ test('P14b isQuota accepts numeric and null PrimaryWindowMinutes and rejects str
   expect(parse(account)).toBe(1)
   expect(parse({ ...account, PrimaryWindowMinutes: '43200' })).toBe(0)
 })
+
+test('subviews-8 parseScriptOutput drops the reserved coordination line', () => {
+  const lines = [
+    { LineSlug: 'coordination', WorkRoot: linked },
+    { LineSlug: 'line-one', WorkRoot: linked },
+    { LineSlug: 'Coordination', WorkRoot: linked }
+  ]
+  const parsed = parseScriptOutput(JSON.stringify({ ...doc, lines }))
+  expect(parsed.ok).toBe(true)
+  if (parsed.ok) expect(parsed.value.lines.map(item => item.LineSlug)).toEqual(['line-one', 'Coordination'])
+})

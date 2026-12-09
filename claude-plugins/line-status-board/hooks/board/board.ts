@@ -1,11 +1,11 @@
-import type { Board, BoardRow, BoardSection, BoardSummary, DotTone, IconId, SectionId, SectionState } from '../../types'
+import type { Board, BoardRow, BoardSection, BoardSummary, DotTone, IconId, RowGroupId, SectionId, SectionState, SubviewId } from '../../types'
 import { ICON_SIZE, TONE_HEX, clockText, leafName, normalizePath, relativeTime, row } from './common'
 import type { Result } from './common'
 import { buildAttention } from './attention'
 import { dispatchDetailText, dispatchRow, endedView, isOpenState, latestLineRun, lineDispatchBadge, lineHasOpenReview } from './dispatch'
 import { STAGE_LABELS, classifyLines, isLanded, lineStage, lineTone, mapSessionToLine, mergeLines } from './lines'
 import type { LandedContext, MergedLine } from './lines'
-import { executorRows, executorSummary } from './quota'
+import { executorRows, executorSummary, quotaAccountRows } from './quota'
 import type { Document } from './script'
 import { SESSION_LIMIT, filterSessions, scopedSessions, sessionDisplayName, sessionLink, sessionTone, sortSessionsByActivity, withSelfSession } from './sessions'
 import type { Session } from './sessions'
@@ -37,17 +37,29 @@ export const DIVIDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000"
 // 預設展開的區塊之間的淡分隔線，與區塊群組之間的主分隔線區分層級。
 export const LIGHT_DIVIDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1" viewBox="0 0 1000 1" preserveAspectRatio="none"><rect width="1000" height="1" fill="#80808026"/></svg>'
 export function dividerText(columns: number | undefined): string { return '─'.repeat(Math.min(200, Math.max(10, Math.floor(columns ?? 40)))) }
-export const SECTION_IDS: SectionId[] = ['running', 'lines', 'executors', 'endedDispatch', 'closedLines', 'workRoots']
+export const SECTION_IDS: SectionId[] = ['running', 'lines', 'executors']
 export const SECTION_ORDER: SectionId[] = SECTION_IDS
 export const SECTION_KEY = 'section-state'
-export const SECTION_DEFAULT_COLLAPSED: Record<SectionId, boolean> = { running: false, lines: false, executors: false, endedDispatch: true, closedLines: true, workRoots: true }
-export const SECTION_TITLES: Record<SectionId, string> = { running: 'Session 與派工', lines: '進行中的工作線', executors: '執行者狀態', endedDispatch: '已結束派工', closedLines: '已結束或停擺的線', workRoots: '工作目錄' }
-export const SECTION_UNITS: Record<SectionId, string> = { running: '項', lines: '條', executors: '個', endedDispatch: '筆', closedLines: '條', workRoots: '個' }
+export const SECTION_DEFAULT_COLLAPSED: Record<SectionId, boolean> = { running: false, lines: false, executors: false }
+export const SECTION_TITLES: Record<SectionId, string> = { running: 'Session 與派工', lines: '進行中的工作線', executors: '執行者狀態' }
+export const SECTION_UNITS: Record<SectionId, string> = { running: '項', lines: '條', executors: '個' }
+// 主畫面導覽列依序列出的子畫面；額度子畫面由執行者狀態區標題旁的「查看額度」進入。
+export const SUBVIEW_NAV_IDS: Exclude<SubviewId, 'quota'>[] = ['dispatchHistory', 'closedLines', 'workRoots']
+export const SUBVIEW_TITLES: Record<SubviewId, string> = { quota: '執行者額度', dispatchHistory: '派工歷史', closedLines: '已結束或停擺的線', workRoots: '工作目錄' }
+export const SUBVIEW_UNITS: Record<SubviewId, string> = { quota: '個', dispatchHistory: '筆', closedLines: '條', workRoots: '個' }
+export const SUBVIEW_ICONS: Record<Exclude<SubviewId, 'quota'>, IconId> = { dispatchHistory: 'dispatch', closedLines: 'lines', workRoots: 'workRoots' }
+// 導覽列按鈕標題後的計數與箭頭；數量未知（區塊讀取失敗）時只留箭頭。
+export function subviewCountSuffix(id: SubviewId, count: number | null): string {
+  return count === null ? ' ›' : ` ${count} ${SUBVIEW_UNITS[id]} ›`
+}
 export const ATTENTION_TITLE = '需要你處理'
 // 面板欄數低於此值時，三格摘要條省略說明列（窄版三欄寬度不足）；初值待實機調整。
 export const KPI_CAPTION_MIN_COLUMNS = 36
+// 面板欄數低於此值時，頁尾改為兩列（第一列最後更新，第二列按鈕）。
+export const FOOTER_STACK_BELOW_COLUMNS = KPI_CAPTION_MIN_COLUMNS
 // 各區塊的預設圖示；列自帶 icon 時以列為準。
-export const SECTION_ICONS: Record<SectionId, IconId> = { running: 'sessions', lines: 'lines', executors: 'quota', endedDispatch: 'dispatch', closedLines: 'lines', workRoots: 'workRoots' }
+export const SECTION_ICONS: Record<RowGroupId, IconId> = { running: 'sessions', lines: 'lines', executors: 'quota', quotaAccounts: 'quota', endedDispatch: 'dispatch', closedLines: 'lines', workRoots: 'workRoots' }
+export const QUOTA_PENDING_TEXT = '尚未取得額度資料，稍後自動查詢。'
 export const CLOSED_LINES_NOTE = '超過 30 天沒有活動的線不列出'
 export function normalizeSectionState(value: unknown): SectionState {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
@@ -102,7 +114,7 @@ export function errorBoard(message: string, label: string | null = null): Board 
   return {
     summary: { attention: 0, attentionTone: null, runningSessions: 0, runningDispatches: 0, executors: null },
     attention: [],
-    sections: { running: emptySection(message), lines: emptySection(message), executors: emptySection(message), closedLines: emptySection(message), workRoots: emptySection(message) },
+    sections: { running: emptySection(message), lines: emptySection(message), executors: emptySection(message), quotaAccounts: emptySection(message), closedLines: emptySection(message), workRoots: emptySection(message) },
     ended: { items: [], totalRuns: 0, abnormalRuns: 0, note: null, errorMessage: message },
     currentLabel: label,
     scannedRoots: [],
@@ -111,7 +123,7 @@ export function errorBoard(message: string, label: string | null = null): Board 
     errorMessage: message
   }
 }
-export function buildBoard(script: Result<Document>, sessions: Result<Session[]>, now: Date, current: CurrentRepo | null = null, branches: ReadonlySet<string> | null = null, waiting: WaitingEntry[] = [], self: Session | null = null): Board {
+export function buildBoard(script: Result<Document>, sessions: Result<Session[]>, now: Date, current: CurrentRepo | null = null, branches: ReadonlySet<string> | null = null, waiting: WaitingEntry[] = [], self: Session | null = null, quotaKnown = true): Board {
   if (!script.ok) return errorBoard(script.error, currentLabel(current))
   const data = script.value
   const nowMs = now.getTime()
@@ -167,7 +179,10 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
     return row(name, { dot: rootTone(root), right: branchText(root), rightTone: branchTone(root) ?? undefined, rightShrink: true, detail: rootDetail(root), isCurrent })
   })
   const executors = sectionOf(executorRows(data.quota, dispatch, now))
-  if (data.warnings.length) executors.warning = data.warnings.join(' / ')
+  const executorWarnings = quotaKnown ? data.warnings : [QUOTA_PENDING_TEXT, ...data.warnings]
+  if (executorWarnings.length) executors.warning = executorWarnings.join(' / ')
+  const quotaAccounts = sectionOf(quotaAccountRows(data.quota, dispatch, now))
+  if (!quotaKnown) quotaAccounts.warning = QUOTA_PENDING_TEXT
   const closedLines = sectionOf(classified.closed.map(lineRow))
   closedLines.note = CLOSED_LINES_NOTE
   const attention = buildAttention({
@@ -177,7 +192,7 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   return {
     summary: { attention: attention.length, attentionTone: attention.some(item => item.tone === 'error') ? 'error' : attention.length > 0 ? 'warning' : null, runningSessions, runningDispatches, executors: executorSummary(data.quota, dispatch, now) },
     attention,
-    sections: { running: runningSection, lines: sectionOf(classified.active.map(lineRow)), executors, closedLines, workRoots: sectionOf(roots) },
+    sections: { running: runningSection, lines: sectionOf(classified.active.map(lineRow)), executors, quotaAccounts, closedLines, workRoots: sectionOf(roots) },
     ended: endedView(dispatch, now),
     currentLabel: currentLabel(current),
     scannedRoots: data.scannedRoots,

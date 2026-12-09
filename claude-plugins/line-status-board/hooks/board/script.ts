@@ -2,7 +2,7 @@ import { isRecord } from './common'
 import type { Result } from './common'
 import { parseDispatch } from './dispatch'
 import type { Dispatch } from './dispatch'
-import { isLine } from './lines'
+import { isLine, isListedLine } from './lines'
 import type { Line } from './lines'
 import { isQuota } from './quota'
 import type { Quota } from './quota'
@@ -19,7 +19,7 @@ export function parseScriptOutput(stdout: string): Result<Document> {
     const value: unknown = JSON.parse(stdout.slice(start, end + 1))
     if (!isRecord(value) || !Array.isArray(value.scannedRoots)) throw new Error('缺少 scannedRoots')
     if (!value.scannedRoots.every(item => typeof item === 'string') || !Array.isArray(value.lines) || !Array.isArray(value.workRoots) || !Array.isArray(value.quota)) throw new Error('腳本資料格式錯誤')
-    return { ok: true, value: { scannedRoots: value.scannedRoots, lines: value.lines.filter(isLine), workRoots: value.workRoots.filter(isRoot), quota: value.quota.filter(isQuota), warnings: Array.isArray(value.warnings) ? value.warnings.filter((item): item is string => typeof item === 'string') : [], dispatch: parseDispatch(value.dispatch) } }
+    return { ok: true, value: { scannedRoots: value.scannedRoots, lines: value.lines.filter(isLine).filter(isListedLine), workRoots: value.workRoots.filter(isRoot), quota: value.quota.filter(isQuota), warnings: Array.isArray(value.warnings) ? value.warnings.filter((item): item is string => typeof item === 'string') : [], dispatch: parseDispatch(value.dispatch) } }
   } catch (error) {
     return { ok: false, error: String(error instanceof Error ? error.message : error).slice(0, 120) }
   }

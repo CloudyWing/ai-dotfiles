@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import type { Dispatch, DispatchRun } from '../hooks/board/dispatch'
-import { INACTIVE_AFTER_MS, STAGE_LABELS, STALE_CUTOFF_MS, checkpointKind, classifyLines, isLanded, isLine, lineStage, mergeLines, mapSessionToLine, lineTone, parseFeatureBranches } from '../hooks/board/lines'
+import { COORDINATION_LINE_SLUG, INACTIVE_AFTER_MS, STAGE_LABELS, STALE_CUTOFF_MS, checkpointKind, classifyLines, isLanded, isLine, isListedLine, lineStage, mergeLines, mapSessionToLine, lineTone, parseFeatureBranches } from '../hooks/board/lines'
 import type { Line, MergedLine, StageContext } from '../hooks/board/lines'
 import { DIM_AFTER_MS, STALE_MS } from '../hooks/board/common'
 import type { Document } from '../hooks/board/script'
@@ -216,4 +216,12 @@ test('P2-e unique linked line', () => {
 test('P2-f ambiguous and main worktree', () => {
   expect(mapSessionToLine({ cwd: root, name: 'cost-reduction' }, doc)).toBe(null)
   expect(mapSessionToLine({ cwd: linked }, { ...doc, lines: [...doc.lines, { LineSlug: 'other', WorkRoot: linked }] })).toBe(null)
+})
+
+test('subviews-8 isListedLine rejects only the reserved slug', () => {
+  expect(COORDINATION_LINE_SLUG).toBe('coordination')
+  expect(isListedLine(line('coordination'))).toBe(false)
+  expect(isListedLine(line('Coordination'))).toBe(true)
+  expect(isListedLine(line('coordination-notes'))).toBe(true)
+  expect(isListedLine(line('line-one'))).toBe(true)
 })

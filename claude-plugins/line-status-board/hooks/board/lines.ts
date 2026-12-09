@@ -13,6 +13,11 @@ export function isLine(value: unknown): value is Line {
     && ['Kind', 'SemanticLabel', 'CheckpointType', 'CheckpointUpdatedUtc', 'NextStepSummary', 'CreatedUtc', 'ReportUpdatedUtc', 'Error'].every(key => optional(value[key], 'string'))
     && ['HasRequirementSummary', 'HasDesign', 'HasClosureReport'].every(key => optional(value[key], 'boolean'))
 }
+export const COORDINATION_LINE_SLUG = 'coordination'
+// 保留 slug 的全貌文件線不列入任何工作線清單。
+export function isListedLine(line: Line): boolean {
+  return line.LineSlug !== COORDINATION_LINE_SLUG
+}
 export function mapSessionToLine(session: Session, document: { lines: Line[]; scannedRoots: string[]; workRoots: Root[] }): string | null {
   const named = document.lines.find(line => session.name && line.LineSlug === session.name)
   if (named) return named.LineSlug

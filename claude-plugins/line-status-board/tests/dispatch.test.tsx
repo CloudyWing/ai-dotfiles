@@ -5,7 +5,7 @@ import { buildBoard } from '../hooks/board/board'
 import { durationText } from '../hooks/board/common'
 import { dispatchDetailText, dispatchResultText, dispatchRow, parseDispatch, DISPATCH_PAGE_SIZE, dispatchTaskLabel, endedSource, endedView, lineDispatchBadge, mergeEndedRuns, pageEnded } from '../hooks/board/dispatch'
 import type { Dispatch, DispatchRun, DispatchHistoryItem } from '../hooks/board/dispatch'
-import { accountExtra, statusText, antigravityRow, codexQuotaRow, executorRows, executorSummary } from '../hooks/board/quota'
+import { accountExtra, statusText, antigravityRow, codexQuotaRow, codexStatusRow, executorRows, executorSummary, quotaAccountRows } from '../hooks/board/quota'
 import { parseScriptOutput, reusableScriptOutput, scriptSignature, SCRIPT_CACHE_KEY } from '../hooks/board/script'
 import type { Document } from '../hooks/board/script'
 import { parseSelfSessionId } from '../hooks/board/sessions'
@@ -154,7 +154,7 @@ test('usage-limit-display account row shows the recorded recovery time before th
   const rowFor = (account: Record<string, unknown>, limited = false) => {
     const value = documentWith({ runs: [], accounts: [{ Name: 'acct-a', Unsupported: [], ...account }], totalCount: 0, warnings: [], error: null })
     value.quota = [limited ? { Name: 'acct-a', State: 'unknown', ErrorKind: 'limit-reached' } : { Name: 'acct-a', State: 'ok', PrimaryRemaining: 40 }]
-    return buildBoard({ ok: true, value }, { ok: true, value: [] }, now).sections.executors.rows[0]
+    return buildBoard({ ok: true, value }, { ok: true, value: [] }, now).sections.quotaAccounts.rows[0]
   }
   const until = new Date(now.getTime() + 3 * 3600000)
   const untilText = new Date(until.getTime()).toISOString()
@@ -592,7 +592,7 @@ test('Z2a the running section renders dispatch rows, an empty state and a copy b
   const empty: Board = { ...filled, sections: { ...filled.sections, running: { rows: [], total: 0, errorMessage: null } }, dispatchDetail: null }
   let current: Board = filled
   const copied: string[] = []
-  on('state.get', ($, e, next) => e.key === 'snapshot' ? { value: { value: { shape: 'snapshot-9', value: current }, version: 1 } } : next(e))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? { value: { value: { shape: 'snapshot-10', value: current }, version: 1 } } : next(e))
   on('ui.copy', (_, e) => { copied.push(e.text); return { value: { isCopied: true } } })
   on('ui.toast', () => ({ value: undefined }))
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -773,7 +773,10 @@ test('Z4 executor rows list Codex accounts first and mark an Antigravity permiss
   const agy = { Name: 'agy', Platform: 'antigravity', Unsupported: [], PermissionStatus: 'mismatch', LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' }
   const value = dispatch([], { accounts: [agy] as Dispatch['accounts'] })
   const rows = executorRows([{ Name: 'a', State: 'ok', PrimaryRemaining: 40 }], value, now)
-  expect(rows.map(item => [item.name, item.right, item.wrap])).toEqual([['a', '剩 40%', true], ['Antigravity', '權限不符', true]])
+  expect(rows.map(item => [item.name, item.right, item.wrap])).toEqual([['a', '可用', true], ['Antigravity', '權限不符', true]])
+  expect(rows[0].bar).toBe(null)
+  const quotaRows = quotaAccountRows([{ Name: 'a', State: 'ok', PrimaryRemaining: 40 }], value, now)
+  expect(quotaRows.map(item => [item.name, item.right, item.wrap])).toEqual([['a', '剩 40%', true], ['Antigravity', '權限不符', true]])
   expect(rows[1].tone).toBe('normal')
   expect(rows[1].rightTone).toBe('error')
   expect(rows[1].dot).toBe('error')
@@ -942,4 +945,29 @@ test('Z7-x Antigravity dot stays grey and the right side says available when the
   // 只有權限不符或額度用完時圓點才是紅色。
   expect(rowOf({ LastResult: 'failed', PermissionStatus: 'mismatch' }).dot).toBe('error')
   expect(rowOf({ LastResult: 'failed', UsageLimitUntilUtc: new Date(now.getTime() + 3600000).toISOString() }).dot).toBe('error')
+})
+
+test('subviews-2 main executor rows show availability only', () => {
+  const accounts = [{ Name: 'acct-a', Unsupported: [], UsageLimitUntilUtc: new Date(now.getTime() + 3 * 3600000).toISOString(), UsageLimitBasis: 'server-reset' }, { Name: 'acct-b', Unsupported: [] }]
+  const value = dispatch([], { accounts: accounts as Dispatch['accounts'] })
+  const quota = [{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 100, SecondaryRemaining: 90 }, { Name: 'acct-b', State: 'ok', PrimaryRemaining: 55, SecondaryRemaining: 20 }]
+  const rows = executorRows(quota, value, now)
+  expect(rows.map(item => [item.name, item.right])).toEqual([['acct-b', '可用'], ['acct-a', '已達上限']])
+  expect(rows.every(item => item.bar === null && item.detail === null)).toBe(true)
+  expect(rows[1].rightTone).toBe('error')
+  expect(segmentsText(rows[1].extra)).toMatch(/^恢復 /)
+  expect(codexStatusRow({ Name: 'acct-b', State: 'ok', PrimaryRemaining: 55 }, value, now).dot).toBe('inactive')
+})
+test('subviews-3 quota rows keep both the remaining quota and the health record limit', () => {
+  const until = new Date(now.getTime() + 3 * 3600000)
+  const value = dispatch([], { accounts: [{ Name: 'acct-a', Unsupported: [], UsageLimitUntilUtc: until.toISOString(), UsageLimitBasis: 'server-reset' }] as Dispatch['accounts'] })
+  const rows = quotaAccountRows([{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 100, PrimaryWindowMinutes: 300 }], value, now)
+  expect(rows[0].right).toBe('剩 100%')
+  expect(rows[0].dot).toBe('error')
+  expect(rows[0].bar).toEqual({ percent: 100, tone: 'inactive', window: '5 小時' })
+  expect(segmentsText(rows[0].extra)).toMatch(/^額度用完 · 恢復 /)
+  const ok = quotaAccountRows([{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 100 }], dispatch([], { accounts: [{ Name: 'acct-a', Unsupported: [] }] as Dispatch['accounts'] }), now)
+  expect(ok[0].dot).toBe('inactive')
+  const agy = quotaAccountRows([], dispatch([], { accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [] }] as Dispatch['accounts'] }), now)
+  expect(segmentsText(agy[0].extra)).toMatch(/^不提供額度查詢 · /)
 })

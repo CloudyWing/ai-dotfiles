@@ -3,6 +3,8 @@ import type { Board, BoardAttentionItem, BoardRow, CleanupItem, CleanupPlan, Sec
 import type { Engine, On } from 'claude-code'
 import { DIVIDER_SVG, LIGHT_DIVIDER_SVG, KPI_CAPTION_MIN_COLUMNS, buildBoard } from '../hooks/board/board'
 import { BADGE_BG, DISABLED_TEXT, NEUTRAL_BADGE_BG, TONE_BG } from '../hooks/board/common'
+import { buttonTier } from '../hooks/board/buttons'
+import type { ButtonTier } from '../hooks/board/buttons'
 import { antigravityRow } from '../hooks/board/quota'
 import { SELF_SESSION_TIMEOUT_MS } from '../hooks/board/sessions'
 import { notify } from '../hooks/register'
@@ -21,7 +23,8 @@ const snapshot: Board = {
   sections: {
     running: section([{ ...row, dot: 'success', tag: 'line-one', right: '剛剛' }]),
     lines: section(),
-    executors: section([{ ...row, dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '週 ', tone: 'normal' }, { text: '28%', tone: 'warning' }] }]),
+    executors: section([{ ...row, name: 'account', tag: 'Codex', right: '可用' }]),
+    quotaAccounts: section([{ ...row, name: 'account', tag: 'Codex', dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '5 小時 · 週 ', tone: 'normal' }, { text: '28%', tone: 'warning' }] }]),
     closedLines: section([{ ...row, name: 'closed-row' }]),
     workRoots: section([{ ...row, dot: 'warning', right: 'main', rightShrink: true, isCurrent: true, detail: [{ text: '3', tone: 'warning' }, { text: ' 未 commit', tone: 'normal' }] }])
   },
@@ -32,9 +35,28 @@ const snapshot: Board = {
   dispatchDetail: null,
   errorMessage: null
 }
-const snapshotAnswer = (value: Board | null, shape = 'snapshot-9') => ({ value: { value: { shape, value }, version: 1 } })
+const snapshotAnswer = (value: Board | null, shape = 'snapshot-10') => ({ value: { value: { shape, value }, version: 1 } })
 const sectionKey = 'section-state'
-const expandAll: Record<string, SectionState> = { [sectionKey]: { endedDispatch: false, closedLines: false, workRoots: false } }
+const expandAll: Record<string, SectionState> = { [sectionKey]: { running: false, lines: false, executors: false } }
+type Mounted = Awaited<ReturnType<Engine['ui']['mount']>>
+// 子畫面的入口只在總覽畫面；已停在子畫面時不重複進入。
+const openSubview = async (ui: Mounted, id: string) => { if (await ui.find({ type: 'Button', key: `open-${id}` })) await ui.press({ key: `open-${id}` }) }
+const backToOverview = async (ui: Mounted) => { if (await ui.find({ type: 'Button', key: 'back-overview' })) await ui.press({ key: 'back-overview' }) }
+const standardKeys = /^(copy-dispatch|cleanup-open|refresh|back-overview|copy-diagnostic|cleanup-relist|cleanup-cancel|cleanup-close|cleanup-retry|copy-login-.+|attention-open-.+|cleanup-mark-.+|cleanup-unmark-.+)$/
+const primaryKeys = /^(cleanup-confirm|quota-requery)$/
+// 畫面上的每顆按鈕屬於三層級之一，層級由 key 決定；錯誤卡的 refresh 是主要層級，頁尾的 refresh 是一般層級。
+async function expectButtonTiers(ui: Mounted, errorCard = false): Promise<void> {
+  const buttons = await ui.findAll({ type: 'Button' })
+  expect(buttons.length).toBeGreaterThan(0)
+  for (const item of buttons) {
+    const key = String(item.key)
+    const expected: ButtonTier = (errorCard && key === 'refresh') || primaryKeys.test(key) ? 'primary' : standardKeys.test(key) ? 'standard' : 'text'
+    expect([key, buttonTier(item.props)]).toEqual([key, expected])
+    if (expected === 'text') expect([key, await ui.find({ type: 'Text', text: String(item.props.label) }) === undefined]).toEqual([key, false])
+    else expect([key, item.props.dimColor]).toEqual([key, undefined])
+    if (expected === 'standard') expect([key, item.props.plain]).toEqual([key, undefined])
+  }
+}
 const keysOf = async (ui: { findAll: (query: { type: string }) => Promise<{ key?: string | null }[]> }, type: string) => (await ui.findAll({ type })).map(item => item.key)
 
 const loginText = '$env:CODEX_HOME = "C:\\Users\\X\\.codex-a"; codex login; Remove-Item Env:CODEX_HOME'
@@ -66,7 +88,11 @@ test('P7 phase 4 opens only Desktop Session rows through process fallback', asyn
   await desktop.press({ key: 'session-open-0' })
   expect(calls).toEqual([['explorer.exe', link]])
   expect(toasts).toEqual([])
-  for (const name of ['plain session', 'quota row', 'line row', 'root row']) expect(await desktop.find({ type: 'Text', text: name })).not.toBe(undefined)
+  for (const name of ['plain session', 'quota row', 'line row']) expect(await desktop.find({ type: 'Text', text: name })).not.toBe(undefined)
+  expect(await desktop.find({ type: 'Text', text: 'root row' })).toBe(undefined)
+  await desktop.press({ key: 'open-workRoots' })
+  expect(await desktop.find({ type: 'Text', text: 'root row' })).not.toBe(undefined)
+  await desktop.press({ key: 'back-overview' })
   await desktop.unmount()
   for (const surface of ['terminal', 'mobile', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
@@ -141,12 +167,19 @@ test('R1 desktop components and refresh', async ($, on) => {
   mock.store(on, expandAll)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  for (const id of ['running', 'lines', 'executors', 'endedDispatch', 'closedLines', 'workRoots']) {
+  for (const id of ['running', 'lines', 'executors']) {
     expect(await ui.find({ type: 'Button', key: `toggle-${id}` })).not.toBe(undefined)
     expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
   }
-  expect((await ui.findAll({ type: 'Svg' })).some(item => /剩餘/.test(String(item.props.alt)))).toBe(true)
+  for (const id of ['quota', 'dispatchHistory', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Button', key: `open-${id}` })).not.toBe(undefined)
+  expect((await ui.findAll({ type: 'Svg' })).some(item => /剩餘/.test(String(item.props.alt)))).toBe(false)
   expect(await ui.find({ type: 'Button', key: 'refresh' })).not.toBe(undefined)
+  for (const [id, rowGroup] of [['quota', 'quotaAccounts'], ['dispatchHistory', 'endedDispatch'], ['closedLines', 'closedLines'], ['workRoots', 'workRoots']] as const) {
+    await openSubview(ui, id)
+    expect(await ui.find({ type: 'Box', key: `row-${rowGroup}-0` })).not.toBe(undefined)
+    if (id === 'quota') expect((await ui.findAll({ type: 'Svg' })).some(item => /剩餘/.test(String(item.props.alt)))).toBe(true)
+    await backToOverview(ui)
+  }
   await ui.unmount()
 })
 test('R2 toggle persists and restores', async ($, on) => {
@@ -165,37 +198,36 @@ test('R2 toggle persists and restores', async ($, on) => {
   expect(stored).toEqual({ lines: false })
   await ui.unmount()
 })
-test('R2b opening a default-collapsed section writes an explicit false and keeps the other stored values', async ($, on) => {
+test('R2b opening a collapsed section writes an explicit false and keeps the other stored values', async ($, on) => {
   let stored: unknown = { executors: true }
   on('store.get', () => ({ value: stored }))
   on('store.set', ($, e) => { stored = e.value; return { value: undefined } })
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).toBe(undefined)
-  await ui.press({ key: 'toggle-workRoots' })
-  expect(stored).toEqual({ executors: true, workRoots: false })
-  expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).not.toBe(undefined)
-  await ui.press({ key: 'toggle-closedLines' })
-  expect(stored).toEqual({ executors: true, workRoots: false, closedLines: false })
+  expect(await ui.find({ type: 'Box', key: 'row-executors-0' })).toBe(undefined)
+  await ui.press({ key: 'toggle-executors' })
+  expect(stored).toEqual({ executors: false })
+  expect(await ui.find({ type: 'Box', key: 'row-executors-0' })).not.toBe(undefined)
+  await ui.press({ key: 'toggle-lines' })
+  expect(stored).toEqual({ executors: false, lines: true })
   await ui.unmount()
 })
 test('R3 stored collapse on new session', async ($, on) => {
-  mock.store(on, { [sectionKey]: { executors: true, workRoots: false } })
+  mock.store(on, { [sectionKey]: { executors: true } })
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Box', key: 'row-executors-0' })).toBe(undefined)
-  expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).not.toBe(undefined)
   for (const id of ['running', 'lines']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
-  for (const id of ['endedDispatch', 'closedLines']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
+  for (const id of ['quotaAccounts', 'endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
   await ui.unmount()
 })
-for (const [label, value] of [['missing', undefined], ['string', 'x'], ['array', ['bogus']], ['object', {}], ['unknown keys', { bogus: true }], ['non boolean', { running: 'yes', workRoots: 1 }]] as const) {
-  test(`R4 invalid store ${label} falls back to the default collapsed set`, async ($, on) => {
+for (const [label, value] of [['missing', undefined], ['string', 'x'], ['array', ['bogus']], ['object', {}], ['unknown keys', { bogus: true }], ['non boolean', { running: 'yes', executors: 1 }]] as const) {
+  test(`R4 invalid store ${label} falls back to the default expanded set`, async ($, on) => {
     mock.store(on, value === undefined ? {} : { [sectionKey]: value })
     on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     for (const id of ['running', 'lines', 'executors']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
-    for (const id of ['endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
+    for (const id of ['quotaAccounts', 'endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
     await ui.unmount()
   })
 }
@@ -205,8 +237,12 @@ test('R5 non desktop uses text bars', async ($, on) => {
   for (const surface of ['terminal', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Svg' })).toBe(undefined)
-    expect(await ui.find({ type: 'Text', text: /[█░]/ })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: /[█░]/ })).toBe(undefined)
     expect((await ui.findAll({ type: 'Text', text: /^─+$/ })).length).toBe(1)
+    await openSubview(ui, 'quota')
+    expect(await ui.find({ type: 'Svg' })).toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: /[█░]/ })).not.toBe(undefined)
+    await backToOverview(ui)
     await ui.unmount()
   }
 })
@@ -216,7 +252,7 @@ test('R6 no old header or extra buttons', async ($, on) => {
   for (const surface of ['desktop', 'terminal', 'mobile', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ type: 'Text', text: /Session（|● 執行中/ })).toBe(undefined)
-    expect((await ui.findAll({ type: 'Button' })).length).toBe(8)
+    expect((await ui.findAll({ type: 'Button' })).length).toBe(9)
     await ui.unmount()
   }
 })
@@ -224,10 +260,10 @@ test('R10 R11 section order, default collapse and titles', async ($, on) => {
   mock.store(on)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'toggle-endedDispatch', 'toggle-closedLines', 'toggle-workRoots', 'cleanup-open', 'refresh'])
-  for (const title of ['Session 與派工 1 項 ▾', '進行中的工作線 1 條 ▾', '執行者狀態 1 個 ▾', '已結束派工 3 筆 ▸', '已結束或停擺的線 1 條 ▸', '工作目錄 1 個 ▸']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
+  expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
+  for (const title of ['Session 與派工 1 項 ▾', '進行中的工作線 1 條 ▾', '執行者狀態 1 個 ▾', '派工歷史 3 筆 ›', '已結束或停擺的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
   for (const id of ['running', 'lines', 'executors']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).not.toBe(undefined)
-  for (const id of ['endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
+  for (const id of ['quotaAccounts', 'endedDispatch', 'closedLines', 'workRoots']) expect(await ui.find({ type: 'Box', key: `row-${id}-0` })).toBe(undefined)
   await ui.unmount()
 })
 test('R10b section titles show both numbers when only part of the rows is listed', async ($, on) => {
@@ -241,21 +277,31 @@ test('R10b section titles show both numbers when only part of the rows is listed
 test('R11b empty states say why and what to do next', async ($, on) => {
   const none = { rows: [], total: 0, errorMessage: null }
   mock.store(on, expandAll)
-  const empty: Board = { ...snapshot, summary: { ...snapshot.summary, runningSessions: 0, executors: null }, sections: { running: none, lines: none, executors: none, closedLines: none, workRoots: none }, ended: endedOf([]) }
+  const empty: Board = { ...snapshot, summary: { ...snapshot.summary, runningSessions: 0, executors: null }, sections: { running: none, lines: none, executors: none, quotaAccounts: none, closedLines: none, workRoots: none }, ended: endedOf([]) }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(empty) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   for (const text of [
     '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
     '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。',
-    '沒有 Codex 帳號資料，請確認派工帳號已登記。',
-    '還沒有已結束的派工，派工完成後會列在這裡。',
-    '最近 30 天內沒有已結束或停擺的線。',
-    '沒有可掃描的工作目錄，請確認「掃描位置」設定。'
+    '沒有 Codex 帳號資料，請確認派工帳號已登記。'
   ]) {
     const found = await ui.find({ type: 'Text', text })
     expect(found).not.toBe(undefined)
     expect(found?.props.size).toBe('caption')
   }
+  for (const [id, text] of [
+    ['quota', '沒有 Codex 帳號資料，請確認派工帳號已登記。'],
+    ['dispatchHistory', '還沒有已結束的派工，派工完成後會列在這裡。'],
+    ['closedLines', '最近 30 天內沒有已結束或停擺的線。'],
+    ['workRoots', '沒有可掃描的工作目錄，請確認「掃描位置」設定。']
+  ] as const) {
+    await openSubview(ui, id)
+    const found = await ui.find({ type: 'Text', text })
+    expect(found).not.toBe(undefined)
+    expect(found?.props.size).toBe('caption')
+    await backToOverview(ui)
+  }
+  await openSubview(ui, 'dispatchHistory')
   expect(await ui.find({ type: 'Button', key: 'ended-filter-all' })).toBe(undefined)
   await ui.unmount()
 })
@@ -273,10 +319,15 @@ test('R12 R13 dot and number colours', async ($, on) => {
   mock.store(on, expandAll)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['success', 'inactive', 'warning', 'inactive', 'inactive', 'warning'])
+  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['success', 'inactive', 'inactive'])
+  await openSubview(ui, 'workRoots')
+  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['warning'])
   expect((await ui.findAll({ type: 'Text' })).some(x => x.text === '3' && x.props.color === 'warning')).toBe(true)
-  expect((await ui.findAll({ type: 'Text' })).some(x => x.text === '28%' && x.props.color === 'warning')).toBe(true)
   expect((await ui.findAll({ type: 'Text' })).some(x => x.text === ' 未 commit' && x.props.dimColor === true)).toBe(true)
+  await backToOverview(ui)
+  await openSubview(ui, 'quota')
+  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).map(x => x.props.color)).toEqual(['warning'])
+  expect((await ui.findAll({ type: 'Text' })).some(x => x.text === '28%' && x.props.color === 'warning')).toBe(true)
   await ui.unmount()
 })
 test('R14 R15 dividers and icons', async ($, on) => {
@@ -308,31 +359,33 @@ test('R16 layout shrink, padding and current background', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const boxes = await ui.findAll({ type: 'Box' })
   expect(boxes.find(x => x.text === '剛剛')?.props.flexShrink).toBe(0)
-  expect(boxes.filter(x => x.props.flexShrink === 8).length).toBe(1)
+  expect(boxes.filter(x => x.props.flexShrink === 8).length).toBe(2)
   expect(boxes.some(x => x.props.flexShrink === 1)).toBe(true)
   expect(boxes.filter(x => x.props.paddingLeft === 'xs').length).toBe(3)
   expect(boxes.filter(x => x.props.paddingLeft === 2).length).toBe(0)
   expect((await ui.find({ type: 'Box', key: 'row-running-0' }))?.props.backgroundColor).toBe(undefined)
   await ui.unmount()
   const open = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await open.press({ key: 'toggle-workRoots' })
+  await openSubview(open, 'workRoots')
   expect((await open.find({ type: 'Box', key: 'row-workRoots-0' }))?.props.backgroundColor).toBe('#80808014')
+  expect((await open.findAll({ type: 'Box' })).filter(x => x.props.flexShrink === 8).length).toBe(1)
   await open.unmount()
 })
-test('R17 closed lines toggle persists independently and keeps the other sections', async ($, on) => {
+test('R17 the closed lines subview opens from the navigation row and writes nothing to the store', async ($, on) => {
   let stored: unknown = { running: true }
   on('store.get', () => ({ value: stored }))
   on('store.set', ($, e) => { stored = e.value; return { value: undefined } })
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▸' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ›' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).toBe(undefined)
-  await ui.press({ key: 'toggle-closedLines' })
+  await ui.press({ key: 'open-closedLines' })
   expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '超過 30 天沒有活動的線不列出' })).toBe(undefined)
-  expect(stored).toEqual({ running: true, closedLines: false })
-  await ui.press({ key: 'toggle-closedLines' })
-  expect(stored).toEqual({ running: true, closedLines: true })
+  expect(await ui.find({ type: 'Button', key: 'back-overview' })).not.toBe(undefined)
+  await ui.press({ key: 'back-overview' })
+  expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).toBe(undefined)
+  expect(stored).toEqual({ running: true })
   await ui.unmount()
 })
 test('R17b the closed lines note shows under the rows', async ($, on) => {
@@ -340,6 +393,7 @@ test('R17b the closed lines note shows under the rows', async ($, on) => {
   const noted: Board = { ...snapshot, sections: { ...snapshot.sections, closedLines: { ...snapshot.sections.closedLines, note: '超過 30 天沒有活動的線不列出' } } }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(noted) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openSubview(ui, 'closedLines')
   expect((await ui.find({ type: 'Text', text: '超過 30 天沒有活動的線不列出' }))?.props.size).toBe('caption')
   await ui.unmount()
 })
@@ -375,23 +429,26 @@ test('R21 stage label and subtitles use the agreed text sizes', async ($, on) =>
   expect((await ui.findAll({ type: 'Text' })).some(item => item.props.size === 'caption' && item.text === '第二階段')).toBe(true)
   await ui.unmount()
 })
-test('R22 quota text and the folded label', async ($, on) => {
+test('R22 the main screen shows availability and the quota subview shows the remaining quota', async ($, on) => {
   mock.store(on)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '剩 40%' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '可用' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ›' })).not.toBe(undefined)
+  await ui.press({ key: 'open-quota' })
   expect(await ui.find({ type: 'Text', text: '剩 40%' })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▸' })).not.toBe(undefined)
-  await ui.press({ key: 'toggle-closedLines' })
-  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▾' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '可用' })).toBe(undefined)
   await ui.unmount()
 })
 
 test('R23 quota row without a weekly window', async ($, on) => {
   mock.store(on)
-  const noWeekly: Board = { ...snapshot, sections: { ...snapshot.sections, executors: section([{ ...row, dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '無週視窗', tone: 'normal' }] }]) } }
+  const noWeekly: Board = { ...snapshot, sections: { ...snapshot.sections, quotaAccounts: section([{ ...row, dot: 'warning', right: '剩 40%', bar: { percent: 40, tone: 'warning', window: '5 小時' }, detail: [{ text: '無週視窗', tone: 'normal' }] }]) } }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(noWeekly) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Box', key: 'row-executors-0' })).not.toBe(undefined)
+  await openSubview(ui, 'quota')
+  expect(await ui.find({ type: 'Box', key: 'row-quotaAccounts-0' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '無週視窗' })).not.toBe(undefined)
   await ui.unmount()
 })
@@ -407,6 +464,7 @@ test('R24 quota bar alt text follows the account window length', async ($, on) =
   const built = buildBoard({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota, warnings: [] } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z'), null)
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(built) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openSubview(ui, 'quota')
   const alts = (await ui.findAll({ type: 'Svg' })).map(item => String(item.props.alt)).filter(alt => /剩餘/.test(alt))
   expect(alts).toEqual(['30 天剩餘 40%', '5 小時剩餘 40%', '5 小時剩餘 40%', '30 天剩餘量未知'])
   await ui.unmount()
@@ -466,6 +524,7 @@ test('Z5 the loading card shows while the board is absent and cleanup is disable
     expect(await ui.find({ type: 'Text', text: '正在掃描執行中的 Session、工作線、派工紀錄與執行者額度。' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).toBe(undefined)
     expect(await ui.find({ type: 'Text', text: '清理…' })).not.toBe(undefined)
+    expect((await ui.find({ type: 'Text', text: '清理…' }))?.props.color).toBe(DISABLED_TEXT)
     expect(await ui.find({ type: 'Text', text: '尚未取得掃描範圍，暫不可清理' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Button', key: 'refresh' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Button', key: 'toggle-running' })).toBe(undefined)
@@ -484,7 +543,7 @@ test('Z5 the error card keeps the raw error off the screen and copies diagnostic
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: '無法取得工作總覽資料' })).not.toBe(undefined)
   expect((await ui.findAll({ type: 'Text' })).some(item => /boom|secret/.test(String(item.text)))).toBe(false)
-  expect(await keysOf(ui, 'Button')).toEqual(['refresh', 'copy-diagnostic', 'toggle-running', 'toggle-workRoots'])
+  expect(await keysOf(ui, 'Button')).toEqual(['refresh', 'copy-diagnostic', 'toggle-running'])
   expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '因狀態查詢失敗而無法判定掃描範圍，恢復後重新整理將自動補齊。' })).not.toBe(undefined)
   await ui.press({ key: 'copy-diagnostic' })
@@ -492,17 +551,19 @@ test('Z5 the error card keeps the raw error off the screen and copies diagnostic
   expect(JSON.parse(copied[0])).toEqual({ error: 'boom at C:\\secret\\Get-LineStatus.ps1' })
   await ui.unmount()
 })
-test('Z5 the ended dispatch section pages and filters the merged rows', async ($, on) => {
+test('Z5 the dispatch history subview pages and filters the merged rows', async ($, on) => {
   mock.store(on, expandAll)
   const items = Array.from({ length: 25 }, (_, index) => endedItem(`ended-${String(index).padStart(2, '0')}`, index % 5 === 0))
   const many: Board = { ...snapshot, ended: endedOf(items) }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(many) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const rows = async () => (await keysOf(ui, 'Box')).filter(key => /^row-endedDispatch-/.test(String(key))).length
-  expect(await ui.find({ type: 'Text', text: '已結束派工 25 筆 ▾' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '派工歷史 25 筆 ›' })).not.toBe(undefined)
+  await ui.press({ key: 'open-dispatchHistory' })
+  expect(await ui.find({ type: 'Text', text: '派工歷史 25 筆' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'ended-filter-all' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'ended-filter-abnormal' })).not.toBe(undefined)
-  expect((await ui.find({ type: 'Text', text: '全部（25 筆）' }))?.props.weight).toBe('semibold')
+  expect((await ui.find({ type: 'Text', text: '全部（25 筆）' }))?.props.weight).toBe('medium')
   expect((await ui.find({ type: 'Text', text: '全部（25 筆）' }))?.props.dimColor).toBe(false)
   expect((await ui.find({ type: 'Text', text: '僅失敗（5 筆）' }))?.props.dimColor).toBe(true)
   expect(await rows()).toBe(10)
@@ -524,22 +585,24 @@ test('Z5 the ended dispatch section pages and filters the merged rows', async ($
   await ui.press({ key: 'ended-filter-abnormal' })
   expect(await rows()).toBe(5)
   expect(await ui.find({ type: 'Text', text: /^第 \d+ \/ \d+ 頁$/ })).toBe(undefined)
-  expect((await ui.find({ type: 'Text', text: '僅失敗（5 筆）' }))?.props.weight).toBe('semibold')
+  expect((await ui.find({ type: 'Text', text: '僅失敗（5 筆）' }))?.props.weight).toBe('medium')
   await ui.press({ key: 'ended-filter-all' })
   expect(await ui.find({ type: 'Text', text: '第 1 / 3 頁' })).not.toBe(undefined)
   await ui.unmount()
 })
-test('Z5 the ended dispatch filter says so when there is no failed record, and the section shows its error', async ($, on) => {
+test('Z5 the dispatch history filter says so when there is no failed record, and the subview shows its error', async ($, on) => {
   mock.store(on, expandAll)
   let current: Board = { ...snapshot, ended: endedOf([endedItem('only-success', false, 2)]) }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(current) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openSubview(ui, 'dispatchHistory')
   await ui.press({ key: 'ended-filter-abnormal' })
   expect(await ui.find({ type: 'Text', text: '沒有失敗的派工紀錄。' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Box', key: 'row-endedDispatch-0' })).toBe(undefined)
   await ui.unmount()
   current = { ...snapshot, ended: { items: [], totalRuns: 0, abnormalRuns: 0, note: null, errorMessage: '派工紀錄無法彙整，請按「重新整理」再試一次' } }
   const failed = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openSubview(failed, 'dispatchHistory')
   expect(await failed.find({ type: 'Text', text: '派工紀錄無法彙整，請按「重新整理」再試一次' })).not.toBe(undefined)
   expect(await failed.find({ type: 'Button', key: 'ended-filter-all' })).toBe(undefined)
   await failed.unmount()
@@ -588,8 +651,10 @@ test('Z5 the dispatch view lives only in the pane and is not written to the stor
   const items = Array.from({ length: 12 }, (_, index) => endedItem(`ended-${index}`, true))
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, ended: endedOf(items) }) : next(e))
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open-dispatchHistory' })
   await ui.press({ key: 'ended-page-next' })
   await ui.press({ key: 'ended-filter-abnormal' })
+  await ui.press({ key: 'back-overview' })
   expect(writes).toEqual([])
   await ui.unmount()
 })
@@ -645,7 +710,7 @@ function setup(on: On, profile = true, useStore = true): Fixture {
     if (state.failure === 'defer') await new Promise<void>(resolve => { state.release = resolve })
     state.active--
     if (state.failure === 'old') return { value: result('', 1, 'ForceWorkRoot unsupported') }
-    return { value: result(JSON.stringify(state.document)) }
+    return { value: result(JSON.stringify(e.argv.includes('-SkipQuota') ? { ...state.document, quota: [] } : state.document)) }
   })
   return state
 }
@@ -654,6 +719,15 @@ const argument = (call: Call, name: string) => call.argv[call.argv.indexOf(name)
 async function finish(state: Fixture, count = 1): Promise<void> {
   await waitFor(() => scripts(state).length >= count && state.active === 0, state.calls)
   for (let i = 0; i < 30; i++) await new Promise(resolve => setTimeout(resolve, 0))
+}
+const quotaScripts = (state: Fixture) => scripts(state).filter(call => !call.argv.includes('-SkipQuota'))
+// 以 60 秒計時器推進指定次數，每次等更新結束，使每個計時觸發的更新都實際執行。
+async function advanceTicks(state: Fixture, count: number): Promise<void> {
+  for (let i = 0; i < count; i++) {
+    await state.clock!.advance(60000)
+    await waitFor(() => state.active === 0, state.calls)
+    for (let step = 0; step < 30; step++) await new Promise(resolve => setTimeout(resolve, 0))
+  }
 }
 test('P7 phase 3 session refresh reports one transition and keeps baseline on failure', options, async ($, on) => {
   const state = setup(on)
@@ -730,19 +804,19 @@ test('P7 phase 3 quota signature persists and rearms after reset', options, asyn
   await finish(state)
   expect(saved).toEqual(['a@T'])
   expect(toasts).toEqual(['Codex 5 小時額度：a 剩 10%'])
-  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
-  await finish(state, 2)
+  await advanceTicks(state, 10)
+  expect(quotaScripts(state).length).toBe(2)
   expect(saved).toEqual(['a@T'])
   expect(toasts.length).toBe(1)
   state.failure = 'old'
-  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
-  await finish(state, 3)
+  await advanceTicks(state, 10)
+  expect(quotaScripts(state).length).toBe(3)
   expect(saved).toEqual(['a@T'])
   expect(toasts.length).toBe(1)
   state.failure = ''
   state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 10, PrimaryResetsAtLocal: 'T2' }], warnings: [] }
-  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
-  await finish(state, 4)
+  await advanceTicks(state, 10)
+  expect(quotaScripts(state).length).toBe(4)
   expect(saved).toEqual(['a@T', 'a@T2'])
   expect(toasts.length).toBe(2)
 })
@@ -931,7 +1005,7 @@ test('H12 landed line is folded', options, async ($, on) => {
   await finish(state)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Box', key: 'row-lines-0' })).toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ▸' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已結束或停擺的線 1 條 ›' })).not.toBe(undefined)
   await ui.unmount()
 })
 for (const failure of ['exit', 'reject'] as const) test(`H13 branch ${failure}`, options, async ($, on) => {
@@ -997,7 +1071,7 @@ test('R9 current repo and sessions', options, async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: '目前：Other' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Box', key: 'row-running-0' })).not.toBe(undefined)
-  await ui.press({ key: 'toggle-workRoots' })
+  await ui.press({ key: 'open-workRoots' })
   expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).not.toBe(undefined)
   const text = (await ui.findAll({ type: 'Text' })).map(item => item.text)
   expect(text.indexOf('Other') >= 0 && text.indexOf('Other') < text.indexOf('Unrelated')).toBe(true)
@@ -1053,6 +1127,7 @@ test('P7 phase 6 lists, confirms, refreshes, and never writes through fs', optio
   expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'cleanup-confirm' })).toBe(undefined)
   await ui.press({ key: 'cleanup-open' })
+  await expectButtonTiers(ui)
   expect(cleanupCalls(state).length).toBe(1)
   const listed = cleanupCalls(state)[0]
   expect(listed.argv).toEqual(['pwsh', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\x\\Invoke-WorkOverviewCleanup.ps1', '-Root', 'C:\\one;D:\\two', '-SessionsFromStdin', '-AsJson'])
@@ -1204,6 +1279,7 @@ test('P7 review round 2 designated closed lines go to both list and confirm call
   await ui.press({ key: 'cleanup-open' })
   expect(cleanupCalls(state)[0].argv.includes('-ClosedLine')).toBe(false)
   expect(await ui.find({ type: 'Button', key: 'cleanup-mark-alpha' })).not.toBe(undefined)
+  await expectButtonTiers(ui)
   expect(await ui.find({ type: 'Button', key: 'cleanup-mark-busy' })).toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'cleanup-relist' })).toBe(undefined)
   await ui.press({ key: 'cleanup-mark-alpha' })
@@ -1211,6 +1287,7 @@ test('P7 review round 2 designated closed lines go to both list and confirm call
   expect(await ui.find({ type: 'Button', key: 'cleanup-unmark-alpha' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'cleanup-mark-alpha' })).toBe(undefined)
   expect(await ui.find({ type: 'Button', key: 'cleanup-relist' })).not.toBe(undefined)
+  await expectButtonTiers(ui)
   expect(await ui.find({ type: 'Button', key: 'cleanup-confirm' })).toBe(undefined)
   state.plan = designatedPlan
   await ui.press({ key: 'cleanup-relist' })
@@ -1264,23 +1341,26 @@ test('Z2a timer refresh reuses a fresh script result from another Session while 
   state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 2)
   const saved = store.get('script-cache') as { signature: string; owner: string; at: number; stdout: string }
+  expect(saved.signature.includes('-SkipQuota')).toBe(true)
   expect(typeof saved?.signature).toBe('string')
   expect(JSON.parse(saved.stdout).scannedRoots).toEqual([state.cwd])
   const sharedAt = Date.now() - 50000
   store.set('script-cache', { ...saved, owner: 'another-session', at: sharedAt })
   await state.clock!.advance(60000)
   for (let i = 0; i < 30; i++) await new Promise(resolve => setTimeout(resolve, 0))
-  expect(scripts(state).length).toBe(1)
+  expect(scripts(state).length).toBe(2)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: `最後更新 ${new Date(sharedAt).toLocaleTimeString('zh-TW', { hour12: false })}` })).not.toBe(undefined)
   await ui.press({ key: 'refresh' })
-  await finish(state, 2)
-  expect(scripts(state).length).toBe(2)
-  store.set('script-cache', { ...saved, owner: 'another-session', at: Date.now() - 61000 })
-  await state.clock!.advance(60000)
   await finish(state, 3)
   expect(scripts(state).length).toBe(3)
+  store.set('script-cache', { ...saved, owner: 'another-session', at: Date.now() - 61000 })
+  await state.clock!.advance(60000)
+  await finish(state, 4)
+  expect(scripts(state).length).toBe(4)
   await ui.unmount()
 })
 test('Z2a refresh reads waits from the store, shows the live one, counts it and deletes expired and old-format keys', options, async ($, on) => {
@@ -1435,11 +1515,11 @@ test('board-session-scope the next refresh shows the panel session from the prev
 
 type Feed = { value: Board | null; shape: string }
 const boardFeed = (on: On): Feed => {
-  const feed: Feed = { value: null, shape: 'snapshot-9' }
+  const feed: Feed = { value: null, shape: 'snapshot-10' }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(feed.value, feed.shape) : next(e))
   return feed
 }
-const withMountedBoard = async ($: Engine, feed: Feed, value: Board | null, surface: 'desktop' | 'terminal', body: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<void>, shape = 'snapshot-9') => {
+const withMountedBoard = async ($: Engine, feed: Feed, value: Board | null, surface: 'desktop' | 'terminal', body: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<void>, shape = 'snapshot-10') => {
   feed.value = value
   feed.shape = shape
   const ui = await $.ui.mount({ ...PANE, surface })
@@ -1537,6 +1617,7 @@ test('Z7-q the ended dispatch filter, page controls and hint use the new labels 
   const items = Array.from({ length: 25 }, (_, index) => endedItem(`ended-${String(index).padStart(2, '0')}`, index % 5 === 0))
   const value: Board = { ...snapshot, ended: { ...endedOf(items), note: '僅列出最近 25 筆（共 40 筆紀錄）' } }
   await withMountedBoard($, feed, value, 'desktop', async ui => {
+    await openSubview(ui, 'dispatchHistory')
     expect(await ui.find({ type: 'Text', text: '全部（25 筆）' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Text', text: '僅失敗（5 筆）' })).not.toBe(undefined)
     const boxes = await ui.findAll({ type: 'Box' })
@@ -1554,6 +1635,7 @@ test('Z7-q the ended dispatch filter, page controls and hint use the new labels 
   })
   const clean: Board = { ...snapshot, ended: endedOf([endedItem('only-success', false, 2)]) }
   await withMountedBoard($, feed, clean, 'desktop', async ui => {
+    await openSubview(ui, 'dispatchHistory')
     await ui.press({ key: 'ended-filter-abnormal' })
     const empty = await ui.find({ type: 'Text', text: '沒有失敗的派工紀錄。' })
     expect(empty).not.toBe(undefined)
@@ -1569,9 +1651,11 @@ test('Z7-r the footer holds the dispatch diagnostics copy button and the page bo
     await withMountedBoard($, feed, value, surface, async ui => {
       const keys = (await keysOf(ui, 'Button')).map(String)
       expect(keys.slice(-3)).toEqual(['copy-dispatch', 'cleanup-open', 'refresh'])
-      expect(keys.indexOf('toggle-workRoots')).toBeLessThan(keys.indexOf('copy-dispatch'))
-      const label = await ui.find({ type: 'Text', text: '複製派工診斷' })
-      expect([label?.props.size, label?.props.dimColor]).toEqual(['caption', true])
+      expect(keys.indexOf('open-workRoots')).toBeGreaterThan(-1)
+      expect(keys.indexOf('open-workRoots')).toBeLessThan(keys.indexOf('copy-dispatch'))
+      const copy = await ui.find({ type: 'Button', key: 'copy-dispatch' })
+      expect([copy?.props.plain, copy?.props.dimColor]).toEqual([undefined, undefined])
+      expect((await ui.findAll({ type: 'Text', text: '複製派工診斷' })).filter(item => item.props.size === 'caption').length).toBe(0)
       expect(await ui.find({ type: 'Text', text: '複製診斷明細' })).toBe(undefined)
       expect(await ui.find({ type: 'Button', key: 'copy-diagnostic' })).toBe(undefined)
     })
@@ -1601,9 +1685,16 @@ test('Z7-s abnormal states are red on the right while names stay plain, and ende
     expect(colours('恢復 12/04 17:21（約 3 小時後）')).toContain('warning')
     expect(colours('上次派工完成 · 1 小時前')).not.toContain('warning')
     expect(named('上次派工完成 · 1 小時前').map(item => item.props.dimColor)).toContain(true)
-    expect(colours('未在分支上')).toContain('warning')
-    expect(colours('失敗（超過時限）')).toContain('error')
-    expect(colours('被拒絕（額度用完）')).toContain('warning')
+  })
+  await withMountedBoard($, feed, value, 'desktop', async ui => {
+    await openSubview(ui, 'workRoots')
+    expect((await ui.findAll({ type: 'Text', text: '未在分支上' })).map(item => item.props.color)).toContain('warning')
+    await backToOverview(ui)
+    await openSubview(ui, 'dispatchHistory')
+    const texts = await ui.findAll({ type: 'Text' })
+    expect(texts.filter(item => item.text === '失敗（超過時限）').map(item => item.props.color)).toContain('error')
+    expect(texts.filter(item => item.text === '被拒絕（額度用完）').map(item => item.props.color)).toContain('warning')
+    await backToOverview(ui)
   })
 })
 test('Z7-t a snapshot with the previous shape is treated as absent and the current shape renders', async ($, on) => {
@@ -1612,11 +1703,11 @@ test('Z7-t a snapshot with the previous shape is treated as absent and the curre
   await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
     expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).toBe(undefined)
     expect(await ui.find({ type: 'Box', key: 'row-running-0' })).not.toBe(undefined)
-  }, 'snapshot-9')
+  }, 'snapshot-10')
   await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
     expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Box', key: 'row-running-0' })).toBe(undefined)
-  }, 'snapshot-' + '8')
+  }, 'snapshot-' + '9')
 })
 test('Z7-w the empty lines section names the 24 hour window', async ($, on) => {
   mock.store(on)
@@ -1626,5 +1717,297 @@ test('Z7-w the empty lines section names the 24 hour window', async ($, on) => {
     const text = await ui.find({ type: 'Text', text: '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。' })
     expect(text?.props.size).toBe('caption')
     expect((await ui.findAll({ type: 'Text' })).some(item => String(item.text).includes('3 天'))).toBe(false)
+  })
+})
+
+const codexAccounts = (...names: string[]) => ({ runs: [], accounts: names.map(name => ({ Name: name, Platform: 'codex' })), totalCount: 0, warnings: [], error: null })
+test('subviews-7 the timer refresh skips the quota query and every tenth tick runs it', options, async ($, on) => {
+  const state = setup(on)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 60 }], warnings: [], dispatch: codexAccounts('a') }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  expect(scripts(state)[0].argv.includes('-SkipQuota')).toBe(false)
+  await advanceTicks(state, 9)
+  expect(scripts(state).length).toBe(10)
+  for (const call of scripts(state).slice(1, 10)) expect(call.argv.includes('-SkipQuota')).toBe(true)
+  await advanceTicks(state, 1)
+  expect(scripts(state).length).toBe(11)
+  expect(scripts(state)[10].argv.includes('-SkipQuota')).toBe(false)
+  await advanceTicks(state, 10)
+  expect(scripts(state).length).toBe(21)
+  for (const call of scripts(state).slice(11, 20)) expect(call.argv.includes('-SkipQuota')).toBe(true)
+  expect(scripts(state)[20].argv.includes('-SkipQuota')).toBe(false)
+})
+test('subviews-7 the footer refresh never runs the quota query', options, async ($, on) => {
+  const state = setup(on)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 60 }], warnings: [], dispatch: codexAccounts('a') }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' })
+  await finish(state, 2)
+  expect(scripts(state).length).toBe(2)
+  expect(scripts(state).at(-1)?.argv.includes('-SkipQuota')).toBe(true)
+  await ui.unmount()
+})
+test('subviews-7 a login failure and a reached limit stay on the board after refreshes without quota', options, async ($, on) => {
+  const state = setup(on)
+  state.document = {
+    scannedRoots: [state.cwd], lines: [], workRoots: [], warnings: [], dispatch: { ...codexAccounts('a', 'b'), accounts: [...codexAccounts('a', 'b').accounts, { Name: 'Antigravity', Platform: 'antigravity' }] },
+    quota: [{ Name: 'a', State: 'unknown', ErrorKind: 'auth-expired', CodexHome: 'C:\\Users\\X\\.codex-a' }, { Name: 'b', State: 'unknown', ErrorKind: 'limit-reached' }]
+  }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 2)
+  expect(scripts(state)[1].argv.includes('-SkipQuota')).toBe(true)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Box', key: 'attention-account:a' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: /^Codex 暫停/ })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '登入失效' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '已達上限' })).not.toBe(undefined)
+  await ui.unmount()
+})
+test('subviews-7 refreshes without quota keep the stored alert signature', options, async ($, on) => {
+  const state = setup(on, true, false)
+  const toasts: string[] = []
+  const saved: unknown[] = []
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 10, PrimaryResetsAtLocal: 'T' }], warnings: [], dispatch: codexAccounts() }
+  on('store.get', (_, e, next) => e.key === 'quota-alert' ? { value: null } : next(e))
+  on('store.set', (_, e, next) => { if (e.key !== 'quota-alert') return next(e); saved.push(e.value); return { value: undefined } })
+  on('ui.toast', (_, e) => { toasts.push(e.text); return { value: undefined } })
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  expect(saved).toEqual(['a@T'])
+  expect(toasts).toEqual(['Codex 5 小時額度：a 剩 10%'])
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 2)
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 3)
+  expect(scripts(state).slice(1).every(call => call.argv.includes('-SkipQuota'))).toBe(true)
+  expect(saved).toEqual(['a@T'])
+  expect(toasts.length).toBe(1)
+})
+test('subviews-7 the pending quota text survives the late panel session rebuild', options, async ($, on) => {
+  const state = setup(on)
+  let seeded = false
+  on('state.get', ($, e, next) => e.key === 'snapshot' && seeded ? snapshotAnswer(snapshot) : next(e))
+  on('state.set', ($, e, next) => { if (e.key === 'snapshot') seeded = false; return next(e) })
+  state.failure = 'old'
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  state.failure = ''
+  seeded = true
+  const before = scripts(state).length
+  let answer: () => void = () => undefined
+  state.selfGate = new Promise<void>(resolve => { answer = resolve })
+  state.self = { sessionId: 'local_me', cwd: state.cwd, title: 'This one', isRunning: true, lastActivityAt: Date.now() }
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'refresh' })
+  await finish(state, before + 1)
+  expect(scripts(state).length).toBe(before + 1)
+  expect(scripts(state).at(-1)?.argv.includes('-SkipQuota')).toBe(true)
+  await ui.press({ key: 'open-quota' })
+  const pending = /尚未取得額度資料，稍後自動查詢。/
+  expect(await ui.find({ type: 'Text', text: pending })).not.toBe(undefined)
+  answer()
+  await settle()
+  expect(await ui.find({ type: 'Text', text: pending })).not.toBe(undefined)
+  await ui.press({ key: 'back-overview' })
+  await ui.unmount()
+})
+test('subviews-7 a quota request during a running refresh runs right after it', options, async ($, on) => {
+  const state = setup(on)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 60 }], warnings: [], dispatch: codexAccounts('a') }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  state.failure = 'defer'
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await waitFor(() => !!state.release, state.calls)
+  for (let i = 0; i < 10; i++) {
+    await state.clock!.advance(60000)
+    for (let step = 0; step < 10; step++) await new Promise(resolve => setTimeout(resolve, 0))
+  }
+  expect(scripts(state).length).toBe(2)
+  state.failure = ''
+  state.release?.()
+  await finish(state, 3)
+  expect(scripts(state).length).toBe(3)
+  expect(scripts(state)[1].argv.includes('-SkipQuota')).toBe(true)
+  expect(scripts(state)[2].argv.includes('-SkipQuota')).toBe(false)
+  expect(state.peak).toBe(1)
+})
+
+test('subviews-1 every subview opens from the overview and returns with the back button', async ($, on) => {
+  mock.store(on)
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const [id, title] of [['quota', /^執行者額度/], ['dispatchHistory', /^派工歷史/], ['closedLines', /^已結束或停擺的線/], ['workRoots', /^工作目錄/]] as const) {
+    await ui.press({ key: `open-${id}` })
+    expect(await ui.find({ type: 'Button', key: 'back-overview' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'toggle-running' })).toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'refresh' })).toBe(undefined)
+    await ui.press({ key: 'back-overview' })
+    expect(await ui.find({ type: 'Button', key: 'toggle-running' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'back-overview' })).toBe(undefined)
+  }
+  await ui.unmount()
+})
+test('subviews-1 a background refresh while a subview is open shows the new data', options, async ($, on) => {
+  const state = setup(on)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [{ Path: 'D:\\Work\\Before' }], quota: [], warnings: [] }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open-workRoots' })
+  expect(await ui.find({ type: 'Text', text: 'Before' })).not.toBe(undefined)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [{ Path: 'D:\\Work\\After' }], quota: [], warnings: [] }
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 2)
+  expect(await ui.find({ type: 'Button', key: 'back-overview' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'After' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'Before' })).toBe(undefined)
+  await ui.press({ key: 'back-overview' })
+  await ui.unmount()
+})
+test('subviews-2 the overview shows four blocks, the navigation rows and the footer', async ($, on) => {
+  mock.store(on)
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(snapshot) : next(e))
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await keysOf(ui, 'Button')).toEqual(['toggle-running', 'toggle-lines', 'toggle-executors', 'open-quota', 'open-dispatchHistory', 'open-closedLines', 'open-workRoots', 'cleanup-open', 'refresh'])
+    for (const title of ['派工歷史 3 筆 ›', '已結束或停擺的線 1 條 ›', '工作目錄 1 個 ›']) expect(await ui.find({ type: 'Text', text: title })).not.toBe(undefined)
+    for (const key of ['toggle-endedDispatch', 'toggle-closedLines', 'toggle-workRoots']) expect(await ui.find({ type: 'Button', key })).toBe(undefined)
+    for (const key of ['row-endedDispatch-0', 'row-closedLines-0', 'row-workRoots-0', 'row-quotaAccounts-0']) expect(await ui.find({ type: 'Box', key })).toBe(undefined)
+    const texts = await ui.findAll({ type: 'Text' })
+    expect(texts.some(item => /^剩 /.test(String(item.text)))).toBe(false)
+    expect(texts.some(item => /^週 |無週視窗/.test(String(item.text)))).toBe(false)
+    if (surface === 'desktop') expect((await ui.findAll({ type: 'Svg' })).some(item => /剩餘/.test(String(item.props.alt)))).toBe(false)
+    else expect(texts.some(item => /[█░]/.test(String(item.text)))).toBe(false)
+    await ui.unmount()
+  }
+})
+test('subviews-3 the quota subview lists windows and reset times and the query button refreshes them', options, async ($, on) => {
+  const state = setup(on)
+  const quota = (remaining: number) => [{ Name: 'p', State: 'ok', PrimaryRemaining: remaining, PrimaryWindowMinutes: 300, PrimaryResetsAtLocal: '2026-12-09T05:30:00', SecondaryRemaining: 38, SecondaryResetsAtLocal: '2026-12-14T09:00:00' }]
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: quota(68), warnings: [], dispatch: codexAccounts('p') }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open-quota' })
+  expect(await ui.find({ type: 'Text', text: '剩 68%' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '5 小時 · 12-09 05:30 重置 · 週 38%（12-14 09:00 重置）' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '額度更新於 剛剛 · 每 10 分鐘自動更新' })).not.toBe(undefined)
+  state.document = { ...state.document, quota: quota(40) }
+  await ui.press({ key: 'quota-requery' })
+  await finish(state, 2)
+  expect(scripts(state)[1].argv.includes('-SkipQuota')).toBe(false)
+  expect(await ui.find({ type: 'Text', text: '剩 40%' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '剩 68%' })).toBe(undefined)
+  state.failure = 'defer'
+  await ui.press({ key: 'quota-requery' })
+  await waitFor(() => !!state.release, state.calls)
+  expect((await ui.find({ type: 'Button', key: 'quota-requery' }))?.props.label).toBe('查詢中…')
+  expect(await ui.find({ type: 'Text', text: '正在查詢各帳號額度，完成後自動更新畫面。' })).not.toBe(undefined)
+  state.failure = ''
+  state.release?.()
+  await finish(state, 3)
+  expect(scripts(state)[2].argv.includes('-SkipQuota')).toBe(false)
+  expect(await ui.find({ type: 'Text', text: '正在查詢各帳號額度，完成後自動更新畫面。' })).toBe(undefined)
+  expect((await ui.find({ type: 'Button', key: 'quota-requery' }))?.props.label).toBe('重新查詢')
+  await ui.press({ key: 'back-overview' })
+  await ui.unmount()
+})
+test('subviews-4 the dispatch history subview keeps merging, filtering and paging', async ($, on) => {
+  mock.store(on)
+  const items = Array.from({ length: 25 }, (_, index) => endedItem(`ended-${String(index).padStart(2, '0')}`, index % 5 === 0))
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer({ ...snapshot, ended: endedOf(items) }) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const rows = async () => (await keysOf(ui, 'Box')).filter(key => /^row-endedDispatch-/.test(String(key))).length
+  await ui.press({ key: 'open-dispatchHistory' })
+  expect(await rows()).toBe(10)
+  expect(await ui.find({ type: 'Text', text: '第 1 / 3 頁' })).not.toBe(undefined)
+  await ui.press({ key: 'ended-page-next' })
+  expect(await ui.find({ type: 'Text', text: '第 2 / 3 頁' })).not.toBe(undefined)
+  await ui.press({ key: 'ended-filter-abnormal' })
+  expect(await rows()).toBe(5)
+  expect(await ui.find({ type: 'Text', text: /^第 \d+ \/ \d+ 頁$/ })).toBe(undefined)
+  await ui.press({ key: 'back-overview' })
+  await ui.unmount()
+})
+test('subviews-5 the closed lines subview lists the same rows and the 30 day note', async ($, on) => {
+  mock.store(on)
+  const noted: Board = { ...snapshot, sections: { ...snapshot.sections, closedLines: { ...snapshot.sections.closedLines, note: '超過 30 天沒有活動的線不列出' } } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(noted) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open-closedLines' })
+  expect(await ui.find({ type: 'Box', key: 'row-closedLines-0' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'closed-row' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '超過 30 天沒有活動的線不列出' })).not.toBe(undefined)
+  await ui.press({ key: 'back-overview' })
+  await ui.unmount()
+})
+test('subviews-6 the work roots subview lists the same rows and the main checkout issue stays in the attention card', async ($, on) => {
+  mock.store(on)
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(withAttention) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'open-workRoots' })
+  expect((await ui.find({ type: 'Box', key: 'row-workRoots-0' }))?.props.backgroundColor).toBe('#80808014')
+  await ui.press({ key: 'back-overview' })
+  expect(await ui.find({ type: 'Box', key: 'attention-directory:c:\\repo' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Box', key: 'row-workRoots-0' })).toBe(undefined)
+  await ui.unmount()
+})
+
+test('subviews-9 every button on every screen belongs to one tier and the footer buttons are standard', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const rich: Board = {
+    ...withAttention,
+    dispatchDetail: '{"runs":[]}',
+    sections: { ...withAttention.sections, running: section([{ ...row, name: 'linked session', link: 'claude://claude.ai/epitaxy/local_1' }, { ...row, name: 'plain session' }]), executors: section([loginRow]) }
+  }
+  const items = Array.from({ length: 25 }, (_, index) => endedItem(`ended-${String(index).padStart(2, '0')}`, index % 5 === 0))
+  await withMountedBoard($, feed, { ...rich, ended: endedOf(items) }, 'desktop', async ui => {
+    await backToOverview(ui)
+    await expectButtonTiers(ui)
+    const footer = await keysOf(ui, 'Button')
+    expect(footer.slice(-3)).toEqual(['copy-dispatch', 'cleanup-open', 'refresh'])
+    for (const id of ['quota', 'dispatchHistory', 'closedLines', 'workRoots']) {
+      await openSubview(ui, id)
+      await expectButtonTiers(ui)
+      await backToOverview(ui)
+    }
+  })
+  const failed = buildBoard({ ok: false, error: 'boom' }, { ok: true, value: [] }, new Date())
+  await withMountedBoard($, feed, failed, 'desktop', async ui => {
+    await backToOverview(ui)
+    await expectButtonTiers(ui, true)
+  })
+})
+test('subviews-9 the footer stacks into two rows on a narrow pane', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const footerBox = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).find(item => item.props.paddingTop === 'xs' && String(item.text).includes('最後更新') && String(item.text).includes('重新整理'))
+  for (const [columns, direction] of [[KPI_CAPTION_MIN_COLUMNS - 1, 'column'], [KPI_CAPTION_MIN_COLUMNS, 'row'], [40, 'row']] as const) {
+    feed.value = snapshot
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: columns }, surface: 'desktop' })
+    expect([columns, (await footerBox(ui))?.props.flexDirection]).toEqual([columns, direction])
+    expect(await ui.find({ type: 'Button', key: 'refresh' })).not.toBe(undefined)
+    await ui.unmount()
+  }
+})
+test('subviews-9 a disabled cleanup button is grey static text', async ($, on) => {
+  mock.store(on)
+  const feed = boardFeed(on)
+  const failed = buildBoard({ ok: false, error: 'boom' }, { ok: true, value: [] }, new Date())
+  await withMountedBoard($, feed, failed, 'desktop', async ui => {
+    await backToOverview(ui)
+    const disabled = await ui.find({ type: 'Text', text: '清理…' })
+    expect(disabled?.props.color).toBe(DISABLED_TEXT)
+    expect(disabled?.props.dimColor).toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'cleanup-open' })).toBe(undefined)
   })
 })

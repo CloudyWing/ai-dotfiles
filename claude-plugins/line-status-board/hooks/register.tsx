@@ -1,14 +1,16 @@
 import { atom, read, update } from 'claude-code'
 import type { Engine, Register, RenderSurface } from 'claude-code'
-import type { Board, BoardAttentionItem, BoardBadge, BoardLogin, BoardRow, BoardSection, BoardSummary, CleanupItem, CleanupView, DetailSegment, DispatchView, DotTone, IconId, SectionId, SectionState } from '../types'
-import { ATTENTION_TITLE, DIVIDER_MODE, DIVIDER_SVG, ICON_ALT, KPI_CAPTION_MIN_COLUMNS, LIGHT_DIVIDER_SVG, SECTION_ICONS, SECTION_KEY, buildBoard, dividerText, errorBoard, iconSvg, isCollapsed, kpiText, normalizeSectionState, sectionTitleParts, toggleSection } from './board/board'
+import type { Board, BoardAttentionItem, BoardBadge, BoardLogin, BoardRow, BoardSection, BoardSummary, CleanupItem, CleanupView, DetailSegment, DispatchView, DotTone, IconId, PaneView, QuotaStatus, RowGroupId, BoardListId, SectionId, SectionState, SubviewId } from '../types'
+import { ATTENTION_TITLE, DIVIDER_MODE, DIVIDER_SVG, ICON_ALT, FOOTER_STACK_BELOW_COLUMNS, KPI_CAPTION_MIN_COLUMNS, LIGHT_DIVIDER_SVG, SECTION_ICONS, SECTION_KEY, SUBVIEW_ICONS, SUBVIEW_NAV_IDS, SUBVIEW_TITLES, SUBVIEW_UNITS, buildBoard, dividerText, errorBoard, iconSvg, isCollapsed, kpiText, normalizeSectionState, sectionTitleParts, subviewCountSuffix, toggleSection } from './board/board'
+import { PRIMARY_BUTTON, STANDARD_BUTTON, TEXT_BUTTON } from './board/buttons'
 import { CLEANUP_DELETE_TIMEOUT_MS, CLEANUP_LIST_TIMEOUT_MS, cleanupItemDetail, cleanupItemName, formatBytes, groupCleanupItems, parseCleanupOutput, closableCleanupLines, closedLineArgument, normalizeClosedLines, toggleClosedLine } from './board/cleanup'
-import { BADGE_BG, BAR_HEIGHT, BAR_WIDTH, CURRENT_BG, DISABLED_TEXT, HOVER_BG, ICON_SIZE, NAME_SHRINK, NEUTRAL_BADGE_BG, NOTE_SHRINK, REFRESH_MS, TONE_BG, canShowNote, REFRESH_MS as CACHE_MAX_AGE_MS } from './board/common'
+import { BADGE_BG, BAR_HEIGHT, BAR_WIDTH, CURRENT_BG, DISABLED_TEXT, HOVER_BG, ICON_SIZE, NAME_SHRINK, NEUTRAL_BADGE_BG, NOTE_SHRINK, QUOTA_EVERY_TICKS, REFRESH_MS, TONE_BG, canShowNote, REFRESH_MS as CACHE_MAX_AGE_MS } from './board/common'
 import type { Result } from './board/common'
 import { pageEnded } from './board/dispatch'
 import type { EndedFilter } from './board/dispatch'
 import { parseFeatureBranches } from './board/lines'
-import { quotaBarSvg, quotaBarText, LOGIN_COMMAND_MODE, loginDisplayMode, lowestPrimary, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY, windowLabel } from './board/quota'
+import { quotaBarSvg, quotaBarText, LOGIN_COMMAND_MODE, includesQuota, loginDisplayMode, lowestPrimary, mergeQuota, quotaUpdatedText, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY, windowLabel } from './board/quota'
+import type { Quota, QuotaMode } from './board/quota'
 import { parseScriptOutput, SCRIPT_BUDGET_MS, SCRIPT_CACHE_KEY, reusableScriptOutput, scriptSignature } from './board/script'
 import type { Document } from './board/script'
 import { parseSessions, scopedSessions, finishedSessions, finishedToastText, SELF_SESSION_TIMEOUT_MS, SESSION_OPEN_MODE, sessionOpenTarget, parseSelfSession, parseSelfSessionId } from './board/sessions'
@@ -19,11 +21,16 @@ import { GIT_TIMEOUT_MS, parseWorktreeList, resolveCurrentRepo, buildWorkRootArg
 import type { CurrentRepo, GitProbe } from './board/workroots'
 
 const PANE = 'line-status-board'
-const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as Board | null, { shape: 'snapshot-9' })
+const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as Board | null, { shape: 'snapshot-10' })
 const collapsed = atom({ plugin: 'line-status-board', key: 'collapsed' } as const, null as SectionState | null, { shape: 'collapsed-2' })
-// 已結束派工的篩選與頁碼只存在於面板 Session，不寫入 store。
+// 派工歷史的篩選與頁碼只存在於面板 Session，不寫入 store。
 const initialDispatchView: DispatchView = { filter: 'all', page: 1 }
 const dispatchView = atom({ plugin: 'line-status-board', key: 'dispatchView' } as const, initialDispatchView, { shape: 'dispatchView-1' })
+// 面板目前顯示的畫面（總覽或子畫面）；與派工歷史的篩選相同，不寫入 store，背景更新不改它。
+const initialPaneView: PaneView = { id: 'overview' }
+const paneView = atom({ plugin: 'line-status-board', key: 'view' } as const, initialPaneView, { shape: 'view-1' })
+const initialQuotaState: QuotaStatus = { at: null, isQuerying: false }
+const quotaState = atom({ plugin: 'line-status-board', key: 'quotaState' } as const, initialQuotaState, { shape: 'quotaState-1' })
 const loginShown = atom({ plugin: 'line-status-board', key: 'loginShown' } as const, [] as string[], { shape: 'loginShown-1' })
 const initialCleanup: CleanupView = { phase: 'idle', plan: null, message: null }
 const cleanup = atom({ plugin: 'line-status-board', key: 'cleanup' } as const, initialCleanup, { shape: 'cleanup-1' })
@@ -35,6 +42,12 @@ let isBusy = false
 let pendingCwd: string | null = null
 let lastRunning: Map<string, boolean> | null = null
 let quotaSignature: string | null | undefined
+// 最近一次額度查詢的結果與時間；沒有查詢額度的更新沿用它。只存在於外掛行程，不寫入 store。
+let lastQuota: { quota: Quota[]; at: number } | null = null
+// 距離上一次額度查詢經過的 60 秒計時次數；只由計時器累加，含額度的執行開始時歸零。
+let quotaTicks = 0
+let pendingQuota = false
+let quotaRunning = false
 let cleanupBusy = false
 let selfId: string | null = null
 // 上一次成功取得的自己的 Session。get_session 還沒回應時先用它發佈，不讓整個面板等。
@@ -47,10 +60,11 @@ let lastWaiting: Set<string> | null = null
 
 type BoardOptions = { workRoots?: string; scriptPath?: string; notifySessionDone?: boolean }
 
-const EMPTY_TEXT: Record<SectionId, string> = {
+const EMPTY_TEXT: Record<RowGroupId, string> = {
   running: '目前沒有執行中的 Session 或派工，開始工作或派工後會列在這裡。',
   lines: '最近 24 小時沒有活動的工作線，較早的線在「已結束或停擺的線」。',
   executors: '沒有 Codex 帳號資料，請確認派工帳號已登記。',
+  quotaAccounts: '沒有 Codex 帳號資料，請確認派工帳號已登記。',
   endedDispatch: '還沒有已結束的派工，派工完成後會列在這裡。',
   closedLines: '最近 30 天內沒有已結束或停擺的線。',
   workRoots: '沒有可掃描的工作目錄，請確認「掃描位置」設定。'
@@ -68,6 +82,9 @@ async function toggle($: Engine, id: SectionId): Promise<void> {
     const next = await update($, collapsed, previous => toggleSection(previous ?? stored, id))
     await $.store.set(SECTION_KEY, next)
   } catch { /* 狀態更新或儲存失敗時保留原有狀態 */ }
+}
+async function setView($: Engine, id: PaneView['id']): Promise<void> {
+  try { await update($, paneView, () => ({ id })) } catch { /* 更新失敗時保留原有畫面 */ }
 }
 async function setDispatchView($: Engine, patch: Partial<DispatchView>): Promise<void> {
   try { await update($, dispatchView, previous => ({ ...previous, ...patch })) } catch { /* 更新失敗時保留原有狀態 */ }
@@ -131,7 +148,7 @@ async function saveScriptOutput($: Engine, signature: string, owner: string, std
 }
 
 type ScriptOutcome = { result: Result<Document>; dataAt: number | null }
-async function scriptResult($: Engine, options: { workRoots?: string; scriptPath?: string }, current: CurrentRepo | null, startedAt: number, useCache = false): Promise<ScriptOutcome> {
+async function scriptResult($: Engine, options: { workRoots?: string; scriptPath?: string }, current: CurrentRepo | null, startedAt: number, useCache = false, includeQuota = true): Promise<ScriptOutcome> {
   try {
     let path = options.scriptPath?.trim()
     if (!path) {
@@ -152,6 +169,7 @@ async function scriptResult($: Engine, options: { workRoots?: string; scriptPath
     if (workRoot.includeDefaults) argv.push('-IncludeDefaultWorkRoot')
     const forced = buildForceWorkRootArgument(current)
     if (forced !== null) argv.push('-ForceWorkRoot', forced)
+    if (!includeQuota) argv.push('-SkipQuota')
     const signature = scriptSignature(argv)
     const owner = await scriptOwner($)
     const cached = useCache ? await cachedScriptOutput($, signature, owner) : null
@@ -374,7 +392,7 @@ async function toggleClosedLineSelection($: Engine, slug: string): Promise<void>
   await update($, cleanupClosedPending, previous => toggleClosedLine(previous, slug))
 }
 
-export async function notify($: Engine, options: BoardOptions, script: Result<Document>, sessions: Result<Session[]>, waiting: WaitingEntry[] = [], current: CurrentRepo | null = null): Promise<void> {
+export async function notify($: Engine, options: BoardOptions, script: Result<Document>, sessions: Result<Session[]>, waiting: WaitingEntry[] = [], current: CurrentRepo | null = null, quotaFetched = true): Promise<void> {
   try {
     const listed = scopedSessions(script, sessions, current)
     if (listed !== null && sessions.ok) {
@@ -392,7 +410,7 @@ export async function notify($: Engine, options: BoardOptions, script: Result<Do
     }
   } catch { /* Session 提醒失敗不影響更新 */ }
   try {
-    if (!script.ok) return
+    if (!script.ok || !quotaFetched) return
     if (quotaSignature === undefined) {
       try { quotaSignature = normalizeAlertSignature(await $.store.get(QUOTA_ALERT_KEY)) }
       catch { quotaSignature = null }
@@ -407,13 +425,24 @@ export async function notify($: Engine, options: BoardOptions, script: Result<Do
   } catch { /* 額度提醒失敗不影響更新 */ }
 }
 
-async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChange = false, useCache = false): Promise<void> {
+async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChange = false, useCache = false, quota: QuotaMode = 'auto'): Promise<void> {
   if (isBusy) {
     if (isCwdChange && cwd) pendingCwd = cwd
+    if (quota === 'force' && !quotaRunning) {
+      pendingQuota = true
+      try { await update($, quotaState, previous => ({ ...previous, isQuerying: true })) } catch { /* 查詢中標示失敗時仍會在補執行時更新 */ }
+    }
     return
   }
   isBusy = true
+  const includeQuota = includesQuota(quota, lastQuota !== null)
   try {
+    if (includeQuota) {
+      quotaTicks = 0
+      pendingQuota = false
+      quotaRunning = true
+      await update($, quotaState, previous => ({ ...previous, isQuerying: true }))
+    }
     const now = new Date()
     await update($, refreshedAt, () => now.toISOString())
     await update($, isRefreshing, () => true)
@@ -421,10 +450,10 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     const located: { current: CurrentRepo | null; branches: Set<string> | null; dataAt: number | null } = { current: null, branches: null, dataAt: null }
     const generation = ++refreshSeq
     const selfAnswer = selfSession($).then(value => { if (value !== null) lastSelf = value; return value })
-    const [script, sessions] = await Promise.all([
+    const [fetched, sessions] = await Promise.all([
       (async () => {
         located.current = await locateCurrent($, cwd)
-        const [outcome, branches] = await Promise.all([scriptResult($, options, located.current, startedAt, useCache), listFeatureBranches($, located.current)])
+        const [outcome, branches] = await Promise.all([scriptResult($, options, located.current, startedAt, useCache, includeQuota), listFeatureBranches($, located.current)])
         located.branches = branches
         located.dataAt = outcome.dataAt
         return outcome.result
@@ -434,29 +463,42 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     // 不等 get_session：已回應就用新的，否則用上一次的；回應較晚時，發佈後再補上。
     const self = lastSelf
     if (located.dataAt !== null) await update($, refreshedAt, () => new Date(located.dataAt as number).toISOString())
+    if (fetched.ok && includeQuota) lastQuota = { quota: fetched.value.quota, at: located.dataAt ?? Date.now() }
+    // 沒有查詢額度的更新沿用最近一次的額度結果；之後的建置、提醒、狀態列與補上自己都使用替換後的資料。
+    const script: Result<Document> = fetched.ok && !includeQuota
+      ? { ok: true, value: { ...fetched.value, quota: mergeQuota(lastQuota?.quota ?? [], fetched.value.dispatch ?? null) } }
+      : fetched
     const waiting = await readWaiting($)
     void pruneWaiting($, waiting, sessions)
     let next: Board
-    try { next = buildBoard(script, sessions, new Date(), located.current, located.branches, waiting, self) }
+    try { next = buildBoard(script, sessions, new Date(), located.current, located.branches, waiting, self, includeQuota || lastQuota !== null) }
     catch (error) { next = errorBoard(message(error), currentLabel(located.current)) }
     await update($, snapshot, () => next)
-    await notify($, options, script, sessions, waiting, located.current)
+    await notify($, options, script, sessions, waiting, located.current, includeQuota && script.ok)
     try {
       const scoped = scopedSessions(script, sessions, located.current, self)
       const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
       $.ui.status(statusText(running, script.ok ? lowestPrimary(script.value.quota) : null, next.waitingCount))
     } catch { /* 狀態列失敗不影響面板更新 */ }
-    void selfAnswer.then(late => lateSelf($, generation, late, self, { script, sessions, waiting, current: located.current, branches: located.branches }))
+    void selfAnswer.then(late => lateSelf($, generation, late, self, { script, sessions, waiting, current: located.current, branches: located.branches, quotaKnown: includeQuota || lastQuota !== null }))
   } finally {
-    try { await update($, isRefreshing, () => false) } finally {
+    try {
+      if (includeQuota) {
+        quotaRunning = false
+        try { await update($, quotaState, () => ({ at: lastQuota?.at ?? null, isQuerying: pendingQuota })) } catch { /* 狀態更新失敗時保留原有狀態 */ }
+      }
+      await update($, isRefreshing, () => false)
+    } finally {
       isBusy = false
       const nextCwd = pendingCwd
+      const nextQuota = pendingQuota
       pendingCwd = null
-      if (nextCwd) void refresh($, options, nextCwd, true)
+      pendingQuota = false
+      if (nextCwd || nextQuota) void refresh($, options, nextCwd ?? undefined, nextCwd !== null, false, nextQuota ? 'force' : 'auto')
     }
   }
 }
-type PublishedInput = { script: Result<Document>; sessions: Result<Session[]>; waiting: WaitingEntry[]; current: CurrentRepo | null; branches: Set<string> | null }
+type PublishedInput = { script: Result<Document>; sessions: Result<Session[]>; waiting: WaitingEntry[]; current: CurrentRepo | null; branches: Set<string> | null; quotaKnown: boolean }
 function sameSelf(a: Session | null, b: Session | null): boolean {
   return a === b || (a !== null && b !== null && a.sessionId === b.sessionId && a.isRunning === b.isRunning && a.lastActivityAt === b.lastActivityAt && a.title === b.title && a.name === b.name)
 }
@@ -464,17 +506,17 @@ function sameSelf(a: Session | null, b: Session | null): boolean {
 async function lateSelf($: Engine, generation: number, late: Session | null, used: Session | null, input: PublishedInput): Promise<void> {
   try {
     if (late === null || generation !== refreshSeq || sameSelf(late, used)) return
-    const next = buildBoard(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, late)
+    const next = buildBoard(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, late, input.quotaKnown)
     await update($, snapshot, () => next)
     const scoped = scopedSessions(input.script, input.sessions, input.current, late)
     const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
     $.ui.status(statusText(running, input.script.ok ? lowestPrimary(input.script.value.quota) : null, next.waitingCount))
   } catch { /* 補上自己失敗時維持已發佈的快照 */ }
 }
-async function refreshIfPlaced($: Engine, options: BoardOptions, cwd?: string, isCwdChange = false, useCache = false): Promise<void> {
+async function refreshIfPlaced($: Engine, options: BoardOptions, cwd?: string, isCwdChange = false, useCache = false, quota: QuotaMode = 'auto'): Promise<void> {
   try {
     const panes = await $.ui.panes()
-    if (panes.some(pane => pane.id === PANE && pane.isPlaced)) void refresh($, options, cwd, isCwdChange, useCache)
+    if (panes.some(pane => pane.id === PANE && pane.isPlaced)) void refresh($, options, cwd, isCwdChange, useCache, quota)
   } catch { /* 取不到 Pane 狀態時不更新 */ }
 }
 
@@ -490,9 +532,14 @@ export const register: Register = (on, pluginOptions = {}) => {
     lastSelf = null
     void clearOwnWaiting($, sessionStartedAt)
     const opened = await $.ui.open({ id: PANE, title: '工作總覽' })
-    if (opened.isPlaced) void refresh($, options)
+    lastQuota = null
+    quotaTicks = 0
+    pendingQuota = false
+    quotaRunning = false
+    if (opened.isPlaced) void refresh($, options, undefined, false, false, 'force')
     $.clock.every(REFRESH_MS, async () => {
-      void refreshIfPlaced($, options, undefined, false, true)
+      quotaTicks += 1
+      void refreshIfPlaced($, options, undefined, false, true, quotaTicks >= QUOTA_EVERY_TICKS ? 'force' : 'auto')
     })
     return result
   })
@@ -543,6 +590,8 @@ export const register: Register = (on, pluginOptions = {}) => {
     const busy = await read($, isRefreshing)
     const sectionState = await read($, collapsed) ?? await loadStored($)
     const view = await read($, dispatchView)
+    const pane = await read($, paneView)
+    const quotaStatus = await read($, quotaState)
     const shownLogins = await read($, loginShown)
     const storedCleanup = await read($, cleanup)
     const cleanupView = !cleanupBusy && (storedCleanup.phase === 'listing' || storedCleanup.phase === 'deleting') ? initialCleanup : storedCleanup
@@ -554,7 +603,7 @@ export const register: Register = (on, pluginOptions = {}) => {
       const mode = loginDisplayMode(LOGIN_COMMAND_MODE, login.command, shownLogins.includes(login.account))
       return <Box flexDirection="column">
         {mode === 'invalid' && <Text size="caption" dimColor>CodexHome 路徑含特殊字元，請手動登入</Text>}
-        {(mode === 'copy' || mode === 'copy-and-text') && <Button key={`copy-login-${login.account}`} label="複製登入命令" plain dimColor onPress={press => copyLogin($, login, press.surface)} />}
+        {(mode === 'copy' || mode === 'copy-and-text') && <Button key={`copy-login-${login.account}`} label="複製登入命令" {...STANDARD_BUTTON} onPress={press => copyLogin($, login, press.surface)} />}
         {(mode === 'text' || mode === 'copy-and-text') && <Text mono>{login.command}</Text>}
       </Box>
     }
@@ -563,7 +612,7 @@ export const register: Register = (on, pluginOptions = {}) => {
     // 「需要你處理」卡內徽章：中性灰底加 dimColor，只承載原因分類，嚴重度由圓點與卡片底色表達。
     const renderNeutralBadge = (text: string) => <Box flexShrink={0} paddingX="xs" backgroundColor={NEUTRAL_BADGE_BG}><Text size="caption" dimColor>{text}</Text></Box>
     const renderSegments = (segments: DetailSegment[], wrap: boolean) => <Text size="caption" wrap={wrap ? undefined : 'truncate-end'}>{segments.map((segment, i) => <Text key={String(i)} color={segment.tone === 'warning' ? 'warning' : segment.tone === 'error' ? 'error' : undefined} dimColor={segment.tone === 'normal'}>{segment.text}</Text>)}</Text>
-    const renderRow = (sectionId: SectionId, item: BoardRow, index: number) => {
+    const renderRow = (sectionId: RowGroupId, item: BoardRow, index: number) => {
       const iconId: IconId = item.icon ?? SECTION_ICONS[sectionId]
       const target = Svg && iconId === 'sessions' ? sessionOpenTarget(SESSION_OPEN_MODE, item.link) : null
       return <Box key={`row-${sectionId}-${index}`} flexDirection="row" gap="xs" paddingX="xs" backgroundColor={item.isCurrent ? CURRENT_BG : undefined} hover={{ backgroundColor: HOVER_BG }}>
@@ -576,7 +625,7 @@ export const register: Register = (on, pluginOptions = {}) => {
             <Box flexDirection="row" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
               <Box flexShrink={NAME_SHRINK} minWidth={0}>
                 {target?.kind === 'process'
-                  ? <Button key={`session-open-${index}`} label={item.name} plain onPress={() => openSession($, target.argv)} />
+                  ? <Button key={`session-open-${index}`} label={item.name} {...TEXT_BUTTON} onPress={() => openSession($, target.argv)}><Text wrap="truncate-end">{item.name}</Text></Button>
                   : <Text wrap="truncate-end" color={item.tone === 'error' ? 'error' : undefined} dimColor={item.tone === 'dim'}>{target?.kind === 'link' ? <Link href={target.href}>{item.name}</Link> : item.name}</Text>}
               </Box>
               {canShowNote(columns, item.name, item.tag, item.right) && <Box flexShrink={NOTE_SHRINK} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{item.tag}</Text></Box>}
@@ -593,16 +642,17 @@ export const register: Register = (on, pluginOptions = {}) => {
         </Box>
       </Box>
     }
-    const renderSection = (id: SectionId, counts: { shown: number; total: number; active?: number } | null, content: unknown) => {
+    const renderSection = (id: SectionId, counts: { shown: number; total: number; active?: number } | null, content: unknown, trailing: unknown = null) => {
       const isClosed = isCollapsed(sectionState, id)
       const parts = sectionTitleParts(id, counts, isClosed)
+      const toggleButton = <Button key={`toggle-${id}`} label={parts.name + parts.suffix} {...TEXT_BUTTON} onPress={() => void toggle($, id)}><Text size="footnote" weight="medium">{parts.name}<Text dimColor>{parts.suffix}</Text></Text></Button>
       return <Box key={`section-${id}`} flexDirection="column" paddingY="xs">
-        <Button key={`toggle-${id}`} label={parts.name + parts.suffix} plain onPress={() => void toggle($, id)}><Text size="footnote" weight="medium">{parts.name}<Text dimColor>{parts.suffix}</Text></Text></Button>
+        {trailing === null ? toggleButton : <Box flexDirection="row" justifyContent="space-between" alignItems="center">{toggleButton}{trailing}</Box>}
         {!isClosed && <Box flexDirection="column" paddingLeft="xs">{content}</Box>}
       </Box>
     }
     const renderEmpty = (text: string) => <Text size="caption" dimColor>{text}</Text>
-    const renderRows = (id: Exclude<SectionId, 'endedDispatch'>, section: BoardSection, forcedMessage: string | null = null) => <>
+    const renderRows = (id: BoardListId, section: BoardSection, forcedMessage: string | null = null) => <>
       {(forcedMessage ?? section.errorMessage) && <Text size="caption" color="error">{forcedMessage ?? section.errorMessage}</Text>}
       {!section.errorMessage && !forcedMessage && section.rows.length === 0 && renderEmpty(EMPTY_TEXT[id] + (section.warning ? ' ' + section.warning : ''))}
       {!forcedMessage && section.rows.map((item, index) => renderRow(id, item, index))}
@@ -611,14 +661,14 @@ export const register: Register = (on, pluginOptions = {}) => {
     </>
     // 可點擊的分頁按鈕為一般色；停用的以 DISABLED_TEXT 與可點擊者區分，靜態頁碼維持 dimColor。
     const renderPageButton = (key: string, label: string, enabled: boolean, onPress: () => void) => enabled
-      ? <Button key={key} label={label} plain onPress={onPress}><Text size="caption">{label}</Text></Button>
+      ? <Button key={key} label={label} {...TEXT_BUTTON} onPress={onPress}><Text size="caption">{label}</Text></Button>
       : <Text key={key} size="caption" color={DISABLED_TEXT}>{label}</Text>
     const renderEnded = (data: Board) => {
       const ended = data.ended
       if (ended.errorMessage) return <Text size="caption" color="error">{ended.errorMessage}</Text>
       if (ended.items.length === 0) return renderEmpty(EMPTY_TEXT.endedDispatch)
       const page = pageEnded(ended, view.filter, view.page)
-      const tab = (key: string, label: string, active: boolean, filter: EndedFilter) => <Button key={key} label={label} plain dimColor={!active} onPress={() => void setDispatchView($, { filter, page: 1 })}><Text size="caption" weight={active ? 'semibold' : undefined} dimColor={!active}>{label}</Text></Button>
+      const tab = (key: string, label: string, active: boolean, filter: EndedFilter) => <Button key={key} label={label} {...TEXT_BUTTON} onPress={() => void setDispatchView($, { filter, page: 1 })}><Text size="caption" weight={active ? 'medium' : undefined} dimColor={!active}>{label}</Text></Button>
       return <>
         <Box flexDirection="row" gap="xs" paddingX="xs" paddingY="xs">
           {tab('ended-filter-all', `全部（${ended.totalRuns} 筆）`, view.filter === 'all', 'all')}
@@ -647,7 +697,7 @@ export const register: Register = (on, pluginOptions = {}) => {
             {item.when && <Text size="footnote" dimColor wrap="truncate-end">{item.when}</Text>}
           </Box>
           <Text size="caption" dimColor>{item.detail}</Text>
-          {target?.kind === 'process' && <Button key={`attention-open-${item.id}`} label="前往 Session" plain dimColor onPress={() => openSession($, target.argv)} />}
+          {target?.kind === 'process' && <Button key={`attention-open-${item.id}`} label="前往 Session" {...STANDARD_BUTTON} onPress={() => openSession($, target.argv)} />}
           {target?.kind === 'link' && <Text size="caption"><Link href={target.href}>前往 Session</Link></Text>}
           {item.login && renderLogin(item.login)}
         </Box>
@@ -689,8 +739,8 @@ export const register: Register = (on, pluginOptions = {}) => {
       </Box>
       <Text size="caption" dimColor>狀態查詢未能完成，目前無法顯示工作線、派工與執行者額度。請按「重新整理」再試一次；若持續失敗，可複製診斷明細檢查本機腳本路徑與 PowerShell 7 環境。</Text>
       <Box flexDirection="row" gap="xs">
-        <Button key="refresh" label={busy ? '重新查詢中…' : '重新整理'} onPress={() => void refresh($, options)} />
-        <Button key="copy-diagnostic" label="複製診斷明細" plain dimColor onPress={press => copyDispatchDetail($, JSON.stringify({ error: data.errorMessage }, null, 2), press.surface, '已複製診斷明細')} />
+        <Button key="refresh" label={busy ? '重新查詢中…' : '重新整理'} {...PRIMARY_BUTTON} onPress={() => void refresh($, options)} />
+        <Button key="copy-diagnostic" label="複製診斷明細" {...STANDARD_BUTTON} onPress={press => copyDispatchDetail($, JSON.stringify({ error: data.errorMessage }, null, 2), press.surface, '已複製診斷明細')} />
       </Box>
     </Box>
     const renderCleanupRow = (item: CleanupItem, index: number) => <Box key={`cleanup-${item.status}-${index}`} flexDirection="row" gap="xs" paddingX="xs">
@@ -726,31 +776,31 @@ export const register: Register = (on, pluginOptions = {}) => {
             <Text size="footnote" weight="medium" dimColor>手動指定已結案的線（僅影響這次清理）</Text>
             {pendingClosed.map(slug => <Box key={`cleanup-closed-${slug}`} flexDirection="row" gap="xs">
               <Text wrap="truncate-end">{slug}</Text>
-              <Button key={`cleanup-unmark-${slug}`} label="取消指定" plain dimColor onPress={() => toggleClosedLineSelection($, slug)} />
+              <Button key={`cleanup-unmark-${slug}`} label="取消指定" {...STANDARD_BUTTON} onPress={() => toggleClosedLineSelection($, slug)} />
             </Box>)}
             {closedChanged && <Text color="warning">指定已變更，需重新列出後才能確認刪除</Text>}
             {closable.shown.map(line => <Box key={`cleanup-closable-${line.slug}`} flexDirection="row" gap="xs">
               <Text wrap="truncate-end">{line.slug}</Text>
               <Text size="caption" dimColor wrap="truncate-end">{line.reason}</Text>
-              <Button key={`cleanup-mark-${line.slug}`} label="指定已結案" plain dimColor onPress={() => toggleClosedLineSelection($, line.slug)} />
+              <Button key={`cleanup-mark-${line.slug}`} label="指定已結案" {...STANDARD_BUTTON} onPress={() => toggleClosedLineSelection($, line.slug)} />
             </Box>)}
             {closable.hidden > 0 && <Text size="caption" dimColor>另 {closable.hidden} 條線未顯示</Text>}
           </Box>}
           <Box flexDirection="row" gap="xs">
-            {summary.cleanableCount > 0 && !closedChanged && <Button key="cleanup-confirm" label={`確認刪除 ${summary.cleanableCount} 項（${formatBytes(summary.cleanableBytes)}）`} variant="primary" onPress={() => runCleanup($, options, true)} />}
-            {closedChanged && <Button key="cleanup-relist" label="重新列出" onPress={() => runCleanup($, options, false)} />}
-            <Button key="cleanup-cancel" label="取消" onPress={() => closeCleanup($)} />
+            {summary.cleanableCount > 0 && !closedChanged && <Button key="cleanup-confirm" label={`確認刪除 ${summary.cleanableCount} 項（${formatBytes(summary.cleanableBytes)}）`} {...PRIMARY_BUTTON} onPress={() => runCleanup($, options, true)} />}
+            {closedChanged && <Button key="cleanup-relist" label="重新列出" {...STANDARD_BUTTON} onPress={() => runCleanup($, options, false)} />}
+            <Button key="cleanup-cancel" label="取消" {...STANDARD_BUTTON} onPress={() => closeCleanup($)} />
           </Box>
         </Box>}
         {cleanupView.phase === 'done' && plan?.result && <Box flexDirection="column" paddingLeft="xs">
           <Text>已刪除 {plan.result.deleted.length} 項，釋出 {formatBytes(plan.result.freedBytes)}；失敗 {plan.result.failed.length} 項</Text>
-          <Button key="cleanup-close" label="關閉" onPress={() => closeCleanup($)} />
+          <Button key="cleanup-close" label="關閉" {...STANDARD_BUTTON} onPress={() => closeCleanup($)} />
         </Box>}
         {cleanupView.phase === 'error' && <Box flexDirection="column" paddingLeft="xs">
           <Text color="error">{cleanupView.message}</Text>
           <Box flexDirection="row" gap="xs">
-            {cleanupView.message === '清單已變更，請重新列出' && <Button key="cleanup-retry" label="重新列出" onPress={() => runCleanup($, options, false)} />}
-            <Button key="cleanup-close" label="關閉" onPress={() => closeCleanup($)} />
+            {cleanupView.message === '清單已變更，請重新列出' && <Button key="cleanup-retry" label="重新列出" {...STANDARD_BUTTON} onPress={() => runCleanup($, options, false)} />}
+            <Button key="cleanup-close" label="關閉" {...STANDARD_BUTTON} onPress={() => closeCleanup($)} />
           </Box>
         </Box>}
       </Box>
@@ -761,7 +811,6 @@ export const register: Register = (on, pluginOptions = {}) => {
       if (board.errorMessage) return <>
         {renderError(board)}
         {renderSection('running', null, renderRows('running', board.sections.running, SCOPE_UNKNOWN_TEXT))}
-        {renderSection('workRoots', null, renderRows('workRoots', board.sections.workRoots, SCOPE_UNKNOWN_TEXT))}
       </>
       const sections = board.sections
       const counts = (section: BoardSection) => section.errorMessage ? null : { shown: section.rows.length, total: section.total, active: section.active }
@@ -772,12 +821,58 @@ export const register: Register = (on, pluginOptions = {}) => {
         {renderLightDivider('divider-running')}
         {renderSection('lines', counts(sections.lines), renderRows('lines', sections.lines))}
         {renderLightDivider('divider-lines')}
-        {renderSection('executors', counts(sections.executors), renderRows('executors', sections.executors))}
+        {renderSection('executors', counts(sections.executors), renderRows('executors', sections.executors), <Button key="open-quota" label="查看額度 ›" {...TEXT_BUTTON} onPress={() => void setView($, 'quota')}><Text size="caption">查看額度 ›</Text></Button>)}
         {renderDivider()}
-        {renderSection('endedDispatch', board.ended.errorMessage ? null : { shown: board.ended.totalRuns, total: board.ended.totalRuns }, renderEnded(board))}
-        {renderSection('closedLines', counts(sections.closedLines), renderRows('closedLines', sections.closedLines))}
-        {renderSection('workRoots', counts(sections.workRoots), renderRows('workRoots', sections.workRoots))}
+        {renderNav(board)}
       </>
+    }
+    const subviewCount = (id: SubviewId, data: Board): number | null => {
+      if (id === 'dispatchHistory') return data.ended.errorMessage ? null : data.ended.totalRuns
+      const section = id === 'quota' ? data.sections.quotaAccounts : data.sections[id]
+      return section.errorMessage ? null : section.total
+    }
+    // 事後查閱用的子畫面入口，依序列出並附筆數。
+    const renderNav = (data: Board) => SUBVIEW_NAV_IDS.map(id => {
+      const iconId = SUBVIEW_ICONS[id]
+      const suffix = subviewCountSuffix(id, subviewCount(id, data))
+      return <Box key={`nav-${id}`} flexDirection="row" gap="xs" paddingX="xs">
+        {Svg && <Svg source={iconSvg(iconId)} alt={ICON_ALT[iconId]} width={ICON_SIZE} height={ICON_SIZE} />}
+        <Button key={`open-${id}`} label={SUBVIEW_TITLES[id] + suffix} {...TEXT_BUTTON} onPress={() => void setView($, id)}><Text size="footnote">{SUBVIEW_TITLES[id]}<Text dimColor>{suffix}</Text></Text></Button>
+      </Box>
+    })
+    const renderSubview = (id: SubviewId) => {
+      const count = board === null ? null : subviewCount(id, board)
+      const content = (data: Board) => id === 'quota' ? renderRows('quotaAccounts', data.sections.quotaAccounts)
+        : id === 'dispatchHistory' ? renderEnded(data)
+        : renderRows(id, data.sections[id])
+      return <>
+        <Box key="subview-top" flexDirection="row" justifyContent="space-between" alignItems="center" gap="xs">
+          <Button key="back-overview" label="← 返回總覽" {...STANDARD_BUTTON} onPress={() => void setView($, 'overview')} />
+          {id === 'quota' && <Button key="quota-requery" label={quotaStatus.isQuerying ? '查詢中…' : '重新查詢'} {...PRIMARY_BUTTON} onPress={() => { if (!quotaStatus.isQuerying) void refresh($, options, undefined, false, false, 'force') }} />}
+        </Box>
+        <Box key="subview-title" flexDirection="column" paddingX="xs">
+          <Text size="footnote" weight="medium">{SUBVIEW_TITLES[id]}{count === null ? null : <Text dimColor>{` ${count} ${SUBVIEW_UNITS[id]}`}</Text>}</Text>
+          {id === 'quota' && <Text size="caption" dimColor>{quotaUpdatedText(quotaStatus.at, new Date())}</Text>}
+          {id === 'quota' && quotaStatus.isQuerying && <Text size="caption" dimColor>正在查詢各帳號額度，完成後自動更新畫面。</Text>}
+        </Box>
+        {board === null ? renderLoading() : <Box key="subview-content" flexDirection="column" paddingLeft="xs">{content(board)}</Box>}
+      </>
+    }
+    if (pane.id !== 'overview') return <Box flexDirection="column" gap="sm">{renderSubview(pane.id)}</Box>
+    // 頁尾：最後更新與三顆一般層級按鈕；窄版時按鈕移到第二列。
+    const renderFooter = () => {
+      const stacked = columns !== undefined && Number.isFinite(columns) && columns < FOOTER_STACK_BELOW_COLUMNS
+      const updatedText = <Text size="caption" dimColor>最後更新 {updated ? new Date(updated).toLocaleTimeString('zh-TW', { hour12: false }) : '-'}{busy ? ' 更新中…' : ''}</Text>
+      const buttons = <Box flexDirection="row" gap="xs">
+        {board !== null && board.errorMessage === null && board.dispatchDetail !== null && <Button key="copy-dispatch" label="複製派工診斷" {...STANDARD_BUTTON} onPress={press => copyDispatchDetail($, board.dispatchDetail, press.surface)} />}
+        {cleanupView.phase === 'idle' && (canCleanup
+          ? <Button key="cleanup-open" label="清理…" {...STANDARD_BUTTON} onPress={() => runCleanup($, options, false, true)} />
+          : <Text size="caption" color={DISABLED_TEXT}>清理…</Text>)}
+        {!(board !== null && board.errorMessage) && <Button key="refresh" label={busy ? '更新中…' : '重新整理'} {...STANDARD_BUTTON} onPress={() => void refresh($, options, undefined, false, false, 'skip')} />}
+      </Box>
+      return stacked
+        ? <Box flexDirection="column" gap="xs" paddingTop="xs">{updatedText}{buttons}</Box>
+        : <Box flexDirection="row" justifyContent="space-between" paddingTop="xs">{updatedText}{buttons}</Box>
     }
     return (
       <Box flexDirection="column" gap="sm">
@@ -786,16 +881,7 @@ export const register: Register = (on, pluginOptions = {}) => {
         </Box>
         {body()}
         {renderCleanup()}
-        <Box flexDirection="row" justifyContent="space-between" paddingTop="xs">
-          <Text size="caption" dimColor>最後更新 {updated ? new Date(updated).toLocaleTimeString('zh-TW', { hour12: false }) : '-'}{busy ? ' 更新中…' : ''}</Text>
-          <Box flexDirection="row" gap="xs">
-            {board !== null && board.errorMessage === null && board.dispatchDetail !== null && <Button key="copy-dispatch" label="複製派工診斷" plain dimColor onPress={press => copyDispatchDetail($, board.dispatchDetail, press.surface)}><Text size="caption" dimColor>複製派工診斷</Text></Button>}
-            {cleanupView.phase === 'idle' && (canCleanup
-              ? <Button key="cleanup-open" label="清理…" plain dimColor onPress={() => runCleanup($, options, false, true)}><Text size="caption" dimColor>清理…</Text></Button>
-              : <Text size="caption" dimColor>清理…</Text>)}
-            {!(board !== null && board.errorMessage) && <Button key="refresh" label={busy ? '更新中…' : '重新整理'} onPress={() => void refresh($, options)} />}
-          </Box>
-        </Box>
+        {renderFooter()}
         {cleanupView.phase === 'idle' && !canCleanup && <Text size="caption" dimColor>尚未取得掃描範圍，暫不可清理</Text>}
       </Box>
     )

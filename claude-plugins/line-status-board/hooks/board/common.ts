@@ -1,6 +1,9 @@
 import type { BoardRow, DetailSegment, DotTone } from '../../types'
 
 export const REFRESH_MS = 60000
+// 額度查詢的週期，以 60 秒計時器的觸發次數計算。
+export const QUOTA_REFRESH_MS = 600000
+export const QUOTA_EVERY_TICKS = QUOTA_REFRESH_MS / REFRESH_MS
 export const BAR_WIDTH = 48
 export const BAR_HEIGHT = 4
 export const HOVER_BG = '#80808026'
@@ -16,7 +19,7 @@ export const TONE_BG: Record<DotTone, string> = { success: '#3fb95018', warning:
 // 工作線徽章底色；中性灰供「需要你處理」卡內徽章與 inactive 使用，與 TONE_BG 不共用。
 export const NEUTRAL_BADGE_BG = '#80808026'
 export const BADGE_BG: Record<DotTone, string> = { success: '#3fb95018', warning: '#d299221f', error: '#f851491f', inactive: NEUTRAL_BADGE_BG }
-// 只用於停用的分頁按鈕；其餘輔助文字一律 dimColor。
+// 只用於停用的分頁按鈕與停用的「清理…」；其餘輔助文字一律 dimColor。
 export const DISABLED_TEXT = '#808080cc'
 export const ICON_SIZE = 14
 export function roundPercent(value: number | null | undefined): number | null {

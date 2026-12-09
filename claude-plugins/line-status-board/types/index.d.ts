@@ -6,7 +6,15 @@ export type IconId = 'sessions' | 'dispatch' | 'quota' | 'lines' | 'workRoots' |
 export type DispatchView = { filter: 'all' | 'abnormal'; page: number }
 export type BoardBadge = { text: string; tone: DotTone }
 export type BoardRow = { name: string; tag: string; right: string; rightShrink: boolean; dot: DotTone; detail: DetailSegment[] | null; bar: BoardBar | null; tone: 'normal' | 'error' | 'dim'; isCurrent: boolean; link: string | null; login: BoardLogin | null; extra?: DetailSegment[] | null; badge?: BoardBadge | null; icon?: IconId; wrap?: boolean; rightTone?: 'warning' | 'error' }
-export type SectionId = 'running' | 'lines' | 'executors' | 'endedDispatch' | 'closedLines' | 'workRoots'
+export type QuotaStatus = { at: number | null; isQuerying: boolean }
+// 主畫面可收合的區塊。
+export type SectionId = 'running' | 'lines' | 'executors'
+// 以子畫面呈現的查閱清單。
+export type SubviewId = 'quota' | 'dispatchHistory' | 'closedLines' | 'workRoots'
+export type BoardListId = SectionId | 'quotaAccounts' | 'closedLines' | 'workRoots'
+// 列的 key 前綴與預設圖示的來源。
+export type RowGroupId = BoardListId | 'endedDispatch'
+export type PaneView = { id: 'overview' | SubviewId }
 export type SectionState = Partial<Record<SectionId, boolean>>
 export type BoardSection = { rows: BoardRow[]; total: number; errorMessage: string | null; warning?: string; note?: string; active?: number }
 export type EndedItem = { row: BoardRow; abnormal: boolean; runCount: number }
@@ -27,7 +35,7 @@ export type BoardAttentionItem = {
 export type Board = {
   summary: BoardSummary
   attention: BoardAttentionItem[]
-  sections: Record<Exclude<SectionId, 'endedDispatch'>, BoardSection>
+  sections: Record<BoardListId, BoardSection>
   ended: EndedDispatchView
   currentLabel: string | null
   scannedRoots: string[]
@@ -70,6 +78,8 @@ declare module 'claude-code' {
       snapshot: Shaped<Board | null>
       collapsed: Shaped<SectionState | null>
       dispatchView: Shaped<DispatchView>
+      view: Shaped<PaneView>
+      quotaState: Shaped<QuotaStatus>
       loginShown: Shaped<string[]>
       cleanup: Shaped<CleanupView>
       cleanupClosedPending: Shaped<string[]>

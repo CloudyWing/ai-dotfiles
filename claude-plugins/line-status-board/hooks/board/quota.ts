@@ -13,12 +13,6 @@ export function quotaDotTone(primary: number | null, secondary: number | null): 
   const values = [primary, secondary].filter((value): value is number => value !== null)
   return quotaTone(values.length ? Math.min(...values) : null)
 }
-export function quotaDetail(secondary: number | null, resetText: string | null): DetailSegment[] {
-  if (secondary === null) return [{ text: '無週視窗', tone: 'normal' }]
-  const result: DetailSegment[] = [{ text: '週 ', tone: 'normal' }, { text: `${secondary}%`, tone: numberTone('weekly', secondary) }]
-  if (resetText) result.push({ text: ` · ${resetText} 重置`, tone: 'normal' })
-  return result
-}
 export function quotaBarSvg(percent: number | null, tone: DotTone): string {
   const width = Math.round(BAR_WIDTH * (roundPercent(percent) ?? 0) / 100)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${BAR_WIDTH}" height="${BAR_HEIGHT}" viewBox="0 0 ${BAR_WIDTH} ${BAR_HEIGHT}"><rect width="${BAR_WIDTH}" height="${BAR_HEIGHT}" rx="2" fill="#80808040"/>${width > 0 ? `<rect width="${width}" height="${BAR_HEIGHT}" rx="2" fill="${TONE_HEX[tone]}"/>` : ''}</svg>`
@@ -42,6 +36,17 @@ export function windowLabel(minutes: number | null | undefined): string {
   if (minutes % 1440 === 0) return `${minutes / 1440} 天`
   if (minutes % 60 === 0) return `${minutes / 60} 小時`
   return `${minutes} 分鐘`
+}
+// force：一律查詢；auto：只在尚無額度結果時查詢；skip：不查詢。
+export type QuotaMode = 'force' | 'auto' | 'skip'
+export function includesQuota(mode: QuotaMode, hasQuota: boolean): boolean {
+  return mode === 'force' ? true : mode === 'auto' ? !hasQuota : false
+}
+// 沒有查詢額度的更新沿用最近一次的額度結果：只保留仍登記在派工帳號清單中的 Codex 帳號；帳號清單無法取得時原樣沿用。
+export function mergeQuota(previous: Quota[], dispatch: Dispatch | null): Quota[] {
+  if (dispatch === null || dispatch.error !== null) return previous
+  const names = new Set(dispatch.accounts.filter(account => account.Platform === 'codex').map(account => account.Name.toLowerCase()))
+  return previous.filter(account => names.has(account.Name.toLowerCase()))
 }
 export function lowestPrimary(quota: Quota[]): number | null {
   const values = quota.filter(account => account.State === 'ok').map(account => roundPercent(account.PrimaryRemaining)).filter((value): value is number => value !== null)
@@ -194,29 +199,74 @@ export function executorSummary(quota: Quota[], dispatch: Dispatch | null, now: 
   const recoveryMs = usable === 0 ? earliest(all.filter(item => !item.usable).map(item => item.recoveryMs)) : codexAllDown ? earliest(codex.map(item => item.recoveryMs)) : null
   return { usable, total, codexAllDown, recoveryMs }
 }
-// 一個 Codex 帳號的列，依「執行者狀態」呈現：名稱一般色，異常狀態靠右以紅字顯示，說明可折行。
-// 登入失效的帳號不附 extra：登入失效時舊的額度用完紀錄與上次派工結果已不代表目前狀態。
-export function codexQuotaRow(account: Quota, dispatch: Dispatch | null, now: Date): BoardRow {
-  const limitReached = account.State === 'unknown' && account.ErrorKind === 'limit-reached'
-  const extra = account.ErrorKind === 'auth-expired' ? null : accountExtra(findDispatchAccount(dispatch, account.Name), now, limitReached)
-  if (account.State === 'unknown') {
-    if (account.ErrorKind === 'auth-expired') return row(account.Name, { tag: 'Codex', right: '登入失效', rightTone: 'error', dot: 'error', detail: [{ text: '需重新登入才可派工', tone: 'normal' }], login: { account: account.Name, command: loginCommand(account.CodexHome) }, wrap: true })
-    if (limitReached) return row(account.Name, { tag: 'Codex', right: '已達上限', rightTone: 'error', dot: 'error', extra, wrap: true })
-    return { ...quotaErrorRow(account), tag: 'Codex', extra, wrap: true }
+// 額度子畫面的視窗說明：「5 小時 · 12-09 05:30 重置 · 週 38%（12-14 09:00 重置）」；沒有週視窗時結尾為「無週視窗」。時間缺值時省略該段。
+export function quotaWindowDetail(account: Quota): DetailSegment[] {
+  const primaryReset = account.PrimaryResetsAtLocal ? time(account.PrimaryResetsAtLocal) : null
+  const result: DetailSegment[] = [{ text: windowLabel(account.PrimaryWindowMinutes), tone: 'normal' }]
+  if (primaryReset) result.push({ text: ` · ${primaryReset} 重置`, tone: 'normal' })
+  const secondary = roundPercent(account.SecondaryRemaining)
+  if (secondary === null) {
+    result.push({ text: ' · 無週視窗', tone: 'normal' })
+    return result
   }
+  result.push({ text: ' · 週 ', tone: 'normal' }, { text: `${secondary}%`, tone: numberTone('weekly', secondary) })
+  if (account.SecondaryResetsAtLocal) result.push({ text: `（${time(account.SecondaryResetsAtLocal)} 重置）`, tone: 'normal' })
+  return result
+}
+// 額度子畫面頂部的更新時間說明。
+export function quotaUpdatedText(at: number | null, now: Date): string {
+  return at === null ? '尚未取得額度 · 每 10 分鐘自動更新' : `額度更新於 ${relativeTime(at, now)} · 每 10 分鐘自動更新`
+}
+// 查詢失敗與登入失效的 Codex 帳號列，主畫面與額度子畫面相同。登入失效的帳號不附 extra：登入失效時舊的額度用完紀錄與上次派工結果已不代表目前狀態。
+function codexFailureRow(account: Quota, dispatch: Dispatch | null, now: Date): BoardRow | null {
+  if (account.State !== 'unknown') return null
+  const limitReached = account.ErrorKind === 'limit-reached'
+  const extra = account.ErrorKind === 'auth-expired' ? null : accountExtra(findDispatchAccount(dispatch, account.Name), now, limitReached)
+  if (account.ErrorKind === 'auth-expired') return row(account.Name, { tag: 'Codex', right: '登入失效', rightTone: 'error', dot: 'error', detail: [{ text: '需重新登入才可派工', tone: 'normal' }], login: { account: account.Name, command: loginCommand(account.CodexHome) }, wrap: true })
+  if (limitReached) return row(account.Name, { tag: 'Codex', right: '已達上限', rightTone: 'error', dot: 'error', extra, wrap: true })
+  return { ...quotaErrorRow(account), tag: 'Codex', extra, wrap: true }
+}
+// 主畫面的 Codex 帳號列只呈現可不可用：可用時靠右「可用」，健康記錄顯示額度用完時靠右紅字「已達上限」並附恢復時間；額度條、百分比與週額度只在額度子畫面。
+export function codexStatusRow(account: Quota, dispatch: Dispatch | null, now: Date): BoardRow {
+  const failure = codexFailureRow(account, dispatch, now)
+  if (failure) return failure
+  const dispatchAccount = findDispatchAccount(dispatch, account.Name)
+  if (!codexAvailabilityOf(account, dispatchAccount, now.getTime()).usable) return row(account.Name, { tag: 'Codex', right: '已達上限', rightTone: 'error', dot: 'error', extra: accountExtra(dispatchAccount, now, true), wrap: true })
+  return row(account.Name, { tag: 'Codex', right: '可用', dot: dispatchAccount?.Unsupported.length ? 'warning' : 'inactive', extra: accountExtra(dispatchAccount, now, false), wrap: true })
+}
+// 額度子畫面的 Codex 帳號列：靠右剩餘量、額度條與視窗說明。健康記錄顯示額度用完時圓點紅色，並與額度查詢結果並列。
+export function codexQuotaRow(account: Quota, dispatch: Dispatch | null, now: Date): BoardRow {
+  const failure = codexFailureRow(account, dispatch, now)
+  if (failure) return failure
+  const dispatchAccount = findDispatchAccount(dispatch, account.Name)
+  const usable = codexAvailabilityOf(account, dispatchAccount, now.getTime()).usable
   const primary = roundPercent(account.PrimaryRemaining)
   const secondary = roundPercent(account.SecondaryRemaining)
-  const result = row(account.Name, { dot: quotaDotTone(primary, secondary), right: primary === null ? '-' : `剩 ${primary}%`, bar: { percent: primary, tone: quotaTone(primary), window: windowLabel(account.PrimaryWindowMinutes) }, detail: quotaDetail(secondary, account.SecondaryResetsAtLocal ? time(account.SecondaryResetsAtLocal) : null), extra })
-  return { ...result, tag: 'Codex', wrap: true }
+  return row(account.Name, { tag: 'Codex', dot: usable ? quotaDotTone(primary, secondary) : 'error', right: primary === null ? '-' : `剩 ${primary}%`, bar: { percent: primary, tone: quotaTone(primary), window: windowLabel(account.PrimaryWindowMinutes) }, detail: quotaWindowDetail(account), extra: accountExtra(dispatchAccount, now, false), wrap: true })
 }
+type ExecutorEntry = { row: BoardRow; availability: ExecutorAvailability }
 // 可用的執行者在前（維持 Codex 腳本順序後接 Antigravity），不可用者在後並依恢復時間由早到晚，沒有恢復時間者排在有恢復時間者之後，相同者維持原順序。
-export function executorRows(quota: Quota[], dispatch: Dispatch | null, now: Date): BoardRow[] {
-  const nowMs = now.getTime()
-  const entries = [
-    ...quota.map(account => ({ row: codexQuotaRow(account, dispatch, now), availability: codexAvailabilityOf(account, findDispatchAccount(dispatch, account.Name), nowMs) })),
-    ...(dispatch?.accounts ?? []).filter(isAntigravityAccount).map(account => ({ row: antigravityRow(account, now), availability: antigravityAvailabilityOf(account, nowMs) }))
-  ]
+function orderExecutors(entries: ExecutorEntry[]): BoardRow[] {
   const usable = entries.filter(entry => entry.availability.usable)
   const unusable = entries.filter(entry => !entry.availability.usable).sort((a, b) => (a.availability.recoveryMs ?? Infinity) - (b.availability.recoveryMs ?? Infinity))
   return [...usable, ...unusable].map(entry => entry.row)
+}
+function executorEntries(quota: Quota[], dispatch: Dispatch | null, now: Date, codexRow: (account: Quota, dispatch: Dispatch | null, now: Date) => BoardRow, antigravity: (account: DispatchAccount, now: Date) => BoardRow): ExecutorEntry[] {
+  const nowMs = now.getTime()
+  return [
+    ...quota.map(account => ({ row: codexRow(account, dispatch, now), availability: codexAvailabilityOf(account, findDispatchAccount(dispatch, account.Name), nowMs) })),
+    ...(dispatch?.accounts ?? []).filter(isAntigravityAccount).map(account => ({ row: antigravity(account, now), availability: antigravityAvailabilityOf(account, nowMs) }))
+  ]
+}
+// 主畫面的執行者列。
+export function executorRows(quota: Quota[], dispatch: Dispatch | null, now: Date): BoardRow[] {
+  return orderExecutors(executorEntries(quota, dispatch, now, codexStatusRow, antigravityRow))
+}
+// 額度子畫面的執行者列；Antigravity 沒有額度查詢，說明列前加註。
+export function quotaAccountRows(quota: Quota[], dispatch: Dispatch | null, now: Date): BoardRow[] {
+  const antigravity = (account: DispatchAccount, at: Date): BoardRow => {
+    const base = antigravityRow(account, at)
+    return { ...base, extra: [{ text: '不提供額度查詢', tone: 'normal' }, { text: ' · ', tone: 'normal' }, ...(base.extra ?? [])] }
+  }
+  return orderExecutors(executorEntries(quota, dispatch, now, codexQuotaRow, antigravity))
 }

@@ -294,7 +294,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 
 ### 狀態看板
 
-plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示「工作總覽」，依序顯示頂部摘要、需要你處理的事項、Session 與派工、進行中的工作線、執行者狀態、已結束派工、已結束或停擺的線與工作目錄，每 60 秒更新一次，不耗用模型 token。Setup 會安裝並啟用它，各區塊的行為與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
+plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示「工作總覽」，主畫面顯示需要你處理的事項、Session 與派工、進行中的工作線與執行者狀態，派工歷史、已結束或停擺的線、工作目錄與各帳號額度在子畫面查看，工作總覽的更新不耗用模型 token。Setup 會安裝並啟用它，各區塊的行為、更新頻率與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
 
 ---
 

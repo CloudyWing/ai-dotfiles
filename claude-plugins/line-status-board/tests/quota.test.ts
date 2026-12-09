@@ -1,7 +1,8 @@
 import { test, expect } from 'claude-code/testing'
 import { roundPercent } from '../hooks/board/common'
-import { quotaTone, quotaDotTone, quotaBarSvg, quotaBarText, loginCommand, loginDisplayMode, lowestPrimary, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_BELOW, QUOTA_ALERT_KEY, windowLabel } from '../hooks/board/quota'
+import { includesQuota, mergeQuota, quotaUpdatedText, quotaWindowDetail, quotaTone, quotaDotTone, quotaBarSvg, quotaBarText, loginCommand, loginDisplayMode, lowestPrimary, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_BELOW, QUOTA_ALERT_KEY, windowLabel } from '../hooks/board/quota'
 import type { Quota } from '../hooks/board/quota'
+import type { Dispatch } from '../hooks/board/dispatch'
 
 test('P7 phase 3 quota alert thresholds and invalid store values', () => {
   const low = (name: string, value: number, reset = 'T'): Quota => ({ Name: name, State: 'ok', PrimaryRemaining: value, PrimaryResetsAtLocal: reset })
@@ -104,4 +105,35 @@ test('P3-k bars', () => {
   expect(svg.includes('xmlns')).toBe(true)
   expect(quotaBarText(50)).toBe('███░░')
   expect(quotaBarText(null)).toBe('░'.repeat(5))
+})
+
+test('subviews-7 includesQuota follows the mode', () => {
+  expect([true, false].map(has => includesQuota('force', has))).toEqual([true, true])
+  expect([true, false].map(has => includesQuota('auto', has))).toEqual([false, true])
+  expect([true, false].map(has => includesQuota('skip', has))).toEqual([false, false])
+})
+
+test('subviews-7 mergeQuota keeps listed Codex accounts and drops removed ones', () => {
+  const previous: Quota[] = [{ Name: 'a', State: 'ok', PrimaryRemaining: 50 }, { Name: 'B', State: 'unknown', ErrorKind: 'limit-reached' }, { Name: 'gone', State: 'ok', PrimaryRemaining: 1 }]
+  const dispatch = (fields: Partial<Dispatch> = {}): Dispatch => ({ runs: [], accounts: [{ Name: 'a', Platform: 'codex', Unsupported: [] }, { Name: 'b', Platform: 'codex', Unsupported: [] }, { Name: 'gone', Platform: 'antigravity', Unsupported: [] }], totalCount: 0, warnings: [], error: null, ...fields })
+  expect(mergeQuota(previous, dispatch()).map(account => account.Name)).toEqual(['a', 'B'])
+  expect(mergeQuota(previous, dispatch({ accounts: [] }))).toEqual([])
+  expect(mergeQuota(previous, null)).toBe(previous)
+  expect(mergeQuota(previous, dispatch({ error: 'dispatch failed' }))).toBe(previous)
+  expect(mergeQuota([], dispatch())).toEqual([])
+})
+
+test('subviews-3 quotaWindowDetail formats the primary window, reset time and weekly window', () => {
+  const text = (account: Quota) => quotaWindowDetail(account).map(item => item.text).join('')
+  expect(text({ Name: 'a', State: 'ok', PrimaryRemaining: 68, PrimaryWindowMinutes: 300, PrimaryResetsAtLocal: '2026-12-09T05:30:00', SecondaryRemaining: 38, SecondaryResetsAtLocal: '2026-12-14T09:00:00' })).toBe('5 小時 · 12-09 05:30 重置 · 週 38%（12-14 09:00 重置）')
+  expect(text({ Name: 'a', State: 'ok', PrimaryRemaining: 40, PrimaryWindowMinutes: 43200, PrimaryResetsAtLocal: '2026-01-08T01:13:00' })).toBe('30 天 · 01-08 01:13 重置 · 無週視窗')
+  expect(text({ Name: 'a', State: 'ok', PrimaryRemaining: 40 })).toBe('5 小時 · 無週視窗')
+  expect(text({ Name: 'a', State: 'ok', PrimaryRemaining: 40, SecondaryRemaining: 38 })).toBe('5 小時 · 週 38%')
+  expect(quotaWindowDetail({ Name: 'a', State: 'ok', SecondaryRemaining: 38, SecondaryResetsAtLocal: '2026-12-14T09:00:00' }).filter(item => item.tone === 'warning').map(item => item.text)).toEqual(['38%'])
+})
+
+test('subviews-3 quotaUpdatedText', () => {
+  const now = new Date('2026-12-09T10:00:00Z')
+  expect(quotaUpdatedText(now.getTime() - 3 * 60000, now)).toBe('額度更新於 3 分鐘前 · 每 10 分鐘自動更新')
+  expect(quotaUpdatedText(null, now)).toBe('尚未取得額度 · 每 10 分鐘自動更新')
 })

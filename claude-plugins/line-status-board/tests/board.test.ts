@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { ATTENTION_TITLE, CLOSED_LINES_NOTE, SECTION_DEFAULT_COLLAPSED, SECTION_IDS, SECTION_ORDER, SECTION_TITLES, buildBoard, countText, errorBoard, isCollapsed, kpiText, normalizeSectionState, sectionTitleParts, sectionTitleText, toggleSection, iconSvg, ICON_ALT, DIVIDER_SVG, dividerText } from '../hooks/board/board'
+import { ATTENTION_TITLE, CLOSED_LINES_NOTE, QUOTA_PENDING_TEXT, SECTION_DEFAULT_COLLAPSED, SECTION_IDS, SECTION_ORDER, SECTION_TITLES, SUBVIEW_NAV_IDS, SUBVIEW_TITLES, buildBoard, subviewCountSuffix, countText, errorBoard, isCollapsed, kpiText, normalizeSectionState, sectionTitleParts, sectionTitleText, toggleSection, iconSvg, ICON_ALT, DIVIDER_SVG, dividerText } from '../hooks/board/board'
 import { clockText, segmentsText } from '../hooks/board/common'
 import type { Dispatch, DispatchRun } from '../hooks/board/dispatch'
 import type { Document } from '../hooks/board/script'
@@ -40,20 +40,20 @@ const build = (document: Document, sessions: Session[] = [], waiting: WaitingEnt
 const session = (id: string, fields: Partial<Session> = {}): Session => ({ sessionId: id, title: `標題 ${id}`, cwd: 'C:\\repo', isRunning: false, lastActivityAt: ago(2 * HOUR), link: `claude://claude.ai/epitaxy/${id}`, ...fields })
 
 test('board section state falls back to the default collapsed set and toggles only the clicked section', () => {
-  expect(SECTION_IDS).toEqual(['running', 'lines', 'executors', 'endedDispatch', 'closedLines', 'workRoots'])
+  expect(SECTION_IDS).toEqual(['running', 'lines', 'executors'])
   expect(SECTION_ORDER).toEqual(SECTION_IDS)
-  expect(SECTION_IDS.filter(id => SECTION_DEFAULT_COLLAPSED[id])).toEqual(['endedDispatch', 'closedLines', 'workRoots'])
-  expect(SECTION_IDS.filter(id => isCollapsed(null, id))).toEqual(['endedDispatch', 'closedLines', 'workRoots'])
+  expect(SECTION_DEFAULT_COLLAPSED).toEqual({ running: false, lines: false, executors: false })
+  expect(SECTION_IDS.filter(id => isCollapsed(null, id))).toEqual([])
   expect(isCollapsed(undefined, 'running')).toBe(false)
-  expect(isCollapsed({ workRoots: false, running: true }, 'workRoots')).toBe(false)
-  expect(isCollapsed({ workRoots: false, running: true }, 'running')).toBe(true)
-  expect(toggleSection(null, 'workRoots')).toEqual({ workRoots: false })
+  expect(isCollapsed({ executors: false, running: true }, 'executors')).toBe(false)
+  expect(isCollapsed({ executors: false, running: true }, 'running')).toBe(true)
+  expect(toggleSection(null, 'executors')).toEqual({ executors: true })
   expect(toggleSection(null, 'running')).toEqual({ running: true })
-  expect(toggleSection({ workRoots: false }, 'workRoots')).toEqual({ workRoots: true })
-  expect(toggleSection({ endedDispatch: false }, 'lines')).toEqual({ endedDispatch: false, lines: true })
+  expect(toggleSection({ executors: true }, 'executors')).toEqual({ executors: false })
+  expect(toggleSection({ running: false }, 'lines')).toEqual({ running: false, lines: true })
 })
 test('board normalizeSectionState drops unknown keys and non-boolean values', () => {
-  expect(normalizeSectionState({ running: true, lines: 'yes', workRoots: false, stalledLines: true, endedDispatch: 1 })).toEqual({ running: true, workRoots: false })
+  expect(normalizeSectionState({ running: true, lines: 'yes', executors: false, stalledLines: true, endedDispatch: false, closedLines: true, workRoots: true })).toEqual({ running: true, executors: false })
   expect(normalizeSectionState(null)).toEqual({})
   expect(normalizeSectionState('x')).toEqual({})
   expect(normalizeSectionState(['running'])).toEqual({})
@@ -66,11 +66,16 @@ test('board countText shows one number when shown equals total', () => {
   expect(countText('條', 3, 5)).toBe('顯示 3 條，共 5 條')
 })
 test('board section titles use the new names, units and collapse marks', () => {
-  expect(SECTION_TITLES).toEqual({ running: 'Session 與派工', lines: '進行中的工作線', executors: '執行者狀態', endedDispatch: '已結束派工', closedLines: '已結束或停擺的線', workRoots: '工作目錄' })
+  expect(SECTION_TITLES).toEqual({ running: 'Session 與派工', lines: '進行中的工作線', executors: '執行者狀態' })
+  expect(SUBVIEW_TITLES).toEqual({ quota: '執行者額度', dispatchHistory: '派工歷史', closedLines: '已結束或停擺的線', workRoots: '工作目錄' })
+  expect(SUBVIEW_NAV_IDS).toEqual(['dispatchHistory', 'closedLines', 'workRoots'])
+  expect(subviewCountSuffix('dispatchHistory', 3)).toBe(' 3 筆 ›')
+  expect(subviewCountSuffix('closedLines', 0)).toBe(' 0 條 ›')
+  expect(subviewCountSuffix('workRoots', null)).toBe(' ›')
   expect(ATTENTION_TITLE).toBe('需要你處理')
   expect(sectionTitleText('running', { shown: 2, total: 2 }, false)).toBe('Session 與派工 2 項 ▾')
-  expect(sectionTitleText('endedDispatch', { shown: 10, total: 35 }, true)).toBe('已結束派工 顯示 10 筆，共 35 筆 ▸')
-  expect(sectionTitleText('workRoots', null, true)).toBe('工作目錄 ▸')
+  expect(sectionTitleText('executors', { shown: 10, total: 35 }, true)).toBe('執行者狀態 顯示 10 個，共 35 個 ▸')
+  expect(sectionTitleText('lines', null, true)).toBe('進行中的工作線 ▸')
 })
 test('board Z7-c the running title shows how many run now next to the total and its name part carries no count', () => {
   expect(sectionTitleText('running', { shown: 5, total: 5, active: 3 }, false)).toBe('Session 與派工 3 執行中 · 共 5 項 ▾')
@@ -154,8 +159,11 @@ test('board buildBoard assembles every part of the board from one fixture', () =
   expect(board.sections.closedLines.rows).toEqual([])
   expect(board.sections.closedLines.note).toBe(CLOSED_LINES_NOTE)
   // 執行者狀態：Codex 兩個帳號，登入失效的帳號靠右顯示狀態並帶登入命令。
-  expect(board.sections.executors.rows.map(item => [item.name, item.right])).toEqual([['acct-a', '剩 40%'], ['acct-b', '登入失效']])
+  expect(board.sections.executors.rows.map(item => [item.name, item.right])).toEqual([['acct-a', '可用'], ['acct-b', '登入失效']])
   expect(board.sections.executors.rows[1].login?.account).toBe('acct-b')
+  // 執行者額度：額度與視窗說明只在額度清單。
+  expect(board.sections.quotaAccounts.rows.map(item => [item.name, item.right])).toEqual([['acct-a', '剩 40%'], ['acct-b', '登入失效']])
+  expect(board.sections.quotaAccounts.total).toBe(2)
   // 工作目錄：分支欄把 (detached) 轉為「未在分支上」。
   expect(board.sections.workRoots.rows.map(item => [item.name, item.right])).toEqual([['repo', '未在分支上'], ['repo-wt', 'feature/line-a']])
   // 已結束派工：同一線同一類型的成功合併，失敗獨立一列。
@@ -203,7 +211,8 @@ test('board script failure produces an error board with an empty attention list'
   expect(board.errorMessage).toBe('找不到 JSON')
   expect(board.attention).toEqual([])
   expect(board.scannedRoots).toEqual([])
-  expect(SECTION_IDS.filter(id => id !== 'endedDispatch').every(id => board.sections[id as 'running'].errorMessage === '找不到 JSON' && board.sections[id as 'running'].rows.length === 0)).toBe(true)
+  expect(Object.keys(board.sections)).toEqual(['running', 'lines', 'executors', 'quotaAccounts', 'closedLines', 'workRoots'])
+  expect(Object.values(board.sections).every(section => section.errorMessage === '找不到 JSON' && section.rows.length === 0)).toBe(true)
   expect(errorBoard('x', '目前：repo')).toMatchObject({ errorMessage: 'x', currentLabel: '目前：repo', summary: { attention: 0, executors: null } })
 })
 test('board buildBoard notes the omitted ended records only when history is shorter than the total', () => {
@@ -339,21 +348,29 @@ test('P5-g3 roots and current highlight', () => {
 
 test('P5-g4 quota row and warning', () => {
   const quota = [{ Name: 'a', State: 'ok', PrimaryRemaining: 40, SecondaryRemaining: 28, SecondaryResetsAtLocal: '2026-11-10 13:16' }, { Name: 'b', State: 'ok', PrimaryRemaining: 100, SecondaryRemaining: 100 }, { Name: 'bad', State: 'unknown', Error: 'x' }]
-  const result = buildBoard({ ok: true, value: { ...doc, quota, warnings: ['w'] } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z')).sections.executors
+  const built = buildBoard({ ok: true, value: { ...doc, quota, warnings: ['w'] } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z'))
+  const status = built.sections.executors
+  expect(status.rows.map(item => item.right)).toEqual(['可用', '可用', ''])
+  expect(status.rows.every(item => item.bar === null)).toBe(true)
+  expect(status.rows[2].dot).toBe('error')
+  expect(status.warning).toBe('w')
+  const result = built.sections.quotaAccounts
   expect(result.rows[0].bar).toEqual({ percent: 40, tone: 'warning', window: '5 小時' })
   expect(result.rows[0].right).toBe('剩 40%')
-  expect(segmentsText(result.rows[0].detail)).toBe('週 28% · 11-10 13:16 重置')
+  expect(segmentsText(result.rows[0].detail)).toBe('5 小時 · 週 28%（11-10 13:16 重置）')
   expect(result.rows[1].dot).toBe('inactive')
   expect(result.rows[2].dot).toBe('error')
-  expect(result.warning).toBe('w')
+  expect(result.warning).toBe(undefined)
 })
 
 test('P6-h quota remaining', () => {
   const quota = [{ Name: 'a', State: 'ok', PrimaryRemaining: 24, SecondaryRemaining: 42 }, { Name: 'b', State: 'ok', PrimaryRemaining: null }]
-  const rows = buildBoard({ ok: true, value: { ...doc, quota } }, { ok: true, value: [] }, new Date()).sections.executors.rows
+  const built = buildBoard({ ok: true, value: { ...doc, quota } }, { ok: true, value: [] }, new Date())
+  expect(built.sections.executors.rows.map(item => item.right)).toEqual(['可用', '可用'])
+  const rows = built.sections.quotaAccounts.rows
   expect(rows.map(item => item.right)).toEqual(['剩 24%', '-'])
   expect(rows[0].bar?.percent).toBe(24)
-  expect(segmentsText(rows[0].detail)).toBe('週 42%')
+  expect(segmentsText(rows[0].detail)).toBe('5 小時 · 週 42%')
 })
 
 test('P2-h independent errors', () => {
@@ -395,26 +412,26 @@ test('P3-f g sessions and work roots', () => {
 
 test('P3-j quota row', () => {
   const quota = [{ Name: 'a', State: 'ok', PrimaryRemaining: 78, SecondaryRemaining: 42, PrimaryResetsAtLocal: '2025-01-02T03:04:00', SecondaryResetsAtLocal: '2025-01-03T03:04:00' }, { Name: 'b', State: 'ok' }]
-  const rows = buildBoard({ ok: true, value: { ...doc, quota } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z')).sections.executors.rows
+  const rows = buildBoard({ ok: true, value: { ...doc, quota } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z')).sections.quotaAccounts.rows
   expect(rows[0].right).toBe('剩 78%')
   expect(rows[0].bar).toEqual({ percent: 78, tone: 'inactive', window: '5 小時' })
-  expect(segmentsText(rows[0].detail)).toBe('週 42% · 01-03 03:04 重置')
+  expect(segmentsText(rows[0].detail)).toBe('5 小時 · 01-02 03:04 重置 · 週 42%（01-03 03:04 重置）')
   expect(rows[0].detail?.filter(x => x.tone === 'warning').map(x => x.text)).toEqual(['42%'])
   expect(rows[1].bar?.percent).toBe(null)
   expect(rows[1].right).toBe('-')
-  expect(segmentsText(rows[1].detail)).toBe('無週視窗')
+  expect(segmentsText(rows[1].detail)).toBe('5 小時 · 無週視窗')
 })
 
 test('P14 quota row without a weekly window', () => {
   const base = { Name: 'a', State: 'ok', PrimaryRemaining: 40, PrimaryResetsAtLocal: '2026-11-10 13:16' }
   const variants = [base, { ...base, SecondaryRemaining: null, SecondaryResetsAtLocal: null }]
   for (const account of variants) {
-    const rows = buildBoard({ ok: true, value: { ...doc, quota: [account] } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z')).sections.executors.rows
+    const rows = buildBoard({ ok: true, value: { ...doc, quota: [account] } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z')).sections.quotaAccounts.rows
     expect(rows.length).toBe(1)
     expect(rows[0].right).toBe('剩 40%')
     expect(rows[0].bar).toEqual({ percent: 40, tone: 'warning', window: '5 小時' })
     expect(rows[0].dot).toBe('warning')
-    expect(segmentsText(rows[0].detail)).toBe('無週視窗')
+    expect(segmentsText(rows[0].detail)).toBe('5 小時 · 11-10 13:16 重置 · 無週視窗')
   }
 })
 
@@ -425,7 +442,7 @@ test('P14b quota row bar carries the window label', () => {
     { Name: 'c', State: 'ok', PrimaryRemaining: 40 },
     { Name: 'd', State: 'ok', PrimaryRemaining: 40, PrimaryWindowMinutes: null }
   ]
-  const rows = buildBoard({ ok: true, value: { ...doc, quota } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z')).sections.executors.rows
+  const rows = buildBoard({ ok: true, value: { ...doc, quota } }, { ok: true, value: [] }, new Date('2026-11-05T01:23:10Z')).sections.quotaAccounts.rows
   expect(rows.map(item => item.bar)).toEqual([
     { percent: 40, tone: 'warning', window: '30 天' },
     { percent: 40, tone: 'warning', window: '5 小時' },
@@ -556,4 +573,42 @@ test('board-session-scope the panel session keeps its waiting display in the fir
   expect(rows.sections.running.rows[0].dot).toBe('warning')
   expect(rows.sections.running.rows[0].right.startsWith('等你回答')).toBe(true)
   expect(rows.waitingCount).toBe(3)
+})
+
+test('subviews-8 buildBoard never lists the coordination line in any line list or Session tag', () => {
+  const lines = [
+    { LineSlug: 'coordination', WorkRoot: linked, CheckpointUpdatedUtc: ago(25 * HOUR), ReportUpdatedUtc: ago(25 * HOUR) },
+    { LineSlug: 'line-one', WorkRoot: linked, CheckpointUpdatedUtc: ago(HOUR), CheckpointType: 'design-accepted' }
+  ]
+  const text = JSON.stringify({ ...doc, lines, dispatch: emptyDispatch() })
+  const parsed = parseScriptOutput(text)
+  expect(parsed.ok).toBe(true)
+  if (!parsed.ok) return
+  const sessions = [
+    session('s-coordination', { name: 'coordination', cwd: linked, isRunning: true }),
+    session('s-linked', { cwd: linked, isRunning: true })
+  ]
+  const board = buildBoard(parsed, { ok: true, value: sessions }, now, null, new Set<string>(), [], null)
+  expect(board.sections.lines.rows.map(item => item.name)).toEqual(['line-one'])
+  expect(board.sections.closedLines.rows.map(item => item.name)).not.toContain('coordination')
+  expect(board.sections.lines.rows.map(item => item.name)).not.toContain('coordination')
+  expect(board.sections.running.rows.length).toBe(2)
+  for (const item of board.sections.running.rows) {
+    expect(item.tag).not.toBe('coordination')
+    expect(item.tag).toBe('line-one')
+  }
+})
+
+test('subviews-7 the executors section says quota data is pending when no quota result is held', () => {
+  const document = documentOf({ warnings: ['警示一'] })
+  const held = buildBoard({ ok: true, value: document }, { ok: true, value: [] }, now, null, new Set<string>(), [], null, true)
+  expect(held.sections.executors.warning).toBe('警示一')
+  const pending = buildBoard({ ok: true, value: document }, { ok: true, value: [] }, now, null, new Set<string>(), [], null, false)
+  expect(pending.sections.executors.warning).toBe(`${QUOTA_PENDING_TEXT} / 警示一`)
+  const bare = buildBoard({ ok: true, value: documentOf() }, { ok: true, value: [] }, now, null, new Set<string>(), [], null, false)
+  expect(bare.sections.executors.warning).toBe(QUOTA_PENDING_TEXT)
+  expect(bare.sections.quotaAccounts.warning).toBe(QUOTA_PENDING_TEXT)
+  expect(pending.sections.quotaAccounts.warning).toBe(QUOTA_PENDING_TEXT)
+  expect(held.sections.quotaAccounts.warning).toBe(undefined)
+  expect(buildBoard({ ok: true, value: documentOf() }, { ok: true, value: [] }, now).sections.executors.warning).toBe(undefined)
 })

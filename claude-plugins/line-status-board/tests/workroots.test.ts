@@ -2,7 +2,6 @@ import { test, expect } from 'claude-code/testing'
 import { rootAnomalies } from '../hooks/board/workroots'
 import { numberTone, segmentsText } from '../hooks/board/common'
 import { lineTone } from '../hooks/board/lines'
-import { quotaDetail } from '../hooks/board/quota'
 import { SCRIPT_BUDGET_MS } from '../hooks/board/script'
 import { parseWorktreeList, splitRoots, coversPath, buildWorkRootArgument, buildForceWorkRootArgument, resolveCurrentRepo, orderWorkRoots, currentLabel, remainingBudgetMs, GIT_TIMEOUT_MS, rootTone, rootDetail } from '../hooks/board/workroots'
 import type { CurrentRepo } from '../hooks/board/workroots'
@@ -19,9 +18,6 @@ test('P5-d3 d4 details', () => {
   expect(segmentsText(detail)).toBe('19 未 commit · 9 未 push · 領先 9 · 落後 25')
   expect(detail?.filter(item => item.tone === 'warning').map(item => item.text)).toEqual(['19 未 commit', '落後 25'])
   expect(rootDetail({ Path: 'x', DirtyCount: 0 })).toBe(null)
-  expect(segmentsText(quotaDetail(28, '11-10 13:16'))).toBe('週 28% · 11-10 13:16 重置')
-  expect(segmentsText(quotaDetail(null, null))).toBe('無週視窗')
-  expect(segmentsText(quotaDetail(null, '11-10 13:16'))).toBe('無週視窗')
 })
 
 test('P5 phase 1 remaining tone and detail boundaries', () => {
@@ -33,8 +29,6 @@ test('P5 phase 1 remaining tone and detail boundaries', () => {
   expect(segmentsText(rootDetail({ Path: 'x', DirtyCount: 1, UpstreamAhead: 15 }))).toBe('1 未 commit · 15 未 push')
   expect(segmentsText(rootDetail({ Path: 'x', UpstreamAhead: 2, MainAhead: 2, MainBehind: 25 }))).toBe('2 未 push · 領先 2 · 落後 25')
   for (const value of [0, -1, NaN, null]) expect(rootDetail({ Path: 'x', DirtyCount: value })).toBe(null)
-  expect(quotaDetail(100, '11-12 01:22').filter(item => item.tone === 'warning')).toEqual([])
-  expect(quotaDetail(28, '11-10 13:16').filter(item => item.tone === 'warning').map(item => item.text)).toEqual(['28%'])
 })
 
 test('P4-a2 worktree porcelain', () => {
