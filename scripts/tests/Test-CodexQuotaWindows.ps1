@@ -371,7 +371,8 @@ try {
         $machine = [ordered]@{ codex_accounts = @([ordered]@{ name = 'degraded'; codex_home = $fakeCodexHome }) } | ConvertTo-Json -Depth 4
         $machinePath = Join-Path $bundle 'machine.json'
         [IO.File]::WriteAllText($machinePath, $machine, $utf8NoBom)
-        $tableCommand = '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); & ''{0}'' -WorkRoot ''{1}'' -MachineConfigPath ''{2}''; exit $LASTEXITCODE' -f (Join-Path $bundle 'Get-LineStatus.ps1'), $emptyRoot, $machinePath
+        # 已安裝 agy 的機器上，Get-LineStatus.ps1 查額度時會執行 agy；排除 PATH 上的 agy 並改指 LOCALAPPDATA，使本案例不啟動真的 agy。
+        $tableCommand = '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); $env:PATH = (@($env:PATH -split '';'' | Where-Object {{ $_ -and -not (Get-ChildItem -LiteralPath $_ -Filter ''agy.*'' -File -ErrorAction SilentlyContinue) }}) -join '';''); $env:LOCALAPPDATA = ''{3}''; & ''{0}'' -WorkRoot ''{1}'' -MachineConfigPath ''{2}''; exit $LASTEXITCODE' -f (Join-Path $bundle 'Get-LineStatus.ps1'), $emptyRoot, $machinePath, $emptyRoot
         $table = Invoke-HostProcess -Arguments @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $tableCommand)
         Assert-True ($table.ExitCode -eq 0) ('表格輸出結束碼不是 0：' + $table.ExitCode + ' ' + $table.StdErr)
         Assert-True ($table.StdOut -match '(?m)^degraded\s+ok\s+40% \(reset 2026-11-10 13:16\)\s+無週視窗') ('表格列不符：' + $table.StdOut)

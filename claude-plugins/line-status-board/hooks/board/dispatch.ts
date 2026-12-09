@@ -4,7 +4,9 @@ import type { WaitingDiagnostic } from './waiting'
 
 export type DispatchRun = { RunKey: string; LineSlug: string; State: string; LimitSource?: string | null; DispatchSlug?: string | null; TaskType?: string | null; ExecutorPlatform?: string | null; Profile?: string | null; Account?: string | null; Model?: string | null; WorkRoot?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; TerminatedByEntry?: string | null; OwnerRole?: string | null; OwnerPid?: number | null; OwnerLiveness?: string | null; ChildPid?: number | null; ChildLiveness?: string | null; Error?: string | null }
 export type DispatchUnsupported = { Profile?: string | null; Model?: string | null }
-export type DispatchAccount = { Name: string; Platform?: string | null; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null; PermissionStatus?: string | null }
+// Antigravity 額度視窗：Group 為模型群組名稱，Window 為 5h、weekly 等，RemainingPercent 為 0 至 100，額度全滿時沒有重設時間。
+export type AgyUsageBucket = { Group: string; Id?: string | null; Window: string; RemainingPercent: number; ResetsAtUtc?: string | null }
+export type DispatchAccount = { Name: string; Platform?: string | null; LastResult?: string | null; LastFailureReason?: string | null; LastRejectionKind?: string | null; LastLimitResetLocal?: string | null; LastEndedUtc?: string | null; Unsupported: DispatchUnsupported[]; UsageLimitUntilUtc?: string | null; UsageLimitBasis?: string | null; PermissionStatus?: string | null; Usage?: AgyUsageBucket[] | null; UsageError?: string | null }
 export type DispatchHistoryItem = { RunKey: string; LineSlug: string; State: string; TaskType?: string | null; ExecutorPlatform?: string | null; Account?: string | null; Result?: string | null; FailureReason?: string | null; RejectionKind?: string | null; EndedUtc?: string | null; RecordUpdatedUtc?: string | null; DurationSeconds?: number | null }
 export type Dispatch = { runs: DispatchRun[]; history?: DispatchHistoryItem[]; accounts: DispatchAccount[]; totalCount: number; warnings: string[]; error: string | null; errorDetail?: string | null }
 function isHistoryItem(value: unknown): value is DispatchHistoryItem {
@@ -17,6 +19,17 @@ function isDispatchRun(value: unknown): value is DispatchRun {
     && optional(value.DurationSeconds, 'number') && optional(value.OwnerPid, 'number') && optional(value.ChildPid, 'number')
     && ['LimitSource', 'DispatchSlug', 'TaskType', 'ExecutorPlatform', 'Profile', 'Account', 'Model', 'WorkRoot', 'StartedUtc', 'EndedUtc', 'LastEventUtc', 'RecordUpdatedUtc', 'Result', 'FailureReason', 'RejectionKind', 'TerminatedByEntry', 'OwnerRole', 'OwnerLiveness', 'ChildLiveness', 'Error'].every(key => optional(value[key], 'string'))
 }
+function toAgyUsageBucket(value: unknown): AgyUsageBucket | null {
+  if (!isRecord(value) || typeof value.Group !== 'string' || typeof value.Window !== 'string') return null
+  if (typeof value.RemainingPercent !== 'number' || !Number.isFinite(value.RemainingPercent)) return null
+  return { Group: value.Group, Id: typeof value.Id === 'string' ? value.Id : null, Window: value.Window, RemainingPercent: value.RemainingPercent, ResetsAtUtc: typeof value.ResetsAtUtc === 'string' ? value.ResetsAtUtc : null }
+}
+// 沒有任何有效視窗時視為沒有額度資料。
+function toAgyUsage(value: unknown): AgyUsageBucket[] | null {
+  const list = Array.isArray(value) ? value : isRecord(value) ? [value] : []
+  const buckets = list.map(toAgyUsageBucket).filter((item): item is AgyUsageBucket => item !== null)
+  return buckets.length ? buckets : null
+}
 function toDispatchAccount(value: unknown): DispatchAccount | null {
   if (!isRecord(value) || typeof value.Name !== 'string') return null
   if (!['LastResult', 'LastFailureReason', 'LastRejectionKind', 'LastLimitResetLocal', 'LastEndedUtc'].every(key => optional(value[key], 'string'))) return null
@@ -24,7 +37,7 @@ function toDispatchAccount(value: unknown): DispatchAccount | null {
   const list = Array.isArray(value.Unsupported) ? value.Unsupported : isRecord(value.Unsupported) ? [value.Unsupported] : []
   return { Name: value.Name, Platform: text(value.Platform), LastResult: text(value.LastResult), LastFailureReason: text(value.LastFailureReason), LastRejectionKind: text(value.LastRejectionKind), LastLimitResetLocal: text(value.LastLimitResetLocal), LastEndedUtc: text(value.LastEndedUtc),
     Unsupported: list.filter(isRecord).map(item => ({ Profile: text(item.Profile), Model: text(item.Model) })),
-    UsageLimitUntilUtc: text(value.UsageLimitUntilUtc), UsageLimitBasis: text(value.UsageLimitBasis), PermissionStatus: text(value.PermissionStatus) }
+    UsageLimitUntilUtc: text(value.UsageLimitUntilUtc), UsageLimitBasis: text(value.UsageLimitBasis), PermissionStatus: text(value.PermissionStatus), Usage: toAgyUsage(value.Usage), UsageError: text(value.UsageError)?.trim() || null }
 }
 export function parseDispatch(value: unknown): Dispatch | null {
   if (!isRecord(value)) return null

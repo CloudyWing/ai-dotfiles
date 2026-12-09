@@ -182,6 +182,8 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   const executorWarnings = quotaKnown ? data.warnings : [QUOTA_PENDING_TEXT, ...data.warnings]
   if (executorWarnings.length) executors.warning = executorWarnings.join(' / ')
   const quotaAccounts = sectionOf(quotaAccountRows(data.quota, dispatch, now))
+  // 筆數以執行者計，與主畫面「執行者狀態」一致；Antigravity 依群組列出多列時仍算一個執行者。
+  quotaAccounts.total = executors.total
   if (!quotaKnown) quotaAccounts.warning = QUOTA_PENDING_TEXT
   const closedLines = sectionOf(classified.closed.map(lineRow))
   closedLines.note = CLOSED_LINES_NOTE

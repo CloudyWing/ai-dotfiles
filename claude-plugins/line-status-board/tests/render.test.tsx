@@ -748,7 +748,9 @@ function setup(on: On, profile = true, useStore = true): Fixture {
     if (state.failure === 'defer') await new Promise<void>(resolve => { state.release = resolve })
     state.active--
     if (state.failure === 'old') return { value: result('', 1, 'ForceWorkRoot unsupported') }
-    return { value: result(JSON.stringify(e.argv.includes('-SkipQuota') ? { ...state.document, quota: [] } : state.document)) }
+    // 帶 -SkipQuota 的腳本不查詢額度：沒有 Codex 額度，Antigravity 項目的 Usage 為 null。
+    const skipped = { ...state.document, quota: [], dispatch: state.document.dispatch ? { ...state.document.dispatch, accounts: state.document.dispatch.accounts.map(account => account.Platform === 'antigravity' ? { ...account, Usage: null, UsageError: null } : account) } : state.document.dispatch }
+    return { value: result(JSON.stringify(e.argv.includes('-SkipQuota') ? skipped : state.document)) }
   })
   return state
 }
@@ -1804,6 +1806,83 @@ test('subviews-7 a login failure and a reached limit stay on the board after ref
   expect(await ui.find({ type: 'Text', text: /^Codex 暫停/ })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '登入失效' })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: '已達上限' })).not.toBe(undefined)
+  await ui.unmount()
+})
+const agyUsage = [
+  { Group: 'Gemini Models', Id: 'gemini-weekly', Window: 'weekly', RemainingPercent: 6.1, ResetsAtUtc: '2026-12-13T06:14:43Z' },
+  { Group: 'Gemini Models', Id: 'gemini-5h', Window: '5h', RemainingPercent: 98.4, ResetsAtUtc: '2026-12-09T09:30:30Z' }
+]
+const withAgy = (usage: typeof agyUsage | null, usageError: string | null = null) => ({ ...codexAccounts('a'), accounts: [...codexAccounts('a').accounts, { Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: usage, UsageError: usageError }] })
+test('subviews-8 the Antigravity quota stays in the quota subview after refreshes without quota and the main row is unchanged', options, async ($, on) => {
+  const state = setup(on)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], warnings: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 60 }], dispatch: withAgy(agyUsage) }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  expect(scripts(state)[0].argv.includes('-SkipQuota')).toBe(false)
+  for (const round of [2, 3]) {
+    await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+    await finish(state, round)
+    expect(scripts(state)[round - 1].argv.includes('-SkipQuota')).toBe(true)
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '可用' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'Gemini Models' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '執行者狀態 2 個 ▾' })).not.toBe(undefined)
+  await openSubview(ui, 'quota')
+  expect(await ui.find({ type: 'Text', text: 'Gemini Models' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '剩 98%' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '沒有額度資料' })).toBe(undefined)
+  expect((await ui.findAll({ type: 'Text' })).some(item => /^額度更新於 .+ · 每 10 分鐘自動更新$/.test(String(item.text)))).toBe(true)
+  await ui.unmount()
+})
+test('subviews-8 an Antigravity row says there is no data when nothing was ever returned', options, async ($, on) => {
+  const state = setup(on)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], warnings: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 60 }], dispatch: withAgy(null) }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openSubview(ui, 'quota')
+  expect(await ui.find({ type: 'Text', text: '沒有額度資料' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'Gemini Models' })).toBe(undefined)
+  await ui.unmount()
+})
+test('subviews-8 a failed Antigravity query replaces the retained usage, stays through refreshes without quota and clears on the next success', options, async ($, on) => {
+  const state = setup(on)
+  const document = (dispatch: ReturnType<typeof withAgy>) => ({ scannedRoots: [state.cwd], lines: [], workRoots: [], warnings: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 60 }], dispatch })
+  state.document = document(withAgy(agyUsage))
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await openSubview(ui, 'quota')
+  expect(await ui.find({ type: 'Text', text: 'Gemini Models' })).not.toBe(undefined)
+  state.document = document(withAgy(null, '查詢逾時（10 秒）'))
+  await ui.press({ key: 'quota-requery' })
+  await finish(state, 2)
+  expect(scripts(state)[1].argv.includes('-SkipQuota')).toBe(false)
+  expect(await ui.find({ type: 'Text', text: 'Gemini Models' })).toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'Antigravity · 無法取得：查詢逾時（10 秒）' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '沒有額度資料' })).toBe(undefined)
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await finish(state, 3)
+  expect(scripts(state)[2].argv.includes('-SkipQuota')).toBe(true)
+  expect(await ui.find({ type: 'Text', text: 'Antigravity · 無法取得：查詢逾時（10 秒）' })).not.toBe(undefined)
+  state.document = document(withAgy(agyUsage))
+  await ui.press({ key: 'quota-requery' })
+  await finish(state, 4)
+  expect(scripts(state)[3].argv.includes('-SkipQuota')).toBe(false)
+  expect(await ui.find({ type: 'Text', text: 'Gemini Models' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: 'Antigravity · 無法取得：查詢逾時（10 秒）' })).toBe(undefined)
+  await ui.unmount()
+})
+test('subviews-8 the quota subview title counts executors, not Antigravity group rows', options, async ($, on) => {
+  const state = setup(on)
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], warnings: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 60 }], dispatch: withAgy([...agyUsage, { Group: 'Claude and GPT models', Id: 'c-5h', Window: '5h', RemainingPercent: 70, ResetsAtUtc: null }]) }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '執行者狀態 2 個 ▾' })).not.toBe(undefined)
+  await openSubview(ui, 'quota')
+  expect(await ui.find({ type: 'Text', text: ' 2 個' })).not.toBe(undefined)
   await ui.unmount()
 })
 test('subviews-7 refreshes without quota keep the stored alert signature', options, async ($, on) => {

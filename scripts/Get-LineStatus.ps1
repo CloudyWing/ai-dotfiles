@@ -19,8 +19,8 @@ codex-account-health.json 中未過期的記錄。記錄分兩種顯示：帳號
 推導規則在 codex-run\15-liveness.ps1。沒有 processes 的舊紀錄，以及機器或行程身分無法比對（unknown）的紀錄，沿用時限判定。
 
 另有 Platform 為 antigravity 的項目（Name 為 agy），Platform 為 codex 的項目是 Codex 帳號。Antigravity 項目在本機已安裝 agy
-時固定加入，未安裝時不加入；安裝判定與 Setup -Check 的 agy-cli 相同（PATH 上有 agy，或預設安裝位置存在），不啟動 agy，
-也不檢查登入狀態。沒有任何紀錄時項目的 Last* 為 null、Unsupported 為空陣列。最近一次結果取 executor_platform 為 antigravity 的執行紀錄
+時固定加入，未安裝時不加入；安裝判定與 Setup -Check 的 agy-cli 相同（PATH 上有 agy，或預設安裝位置存在），
+不為判定安裝而啟動 agy，也不檢查登入狀態。沒有任何紀錄時項目的 Last* 為 null、Unsupported 為空陣列。最近一次結果取 executor_platform 為 antigravity 的執行紀錄
 （Codex 帳號的結果不取這類紀錄，缺少 executor_platform 的舊紀錄視為 Codex），其額度用完與不支援 model 的記錄經 lib\agy-health.ps1 讀取（只讀，
 未過期者才列出）；agy-health.json 無法讀取時在 warnings 加註，項目的其餘欄位照常輸出。
 
@@ -28,6 +28,12 @@ Antigravity 項目另有 PermissionStatus，反映 agy 全域權限設定（sett
 lib\agy-settings.ps1 的唯讀檢查結果。ok 為兩個設定檔都不存在，或 allow 規則皆為唯讀已知動作；mismatch 為至少一條 allow 規則為
 寫入類或無法辨識，派工入口會拒絕執行；unknown 為有設定檔無法解析且沒有 mismatch 的證據，派工入口警告後仍繼續；
 null 為無法檢查（lib\agy-settings.ps1 缺檔或檢查失敗），此時在 warnings 加註。輸出不含規則原文。
+
+Antigravity 項目另有 Usage，為 agy usage --json（唯讀查詢，逾時 10 秒）的額度視窗陣列，每筆含 Group（模型群組名稱）、
+Id、Window（5h 或 weekly 等）、RemainingPercent（剩餘百分比，0 至 100）與 ResetsAtUtc（重設時間，額度全滿時為 null）。
+只在本機已安裝 agy 且未帶 -SkipQuota 時執行，與 Codex 額度同一時點查詢。未查詢、逾時、結束碼非 0、無法啟動或輸出無法解析時
+Usage 為 null。查詢失敗時 UsageError 為失敗分類文字（結束碼 N、查詢逾時（10 秒）、輸出無法解析、無法啟動 agy，不含 agy 的輸出原文），
+並在頂層 warnings 加註；未查詢或查詢成功時 UsageError 為 null。項目的其餘欄位照常輸出。額度只供顯示，不參與可用判定。
 
 腳本不寫入任何檔案。Git 以 --no-optional-locks 執行，避免 status 更新 index。
 執行紀錄只讀 *.record.json 與同名 events.jsonl 的最後寫入時間，不讀事件內容與報告。
@@ -51,7 +57,7 @@ machine.json 路徑，讀取其中的 codex_accounts。
 只列出有 handoff-checkpoint.md 的線。
 
 .PARAMETER SkipQuota
-不查詢 Codex 額度。
+不查詢 Codex 額度，也不執行 agy usage。
 
 .PARAMETER AsJson
 輸出 JSON，供面板或其他工具讀取。
@@ -82,6 +88,8 @@ $script:Warnings = New-Object 'System.Collections.Generic.List[string]'
 $script:AbandonAfterSeconds = 24 * 60 * 60
 # 紀錄自帶時限時，近期事件門檻的下限，與新入口 Invoke-CodexRunMain 預設的回合結束寬限相同。
 $script:MinSilenceSeconds = 60
+# agy usage 查詢的逾時秒數，與 Codex 額度查詢的 10 秒相同。
+$script:AgyUsageTimeoutSeconds = 10
 
 function Invoke-ExternalCommand {
     param(
@@ -116,7 +124,7 @@ function Invoke-ExternalCommand {
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            $process.Kill()
+            try { $process.Kill($true) } catch { $null = $_ }
             throw ('{0} 逾時（{1} 秒）' -f $FilePath, $TimeoutSeconds)
         }
         $process.WaitForExit()
@@ -1165,6 +1173,71 @@ function Get-AgyPermissionStatus {
     }
 }
 
+function Get-AgyUsage {
+    param(
+        [Parameter(Mandatory)]
+        [string]$ExecutablePath,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [System.Collections.Generic.List[string]]$Warnings
+    )
+
+    # 執行 agy usage --json（唯讀查詢，逾時 10 秒），回傳 Buckets 與 Error。Buckets 為平坦的額度視窗陣列（Group、Id、Window、RemainingPercent、ResetsAtUtc），
+    # 刻意攤平，避免 ConvertTo-Json 的深度上限截斷巢狀物件；Error 為失敗分類文字（結束碼 N、查詢逾時（10 秒）、輸出無法解析、無法啟動 agy），成功時為 $null。
+    # 失敗時 Buckets 為 $null，並在 Warnings 加註，不讓腳本失敗；分類文字與警告都不含 agy 的輸出原文。
+    $failure = $null
+    $buckets = New-Object -TypeName System.Collections.Generic.List[object]
+    try {
+        $result = Invoke-ExternalCommand -FilePath $ExecutablePath -ArgumentList @('usage', '--json') -TimeoutSeconds $script:AgyUsageTimeoutSeconds
+        if ($result.ExitCode -ne 0) {
+            $failure = '結束碼 {0}' -f $result.ExitCode
+        }
+        else {
+            $document = $result.StdOut | ConvertFrom-Json -ErrorAction Stop
+            $status = Get-ObjectValue -Object $document -Name 'status'
+            $command = Get-ObjectValue -Object $document -Name 'command'
+            $data = Get-ObjectValue -Object $command -Name 'data'
+            $groups = Get-ObjectValue -Object $data -Name 'groups'
+            if ($status -cne 'SUCCESS' -or $null -eq $groups) {
+                $failure = '輸出無法解析'
+            }
+            else {
+                foreach ($group in @($groups)) {
+                    $groupName = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $group -Name 'name')
+                    if ($null -eq $groupName) { continue }
+                    foreach ($bucket in @(Get-ObjectValue -Object $group -Name 'buckets')) {
+                        $window = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $bucket -Name 'window')
+                        $fraction = Get-ObjectValue -Object $bucket -Name 'remaining_fraction'
+                        if ($null -eq $window -or $fraction -isnot [ValueType] -or $fraction -is [bool] -or $fraction -is [DateTime]) { continue }
+                        $clamped = [math]::Min(1.0, [math]::Max(0.0, [double]$fraction))
+                        $resetsAt = ConvertTo-UtcDateTime -Value (Get-ObjectValue -Object $bucket -Name 'reset_time')
+                        $buckets.Add([pscustomobject][ordered]@{
+                                Group            = $groupName
+                                Id               = ConvertTo-TextOrNull -Value (Get-ObjectValue -Object $bucket -Name 'id')
+                                Window           = $window
+                                RemainingPercent = [math]::Round($clamped * 100.0, 1)
+                                ResetsAtUtc      = ConvertTo-IsoUtcText -Value $resetsAt
+                            })
+                    }
+                }
+                if ($buckets.Count -eq 0) { $failure = '輸出無法解析' }
+            }
+        }
+    }
+    catch {
+        $failure = if ($_.Exception.Message -match '逾時（') { '查詢逾時（{0} 秒）' -f $script:AgyUsageTimeoutSeconds }
+        elseif ($_.Exception -is [System.ComponentModel.Win32Exception] -or $_.Exception.InnerException -is [System.ComponentModel.Win32Exception]) { '無法啟動 agy' }
+        else { '輸出無法解析' }
+    }
+
+    if ($null -ne $failure) {
+        $Warnings.Add(('Antigravity 額度無法查詢（{0}），未顯示額度' -f $failure))
+        return [pscustomobject]@{ Buckets = $null; Error = $failure }
+    }
+    return [pscustomobject]@{ Buckets = $buckets.ToArray(); Error = $null }
+}
+
 function Get-DispatchSummary {
     param(
         [AllowEmptyCollection()]
@@ -1184,6 +1257,14 @@ function Get-DispatchSummary {
 
         # agy 的 settings.json 路徑（測試用）。空白時由 $env:USERPROFILE 推導。
         [string]$AgySettingsPath,
+
+        # Get-AgyUsage 的 Buckets，原樣放入 Antigravity 項目的 Usage。未查詢或查詢失敗時為 $null。
+        [AllowNull()]
+        [object[]]$AgyUsage = $null,
+
+        # Get-AgyUsage 的 Error（失敗分類文字），原樣放入 Antigravity 項目的 UsageError。未查詢或查詢成功時為 $null。
+        [AllowNull()]
+        [string]$AgyUsageError = $null,
 
         [Parameter(Mandatory)]
         [string]$RunScriptPath,
@@ -1354,6 +1435,8 @@ function Get-DispatchSummary {
             # agy-health.json 的 reset-time 對應面板的 server-reset，其餘（default）視為預估。
             UsageLimitBasis   = if ($agyUsageLimit.Count -gt 0) { if ($agyUsageLimit[0].ExpiresBasis -ceq 'reset-time') { 'server-reset' } else { 'default' } } else { $null }
             PermissionStatus  = Get-AgyPermissionStatus -SettingsPath $AgySettingsPath -Warnings $warnings
+            Usage             = if ($null -ne $AgyUsage) { @($AgyUsage) } else { $null }
+            UsageError        = if ([string]::IsNullOrWhiteSpace($AgyUsageError)) { $null } else { $AgyUsageError }
         }
     }
 
@@ -1428,6 +1511,20 @@ if ($MyInvocation.InvocationName -ne '.') {
             }
         }
 
+        # Antigravity 額度與 Codex 額度同一時點查詢：本機已安裝 agy 且未帶 -SkipQuota 時才執行 agy。
+        $agyExecutable = Get-AgyExecutablePath
+        $agyUsage = $null
+        $agyUsageError = $null
+        if (-not $SkipQuota -and -not [string]::IsNullOrWhiteSpace($agyExecutable)) {
+            $agyWarnings = New-Object -TypeName System.Collections.Generic.List[string]
+            $agyQuery = Get-AgyUsage -ExecutablePath $agyExecutable -Warnings $agyWarnings
+            $agyUsage = $agyQuery.Buckets
+            $agyUsageError = $agyQuery.Error
+            foreach ($agyWarning in $agyWarnings) {
+                if ($AsJson) { $script:Warnings.Add($agyWarning) } else { Write-Warning $agyWarning }
+            }
+        }
+
         # 派工彙整失敗只影響派工區塊，不讓整份輸出失敗。
         try {
             if ($SkipQuota -and (Test-Path -LiteralPath $MachineConfigPath -PathType Leaf)) {
@@ -1437,7 +1534,9 @@ if ($MyInvocation.InvocationName -ne '.') {
             $dispatchSummary = Get-DispatchSummary -Roots @($roots) -AccountNames $accountNames `
                 -HealthPath (Join-Path -Path (Split-Path -Parent $MachineConfigPath) -ChildPath 'codex-account-health.json') `
                 -AgyHealthDirectory (Split-Path -Parent $MachineConfigPath) `
-                -AgyInstalled (-not [string]::IsNullOrWhiteSpace((Get-AgyExecutablePath))) `
+                -AgyInstalled (-not [string]::IsNullOrWhiteSpace($agyExecutable)) `
+                -AgyUsage $agyUsage `
+                -AgyUsageError $agyUsageError `
                 -RunScriptPath (Join-Path -Path $PSScriptRoot -ChildPath 'codex-run\70-run.ps1')
         }
         catch {
@@ -1542,6 +1641,18 @@ if ($MyInvocation.InvocationName -ne '.') {
                     Error     = Format-Cell -Value $_.Error -MaxLength 60
                 }
             } | Format-Table -AutoSize | Out-String -Width 400 | Write-Output
+
+            if ($null -ne $agyUsage) {
+                Write-Output '== Antigravity quota'
+                @($agyUsage) | ForEach-Object {
+                    [pscustomobject]@{
+                        Group     = $_.Group
+                        Window    = $_.Window
+                        Remaining = ('{0}%' -f $_.RemainingPercent)
+                        ResetsUtc = Format-Cell -Value $_.ResetsAtUtc
+                    }
+                } | Format-Table -AutoSize | Out-String -Width 400 | Write-Output
+            }
         }
 
         exit 0

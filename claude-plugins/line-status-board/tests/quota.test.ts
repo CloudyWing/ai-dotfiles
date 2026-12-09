@@ -1,6 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import { roundPercent } from '../hooks/board/common'
-import { includesQuota, mergeQuota, quotaUpdatedText, quotaWindowDetail, quotaTone, quotaDotTone, quotaBarSvg, quotaBarText, loginCommand, loginDisplayMode, lowestPrimary, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_BELOW, QUOTA_ALERT_KEY, windowLabel } from '../hooks/board/quota'
+import { agyUsageOf, includesQuota, mergeAgyUsage, mergeQuota, quotaUpdatedText, quotaWindowDetail, quotaTone, quotaDotTone, quotaBarSvg, quotaBarText, loginCommand, loginDisplayMode, lowestPrimary, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_BELOW, QUOTA_ALERT_KEY, windowLabel } from '../hooks/board/quota'
 import type { Quota } from '../hooks/board/quota'
 import type { Dispatch } from '../hooks/board/dispatch'
 
@@ -123,6 +123,33 @@ test('subviews-7 mergeQuota keeps listed Codex accounts and drops removed ones',
   expect(mergeQuota([], dispatch())).toEqual([])
 })
 
+test('subviews-8 agyUsageOf and mergeAgyUsage carry the last Antigravity result over a refresh without quota', () => {
+  const usage = [{ Group: 'Gemini Models', Window: '5h', RemainingPercent: 98.4, ResetsAtUtc: '2026-12-09T09:30:30Z' }]
+  const fresh = (accounts: Dispatch['accounts'], fields: Partial<Dispatch> = {}): Dispatch => ({ runs: [], accounts, totalCount: 0, warnings: [], error: null, errorDetail: null, ...fields })
+  const queried = fresh([{ Name: 'a', Platform: 'codex', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: usage }])
+  expect(agyUsageOf(queried)).toEqual({ usage, error: null })
+  expect(agyUsageOf(fresh([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: null, UsageError: '結束碼 3' }]))).toEqual({ usage: null, error: '結束碼 3' })
+  expect(agyUsageOf(fresh([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: null }]))).toEqual({ usage: null, error: null })
+  expect(agyUsageOf(fresh([{ Name: 'a', Platform: 'codex', Unsupported: [] }]))).toEqual({ usage: null, error: null })
+  expect(agyUsageOf(null)).toEqual({ usage: null, error: null })
+  const skipped = fresh([{ Name: 'a', Platform: 'codex', Unsupported: [] }, { Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: null }, { Name: 'agy', Platform: 'codex', Unsupported: [] }])
+  const merged = mergeAgyUsage({ usage, error: null }, skipped)
+  expect(merged?.accounts.map(account => [account.Name, account.Platform, account.Usage ?? null, account.UsageError ?? null])).toEqual([['a', 'codex', null, null], ['agy', 'antigravity', usage, null], ['agy', 'codex', null, null]])
+  expect(skipped.accounts[1].Usage).toBe(null)
+  // 上一次查詢失敗時，失敗原因同樣沿用，直到下一次額度查詢取代。
+  const retainedError = mergeAgyUsage({ usage: null, error: '查詢逾時（10 秒）' }, skipped)
+  expect(retainedError?.accounts[1].Usage ?? null).toBe(null)
+  expect(retainedError?.accounts[1].UsageError).toBe('查詢逾時（10 秒）')
+  // 本次已查到額度或失敗原因時以本次為準；沒有可沿用的結果、沒有派工資料或派工彙整失敗時原樣回傳。
+  const newer = [{ Group: 'Gemini Models', Window: '5h', RemainingPercent: 50, ResetsAtUtc: null }]
+  expect(mergeAgyUsage({ usage, error: null }, fresh([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: newer }]))?.accounts[0].Usage).toBe(newer)
+  expect(mergeAgyUsage({ usage, error: null }, fresh([{ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: null, UsageError: '結束碼 3' }]))?.accounts[0].UsageError).toBe('結束碼 3')
+  expect(mergeAgyUsage(null, skipped)).toBe(skipped)
+  expect(mergeAgyUsage({ usage: null, error: null }, skipped)).toBe(skipped)
+  expect(mergeAgyUsage({ usage, error: null }, null)).toBe(null)
+  const failed = fresh([], { error: 'dispatch failed' })
+  expect(mergeAgyUsage({ usage, error: null }, failed)).toBe(failed)
+})
 test('subviews-3 quotaWindowDetail formats the primary window, reset time and weekly window', () => {
   const text = (account: Quota) => quotaWindowDetail(account).map(item => item.text).join('')
   expect(text({ Name: 'a', State: 'ok', PrimaryRemaining: 68, PrimaryWindowMinutes: 300, PrimaryResetsAtLocal: '2026-12-09T05:30:00', SecondaryRemaining: 38, SecondaryResetsAtLocal: '2026-12-14T09:00:00' })).toBe('5 小時 · 12-09 05:30 重置 · 週 38%（12-14 09:00 重置）')

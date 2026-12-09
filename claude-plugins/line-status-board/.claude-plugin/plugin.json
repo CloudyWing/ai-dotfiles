@@ -1,6 +1,6 @@
 {
   "name": "line-status-board",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "在 Desktop 主畫面顯示需處理事項、Session 與派工、進行中的工作線、停擺的線與執行者狀態，並以子畫面查閱執行者額度、派工歷史、已結束的線與工作目錄。",
   "types": "./types/index.d.ts",
   "userConfig": {

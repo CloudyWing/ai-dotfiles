@@ -969,5 +969,98 @@ test('subviews-3 quota rows keep both the remaining quota and the health record 
   const ok = quotaAccountRows([{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 100 }], dispatch([], { accounts: [{ Name: 'acct-a', Unsupported: [] }] as Dispatch['accounts'] }), now)
   expect(ok[0].dot).toBe('inactive')
   const agy = quotaAccountRows([], dispatch([], { accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [] }] as Dispatch['accounts'] }), now)
-  expect(segmentsText(agy[0].extra)).toMatch(/^不提供額度查詢 · /)
+  expect(agy.length).toBe(1)
+  expect(agy[0].bar).toBe(null)
+  expect(segmentsText(agy[0].extra)).toBe('沒有額度資料 · 尚未派工')
+})
+const agyBuckets = [
+  { Group: 'Gemini Models', Id: 'gemini-weekly', Window: 'weekly', RemainingPercent: 6.1, ResetsAtUtc: '2026-11-20T06:14:43Z' },
+  { Group: 'Gemini Models', Id: 'gemini-5h', Window: '5h', RemainingPercent: 98.4, ResetsAtUtc: '2026-11-16T15:30:30Z' },
+  { Group: 'Claude and GPT models', Id: '3p-weekly', Window: 'weekly', RemainingPercent: 100, ResetsAtUtc: null },
+  { Group: 'Claude and GPT models', Id: '3p-5h', Window: '5h', RemainingPercent: 100, ResetsAtUtc: null }
+]
+const agyAccount = (extra: Record<string, unknown> = {}) => ({ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: agyBuckets, ...extra }) as Dispatch['accounts'][number]
+test('subviews-8 the quota subview lists one Antigravity row per model group with the 5 hour window first', () => {
+  const rows = quotaAccountRows([], dispatch([], { accounts: [agyAccount()] }), now)
+  expect(rows.map(item => [item.name, item.tag, item.right])).toEqual([['Gemini Models', 'Antigravity', '剩 98%'], ['Claude and GPT models', 'Antigravity', '剩 100%']])
+  expect(rows[0].bar).toEqual({ percent: 98, tone: 'inactive', window: '5 小時' })
+  expect(rows[1].bar).toEqual({ percent: 100, tone: 'inactive', window: '5 小時' })
+  // 說明比照 Codex 列：最短視窗與重置時間，之後是其餘視窗的剩餘量與重置時間；額度全滿沒有重置時間時省略該段。
+  expect(segmentsText(rows[0].detail)).toMatch(/^5 小時 · \d\d-\d\d \d\d:\d\d 重置 · 週 6%（\d\d-\d\d \d\d:\d\d 重置）$/)
+  expect(rows[0].detail?.find(item => item.text === '6%')?.tone).toBe('warning')
+  expect(segmentsText(rows[1].detail)).toBe('5 小時 · 週 100%')
+  expect(rows[1].detail?.find(item => item.text === '100%')?.tone).toBe('normal')
+  // 週額度偏低時圓點取各視窗的最低值。
+  expect([rows[0].dot, rows[1].dot]).toEqual(['error', 'inactive'])
+  expect(rows.every(item => item.wrap === true && item.extra == null)).toBe(true)
+})
+test('subviews-8 Antigravity status labels and the last dispatch result appear once, on the first group row', () => {
+  const limited = quotaAccountRows([], dispatch([], { accounts: [agyAccount({ UsageLimitUntilUtc: new Date(now.getTime() + 3 * 3600000).toISOString(), UsageLimitBasis: 'server-reset', LastResult: 'success', LastEndedUtc: '2026-11-16T11:00:00Z' })] }), now)
+  expect(segmentsText(limited[0].extra)).toMatch(/^已達上限 · 恢復 .+ · 上次派工完成 · 1 小時前$/)
+  expect(limited[0].extra?.[0]).toEqual({ text: '已達上限', tone: 'error' })
+  expect(limited[1].extra == null).toBe(true)
+  expect(limited.map(item => item.dot)).toEqual(['error', 'error'])
+  const mismatch = quotaAccountRows([], dispatch([], { accounts: [agyAccount({ PermissionStatus: 'mismatch' })] }), now)
+  expect(segmentsText(mismatch[0].extra)).toBe('權限不符')
+  expect(mismatch.map(item => item.dot)).toEqual(['error', 'error'])
+  const unsupported = quotaAccountRows([], dispatch([], { accounts: [agyAccount({ Unsupported: [{ Profile: 'agy-neon', Model: 'gemini-4-neon' }] })] }), now)
+  expect(segmentsText(unsupported[0].extra)).toBe('不支援 gemini-4-neon')
+})
+test('subviews-8 an Antigravity row without usable windows falls back to the single row with a no-data note', () => {
+  for (const usage of [null, undefined, []]) {
+    const rows = quotaAccountRows([], dispatch([], { accounts: [agyAccount({ Usage: usage })] }), now)
+    expect(rows.length).toBe(1)
+    expect([rows[0].name, rows[0].right, rows[0].bar]).toEqual(['Antigravity', '可用', null])
+    expect(segmentsText(rows[0].extra)).toBe('沒有額度資料 · 尚未派工')
+  }
+  const limited = quotaAccountRows([], dispatch([], { accounts: [agyAccount({ Usage: null, UsageLimitUntilUtc: new Date(now.getTime() + 3600000).toISOString() })] }), now)
+  expect([limited[0].right, limited[0].rightTone]).toEqual(['已達上限', 'error'])
+})
+test('subviews-8 usage is display only: the main row, availability and summary ignore it', () => {
+  const withUsage = dispatch([], { accounts: [agyAccount()] })
+  const without = dispatch([], { accounts: [agyAccount({ Usage: null })] })
+  expect(executorRows([], withUsage, now)).toEqual(executorRows([], without, now))
+  expect(executorRows([], withUsage, now).map(item => [item.name, item.right, item.bar])).toEqual([['Antigravity', '可用', null]])
+  expect(executorSummary([], withUsage, now)).toEqual(executorSummary([], without, now))
+  // 額度視窗為 0% 也不使 Antigravity 變成不可用。
+  const empty = dispatch([], { accounts: [agyAccount({ Usage: agyBuckets.map(item => ({ ...item, RemainingPercent: 0 })) })] })
+  expect(executorSummary([], empty, now)).toEqual({ usable: 1, total: 1, codexAllDown: false, recoveryMs: null })
+})
+test('subviews-8 Antigravity rows stay next to each other while Codex rows are ordered by availability', () => {
+  const value = dispatch([], { accounts: [{ Name: 'acct-a', Platform: 'codex', Unsupported: [], UsageLimitUntilUtc: new Date(now.getTime() + 3 * 3600000).toISOString(), UsageLimitBasis: 'server-reset' }, agyAccount()] as Dispatch['accounts'] })
+  const rows = quotaAccountRows([{ Name: 'acct-a', State: 'ok', PrimaryRemaining: 100 }], value, now)
+  expect(rows.map(item => item.name)).toEqual(['Gemini Models', 'Claude and GPT models', 'acct-a'])
+})
+test('subviews-8 parseDispatch keeps valid usage windows and drops malformed ones', () => {
+  const parsed = parseDispatch({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: [...agyBuckets, { Group: 'x', Window: '5h' }, { Group: 'x', Window: '5h', RemainingPercent: '12' }, 'junk', { Window: '5h', RemainingPercent: 1 }] }, { Name: 'b', Platform: 'antigravity', Unsupported: [], Usage: ['junk'] }, { Name: 'c', Unsupported: [] }] })
+  expect(parsed?.accounts[0].Usage).toEqual(agyBuckets.map(item => ({ ...item })))
+  expect(parsed?.accounts[1].Usage).toBe(null)
+  expect(parsed?.accounts[2].Usage).toBe(null)
+  expect(parseDispatch({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: agyBuckets[1] }] })?.accounts[0].Usage).toEqual([agyBuckets[1]])
+  const withError = parseDispatch({ runs: [], accounts: [{ Name: 'agy', Platform: 'antigravity', Unsupported: [], Usage: null, UsageError: '結束碼 3' }, { Name: 'b', Platform: 'antigravity', Unsupported: [], UsageError: 3 }, { Name: 'c', Platform: 'antigravity', Unsupported: [], UsageError: '  ' }] })
+  expect(withError?.accounts.map(account => account.UsageError)).toEqual(['結束碼 3', null, null])
+})
+test('subviews-8 a failed Antigravity query shows a red unavailable row like a failed Codex query, with the status label kept', () => {
+  const failed = quotaAccountRows([], dispatch([], { accounts: [agyAccount({ Usage: null, UsageError: '查詢逾時（10 秒）' })] }), now)
+  expect(failed.length).toBe(1)
+  expect([failed[0].name, failed[0].tone, failed[0].dot, failed[0].right, failed[0].bar]).toEqual(['Antigravity · 無法取得：查詢逾時（10 秒）', 'error', 'error', '', null])
+  expect(segmentsText(failed[0].extra)).toBe('尚未派工')
+  // 與 Codex 的查詢失敗列相同的外觀：紅字、紅點，不並列「沒有額度資料」。
+  const codex = quotaAccountRows([{ Name: 'acct-a', State: 'unknown', Error: 'exit 1：x', ErrorReason: '查詢逾時（10 秒）' }], dispatch([], { accounts: [{ Name: 'acct-a', Platform: 'codex', Unsupported: [] }] as Dispatch['accounts'] }), now)
+  expect([codex[0].tone, codex[0].dot]).toEqual([failed[0].tone, failed[0].dot])
+  expect(JSON.stringify(failed)).not.toMatch(/沒有額度資料/)
+  const limited = quotaAccountRows([], dispatch([], { accounts: [agyAccount({ Usage: null, UsageError: '結束碼 3', PermissionStatus: 'mismatch' })] }), now)
+  expect([limited[0].right, limited[0].rightTone, limited[0].dot]).toEqual(['權限不符', 'error', 'error'])
+  // 有額度時不顯示失敗列（額度優先）；失敗分類為空白時視為沒有失敗。
+  expect(quotaAccountRows([], dispatch([], { accounts: [agyAccount({ UsageError: '結束碼 3' })] }), now).map(item => item.name)).toEqual(['Gemini Models', 'Claude and GPT models'])
+  expect(segmentsText(quotaAccountRows([], dispatch([], { accounts: [agyAccount({ Usage: null, UsageError: '  ' })] }), now)[0].extra)).toBe('沒有額度資料 · 尚未派工')
+  // 主畫面的 Antigravity 列不因查詢失敗改變。
+  expect(executorRows([], dispatch([], { accounts: [agyAccount({ Usage: null, UsageError: '結束碼 3' })] }), now)).toEqual(executorRows([], dispatch([], { accounts: [agyAccount({ Usage: null })] }), now))
+})
+test('subviews-8 the quota subview count follows executors, not the number of Antigravity group rows', () => {
+  const value = dispatch([], { accounts: [{ Name: 'a', Platform: 'codex', Unsupported: [] }, { Name: 'b', Platform: 'codex', Unsupported: [] }, agyAccount()] as Dispatch['accounts'] })
+  const board = buildBoard({ ok: true, value: { scannedRoots: [], lines: [], workRoots: [], quota: [{ Name: 'a', State: 'ok', PrimaryRemaining: 50 }, { Name: 'b', State: 'ok', PrimaryRemaining: 60 }], warnings: [], dispatch: value } }, { ok: true, value: [] }, now)
+  expect(board.sections.quotaAccounts.rows.length).toBe(4)
+  expect(board.sections.quotaAccounts.total).toBe(3)
+  expect(board.sections.executors.total).toBe(3)
 })

@@ -9,8 +9,8 @@ import type { Result } from './board/common'
 import { pageEnded } from './board/dispatch'
 import type { EndedFilter } from './board/dispatch'
 import { parseFeatureBranches } from './board/lines'
-import { quotaBarSvg, quotaBarText, LOGIN_COMMAND_MODE, includesQuota, loginDisplayMode, lowestPrimary, mergeQuota, quotaUpdatedText, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY, windowLabel } from './board/quota'
-import type { Quota, QuotaMode } from './board/quota'
+import { agyUsageOf, mergeAgyUsage, quotaBarSvg, quotaBarText, LOGIN_COMMAND_MODE, includesQuota, loginDisplayMode, lowestPrimary, mergeQuota, quotaUpdatedText, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY, windowLabel } from './board/quota'
+import type { AgyUsageState, Quota, QuotaMode } from './board/quota'
 import { parseScriptOutput, SCRIPT_BUDGET_MS, SCRIPT_CACHE_KEY, reusableScriptOutput, scriptSignature } from './board/script'
 import type { Document } from './board/script'
 import { parseSessions, scopedSessions, finishedSessions, finishedToastText, SELF_SESSION_TIMEOUT_MS, SESSION_OPEN_MODE, sessionOpenTarget, parseSelfSession, parseSelfSessionId } from './board/sessions'
@@ -43,7 +43,7 @@ let pendingCwd: string | null = null
 let lastRunning: Map<string, boolean> | null = null
 let quotaSignature: string | null | undefined
 // 最近一次額度查詢的結果與時間；沒有查詢額度的更新沿用它。只存在於外掛行程，不寫入 store。
-let lastQuota: { quota: Quota[]; at: number } | null = null
+let lastQuota: { quota: Quota[]; at: number; agyUsage: AgyUsageState } | null = null
 // 距離上一次額度查詢經過的 60 秒計時次數；只由計時器累加，含額度的執行開始時歸零。
 let quotaTicks = 0
 let pendingQuota = false
@@ -464,10 +464,10 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     // 不等 get_session：已回應就用新的，否則用上一次的；回應較晚時，發佈後再補上。
     const self = lastSelf
     if (located.dataAt !== null) await update($, refreshedAt, () => new Date(located.dataAt as number).toISOString())
-    if (fetched.ok && includeQuota) lastQuota = { quota: fetched.value.quota, at: located.dataAt ?? Date.now() }
-    // 沒有查詢額度的更新沿用最近一次的額度結果；之後的建置、提醒、狀態列與補上自己都使用替換後的資料。
+    if (fetched.ok && includeQuota) lastQuota = { quota: fetched.value.quota, at: located.dataAt ?? Date.now(), agyUsage: agyUsageOf(fetched.value.dispatch ?? null) }
+    // 沒有查詢額度的更新沿用最近一次的額度結果（Codex 與 Antigravity）；之後的建置、提醒、狀態列與補上自己都使用替換後的資料。
     const script: Result<Document> = fetched.ok && !includeQuota
-      ? { ok: true, value: { ...fetched.value, quota: mergeQuota(lastQuota?.quota ?? [], fetched.value.dispatch ?? null) } }
+      ? { ok: true, value: { ...fetched.value, quota: mergeQuota(lastQuota?.quota ?? [], fetched.value.dispatch ?? null), dispatch: mergeAgyUsage(lastQuota?.agyUsage ?? null, fetched.value.dispatch ?? null) } }
       : fetched
     const waiting = await readWaiting($)
     void pruneWaiting($, waiting, sessions)

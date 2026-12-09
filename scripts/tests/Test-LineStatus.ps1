@@ -238,10 +238,14 @@ try {
     $json = ($raw -join "`n") | ConvertFrom-Json
     Test-Case C06b { $code -eq 0 -and @($json.lines | Where-Object { $_.NextStepSummary -eq 'Reviewer 審查本輪 diff。' -and $_.NextStop -match 'Developer 派工' }).Count -eq 1 }
     Test-Case C07 { ($raw -join '') -notmatch '[^\u0000-\u007f]' -and $json.lines[0].NextStepSummary -match '[\u4e00-\u9fff]' }
-    $raw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot (Join-Path $tempRoot 'nope') -MachineConfigPath (Join-Path $tempRoot 'missing.json') -AsJson
+    # 未帶 -SkipQuota 的案例一律經 Invoke-HostWithAgyEnvironment 執行（PATH 移除 agy、LOCALAPPDATA 指向沒有 agy 的夾具），不啟動本機真的 agy。
+    $isolatedLocalAppData = New-AgyLocalAppData -Name 'isolated' -WithAgy $false
+    $isolatedHome = (New-AgyPermissionFixture -Name 'isolated').Home
+    $emptyRun = Invoke-HostWithAgyEnvironment -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, '-WorkRoot', (Join-Path $tempRoot 'nope'), '-MachineConfigPath', (Join-Path $tempRoot 'missing.json'), '-AsJson') -LocalAppData $isolatedLocalAppData -UserProfileDirectory $isolatedHome
+    $raw = $emptyRun.Text -split "`r?`n"
     $empty = ($raw -join "`n") | ConvertFrom-Json
     Test-Case C08 { ($raw -join "`n").TrimStart().StartsWith('{') -and @($empty.warnings).Count -eq 1 -and @($empty.quota).Count -eq 0 }
-    Test-Case C09 { $LASTEXITCODE -eq 0 -and @($empty.lines).Count -eq 0 -and @($empty.workRoots).Count -eq 0 -and @($empty.scannedRoots).Count -eq 0 }
+    Test-Case C09 { $emptyRun.Code -eq 0 -and @($empty.lines).Count -eq 0 -and @($empty.workRoots).Count -eq 0 -and @($empty.scannedRoots).Count -eq 0 }
     $raw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -SkipQuota -AsJson
     $actual = ($raw -join "`n") | ConvertFrom-Json
     if (-not (Test-Path (Join-Path $env:USERPROFILE '.ai-agents'))) { Write-Output 'SKIP C10 .ai-agents 不存在' }
@@ -510,8 +514,9 @@ exit 0
         $machinePath = Join-Path $bundle 'machine.json'
         $machine = @{ codex_accounts = @(@{ name = 'a'; codex_home = $fakeCodexHome }, @{ name = 'b'; codex_home = $fakeCodexHome }) } | ConvertTo-Json -Depth 4
         [IO.File]::WriteAllText($machinePath, $machine, (New-Object Text.UTF8Encoding($false)))
-        $raw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $copiedScript -WorkRoot $emptyRoot -MachineConfigPath $machinePath -AsJson
-        $code = $LASTEXITCODE
+        $quotaRun = Invoke-HostWithAgyEnvironment -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copiedScript, '-WorkRoot', $emptyRoot, '-MachineConfigPath', $machinePath, '-AsJson') -LocalAppData $isolatedLocalAppData -UserProfileDirectory $isolatedHome
+        $raw = $quotaRun.Text -split "`r?`n"
+        $code = $quotaRun.Code
         $quotaJson = ($raw -join "`n") | ConvertFrom-Json
         $keys = 'Name,CodexHome,State,PrimaryRemaining,PrimaryResetsAtLocal,PrimaryWindowMinutes,SecondaryRemaining,SecondaryResetsAtLocal,Error,ErrorKind,ErrorReason'
         $code -eq 0 -and @($quotaJson.quota).Count -eq 2 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and @($quotaJson.quota | Where-Object { ($_.PSObject.Properties.Name -join ',') -eq $keys -and $_.ErrorKind -eq 'auth-expired' -and $_.Error -match '失敗：' }).Count -eq 2
@@ -807,6 +812,125 @@ exit 0
         @($jsonMissingParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' }).Count -eq 0 -and
         $jsonInstalledItem.Count -eq 1 -and (@($jsonInstalledItem[0].PSObject.Properties.Name) -contains 'PermissionStatus') -and $jsonInstalledItem[0].PermissionStatus -ceq 'mismatch' -and
         @($jsonInstalledParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'codex' } | Where-Object { @($_.PSObject.Properties.Name) -contains 'PermissionStatus' }).Count -eq 0
+    }
+    # Antigravity 額度（agy usage --json）：以 PATH 上的假 agy.cmd 驗證，不呼叫真的 agy。假檔每次執行都寫一個標記檔，用來判定「有沒有被執行」。
+    $agyUsageJson = '{"conversation_id":"","status":"SUCCESS","response":"x","command":{"name":"usage","data":{"description":"d","groups":[{"name":"Gemini Models","description":"g","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"w","window":"weekly","remaining_fraction":0.06109495088458061,"reset_time":"2026-12-13T06:14:43Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.9843205213546753,"reset_time":"2026-12-09T09:30:30Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}'
+    function New-FakeAgy {
+        param([string]$Name, [string]$Output, [int]$ExitCode = 0)
+
+        $directory = Join-Path $tempRoot ('fake-agy-' + $Name)
+        New-Item -ItemType Directory -Force -Path $directory | Out-Null
+        $marker = Join-Path $directory 'executed.txt'
+        $payload = Join-Path $directory 'payload.txt'
+        [IO.File]::WriteAllText($payload, $Output, (New-Object Text.UTF8Encoding($false)))
+        $lines = @('@echo off', ('echo %* >> "{0}"' -f $marker), ('type "{0}"' -f $payload), ('exit /b {0}' -f $ExitCode))
+        [IO.File]::WriteAllText((Join-Path $directory 'agy.cmd'), (($lines -join "`r`n") + "`r`n"), (New-Object Text.ASCIIEncoding))
+        return [pscustomobject]@{ Directory = $directory; Path = (Join-Path $directory 'agy.cmd'); Marker = $marker }
+    }
+    $fakeAgyOk = New-FakeAgy -Name 'ok' -Output $agyUsageJson
+    $fakeAgyFail = New-FakeAgy -Name 'fail' -Output '' -ExitCode 3
+    $fakeAgyGarbage = New-FakeAgy -Name 'garbage' -Output 'not json'
+    $fakeAgyStatus = New-FakeAgy -Name 'status' -Output ($agyUsageJson -replace '"status":"SUCCESS"', '"status":"ERROR"')
+    $fakeAgyNoGroups = New-FakeAgy -Name 'nogroups' -Output '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}'
+    $agyUsageWarnings = New-Object -TypeName System.Collections.Generic.List[string]
+    $agyUsageOkResult = Get-AgyUsage -ExecutablePath $fakeAgyOk.Path -Warnings $agyUsageWarnings
+    $agyUsageOk = $agyUsageOkResult.Buckets
+    Test-Case U01 {
+        $agyUsageWarnings.Count -eq 0 -and $null -eq $agyUsageOkResult.Error -and @($agyUsageOk).Count -eq 4 -and
+        $agyUsageOk[0].Group -ceq 'Gemini Models' -and $agyUsageOk[0].Id -ceq 'gemini-weekly' -and $agyUsageOk[0].Window -ceq 'weekly' -and $agyUsageOk[0].RemainingPercent -eq 6.1 -and $agyUsageOk[0].ResetsAtUtc -ceq '2026-12-13T06:14:43Z' -and
+        $agyUsageOk[1].Window -ceq '5h' -and $agyUsageOk[1].RemainingPercent -eq 98.4 -and $agyUsageOk[1].ResetsAtUtc -ceq '2026-12-09T09:30:30Z' -and
+        $agyUsageOk[2].Group -ceq 'Claude and GPT models' -and $agyUsageOk[2].RemainingPercent -eq 100 -and $null -eq $agyUsageOk[2].ResetsAtUtc -and $null -eq $agyUsageOk[3].ResetsAtUtc -and
+        (Get-Content -LiteralPath $fakeAgyOk.Marker -Raw).Trim() -ceq 'usage --json'
+    }
+    Test-Case U02 {
+        $warnings = New-Object -TypeName System.Collections.Generic.List[string]
+        $usage = Get-AgyUsage -ExecutablePath $fakeAgyFail.Path -Warnings $warnings
+        $null -eq $usage.Buckets -and $usage.Error -ceq '結束碼 3' -and $warnings.Count -eq 1 -and $warnings[0] -ceq 'Antigravity 額度無法查詢（結束碼 3），未顯示額度'
+    }
+    Test-Case U03 {
+        $results = foreach ($fake in @($fakeAgyGarbage, $fakeAgyStatus, $fakeAgyNoGroups)) {
+            $warnings = New-Object -TypeName System.Collections.Generic.List[string]
+            $usage = Get-AgyUsage -ExecutablePath $fake.Path -Warnings $warnings
+            $null -eq $usage.Buckets -and $usage.Error -ceq '輸出無法解析' -and $warnings.Count -eq 1 -and $warnings[0] -ceq 'Antigravity 額度無法查詢（輸出無法解析），未顯示額度' -and $warnings[0] -notmatch 'not json'
+        }
+        @($results | Where-Object { $_ -ne $true }).Count -eq 0 -and @($results).Count -eq 3
+    }
+    Test-Case U04 {
+        $warnings = New-Object -TypeName System.Collections.Generic.List[string]
+        $bogusExecutable = Join-Path $tempRoot 'bogus-agy.exe'
+        [IO.File]::WriteAllBytes($bogusExecutable, [byte[]]@(77, 90))
+        $usage = Get-AgyUsage -ExecutablePath $bogusExecutable -Warnings $warnings
+        $null -eq $usage.Buckets -and $usage.Error -ceq '無法啟動 agy' -and $warnings.Count -eq 1 -and $warnings[0] -ceq 'Antigravity 額度無法查詢（無法啟動 agy），未顯示額度'
+    }
+    # 逾時分類：以 1 秒逾時與會睡眠的假 agy 驗證（Invoke-ExternalCommand 的逾時訊息改寫時，這裡會失敗）。
+    $fakeAgySlow = New-FakeAgy -Name 'slow' -Output ''
+    $slowPingMarker = '-n 47 127.0.0.1'
+    [IO.File]::WriteAllText($fakeAgySlow.Path, "@echo off`r`nping $slowPingMarker > nul`r`n", (New-Object Text.ASCIIEncoding))
+    function Get-SlowPingProcess {
+        @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'ping.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*$slowPingMarker*" })
+    }
+    Test-Case U04b {
+        $warnings = New-Object -TypeName System.Collections.Generic.List[string]
+        $previousTimeout = $script:AgyUsageTimeoutSeconds
+        $script:AgyUsageTimeoutSeconds = 1
+        try { $usage = Get-AgyUsage -ExecutablePath $fakeAgySlow.Path -Warnings $warnings }
+        finally { $script:AgyUsageTimeoutSeconds = $previousTimeout }
+        $null -eq $usage.Buckets -and $usage.Error -ceq '查詢逾時（1 秒）' -and $warnings.Count -eq 1 -and $warnings[0] -ceq 'Antigravity 額度無法查詢（查詢逾時（1 秒）），未顯示額度'
+    }
+    # 逾時須終止整棵行程樹：假 agy 派生的 ping 不得殘留。等待最多 3 秒讓行程完成結束，仍存在者視為殘留並強制清除。
+    Test-Case U04c {
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        while (@(Get-SlowPingProcess).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        $leftover = @(Get-SlowPingProcess)
+        foreach ($item in $leftover) { Stop-Process -Id $item.ProcessId -Force -ErrorAction SilentlyContinue }
+        $leftover.Count -eq 0
+    }
+    # Get-DispatchSummary：-AgyUsage 原樣放入 Antigravity 項目的 Usage，未提供時為 null；Codex 項目沒有這個欄位。
+    $usageSummary = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyOk.Settings -AgyUsage $agyUsageOk -RunScriptPath $runScript -NowUtc $dispatchNow
+    $noUsageSummary = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyOk.Settings -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case U05 {
+        $withItem = @($usageSummary.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+        $withoutItem = @($noUsageSummary.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+        $codexItem = @($usageSummary.accounts | Where-Object { $_.Platform -eq 'codex' })
+        $withItem.Count -eq 1 -and @($withItem[0].Usage).Count -eq 4 -and $withItem[0].Usage[0].Group -ceq 'Gemini Models' -and
+        $withoutItem.Count -eq 1 -and (@($withoutItem[0].PSObject.Properties.Name) -contains 'Usage') -and $null -eq $withoutItem[0].Usage -and
+        $codexItem.Count -eq 1 -and -not (@($codexItem[0].PSObject.Properties.Name) -contains 'Usage') -and -not (@($codexItem[0].PSObject.Properties.Name) -contains 'UsageError') -and
+        (@($withItem[0].PSObject.Properties.Name) -contains 'UsageError') -and $null -eq $withItem[0].UsageError -and $null -eq $withoutItem[0].UsageError
+    }
+    $errorSummary = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @() -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyOk.Settings -AgyUsageError '結束碼 3' -RunScriptPath $runScript -NowUtc $dispatchNow
+    Test-Case U05b { $errorSummary.accounts[0].Platform -eq 'antigravity' -and $null -eq $errorSummary.accounts[0].Usage -and $errorSummary.accounts[0].UsageError -ceq '結束碼 3' }
+    # 子行程：已安裝（PATH 上有假 agy）且未帶 -SkipQuota 時查詢額度；帶 -SkipQuota 或未安裝時不執行 agy；agy 失敗時 Usage 為 null、頂層 warnings 加註、結束碼 0。
+    $agyUsageMachineDir = Join-Path $tempRoot 'agy-usage-machine'
+    New-Item -ItemType Directory -Force -Path $agyUsageMachineDir | Out-Null
+    $agyUsageMachine = Join-Path $agyUsageMachineDir 'machine.json'
+    [IO.File]::WriteAllText($agyUsageMachine, (@{ codex_accounts = @() } | ConvertTo-Json -Depth 4), $noBom)
+    $usageRunArguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath, '-WorkRoot', $dispatchEmpty, '-MachineConfigPath', $agyUsageMachine, '-AsJson')
+    $usageRunOk = Invoke-HostWithAgyEnvironment -ArgumentList $usageRunArguments -LocalAppData $localAppDataMissing -UserProfileDirectory $agyOk.Home -ExtraPathDirectory $fakeAgyOk.Directory
+    $usageRunOkParsed = $usageRunOk.Text | ConvertFrom-Json
+    $usageRunOkItem = @($usageRunOkParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+    Test-Case U06 {
+        $usageRunOk.Code -eq 0 -and $usageRunOk.Text -notmatch '[^\u0000-\u007f]' -and $usageRunOkItem.Count -eq 1 -and @($usageRunOkItem[0].Usage).Count -eq 4 -and
+        $usageRunOkItem[0].Usage[1].Window -ceq '5h' -and $usageRunOkItem[0].Usage[1].RemainingPercent -eq 98.4 -and $usageRunOkItem[0].Usage[1].Group -ceq 'Gemini Models' -and
+        @($usageRunOkParsed.warnings).Count -eq 0 -and @($usageRunOkParsed.dispatch.warnings).Count -eq 0
+    }
+    Remove-Item -LiteralPath $fakeAgyOk.Marker -Force
+    $usageRunSkipped = Invoke-HostWithAgyEnvironment -ArgumentList ($usageRunArguments + '-SkipQuota') -LocalAppData $localAppDataMissing -UserProfileDirectory $agyOk.Home -ExtraPathDirectory $fakeAgyOk.Directory
+    $usageRunSkippedParsed = $usageRunSkipped.Text | ConvertFrom-Json
+    $usageRunSkippedItem = @($usageRunSkippedParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+    Test-Case U07 {
+        $usageRunSkipped.Code -eq 0 -and $usageRunSkippedItem.Count -eq 1 -and $null -eq $usageRunSkippedItem[0].Usage -and @($usageRunSkippedParsed.warnings).Count -eq 0 -and -not (Test-Path -LiteralPath $fakeAgyOk.Marker)
+    }
+    $usageRunUninstalled = Invoke-HostWithAgyEnvironment -ArgumentList $usageRunArguments -LocalAppData $localAppDataMissing -UserProfileDirectory $agyOk.Home
+    $usageRunUninstalledParsed = $usageRunUninstalled.Text | ConvertFrom-Json
+    Test-Case U08 {
+        $usageRunUninstalled.Code -eq 0 -and @($usageRunUninstalledParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' }).Count -eq 0 -and @($usageRunUninstalledParsed.warnings).Count -eq 0 -and -not (Test-Path -LiteralPath $fakeAgyOk.Marker)
+    }
+    $usageRunFail = Invoke-HostWithAgyEnvironment -ArgumentList $usageRunArguments -LocalAppData $localAppDataMissing -UserProfileDirectory $agyOk.Home -ExtraPathDirectory $fakeAgyFail.Directory
+    $usageRunFailParsed = $usageRunFail.Text | ConvertFrom-Json
+    $usageRunFailItem = @($usageRunFailParsed.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
+    Test-Case U09 {
+        $usageRunFail.Code -eq 0 -and $usageRunFailItem.Count -eq 1 -and $usageRunFailItem[0].Name -ceq 'agy' -and $null -eq $usageRunFailItem[0].Usage -and $usageRunFailItem[0].UsageError -ceq '結束碼 3' -and $usageRunFailItem[0].PermissionStatus -ceq 'ok' -and
+        @($usageRunFailParsed.warnings) -contains 'Antigravity 額度無法查詢（結束碼 3），未顯示額度'
     }
     # 派工程式中斷後的待判定（pending）：存活判定取自紀錄的 processes，時限推導取自 -NowUtc；使用獨立 fixture 根目錄與獨立的彙整呼叫。
     . (Join-Path $PSScriptRoot '..\codex-run\15-liveness.ps1')

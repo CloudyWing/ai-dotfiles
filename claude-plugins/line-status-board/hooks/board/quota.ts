@@ -1,7 +1,7 @@
 import type { BoardRow, DetailSegment, DotTone, ExecutorSummary } from '../../types'
 import { BAR_HEIGHT, BAR_WIDTH, QUOTA_OK_FROM, QUOTA_WARN_FROM, TONE_HEX, clip, futureTimeText, isRecord, numberTone, optional, relativeTime, roundPercent, row, time, toEpochMs } from './common'
 import { dispatchResultText, findDispatchAccount, isAntigravityAccount } from './dispatch'
-import type { Dispatch, DispatchAccount } from './dispatch'
+import type { AgyUsageBucket, Dispatch, DispatchAccount } from './dispatch'
 
 export const QUOTA_ALERT_BELOW = QUOTA_WARN_FROM
 export const QUOTA_ALERT_KEY = 'quota-alert'
@@ -47,6 +47,17 @@ export function mergeQuota(previous: Quota[], dispatch: Dispatch | null): Quota[
   if (dispatch === null || dispatch.error !== null) return previous
   const names = new Set(dispatch.accounts.filter(account => account.Platform === 'codex').map(account => account.Name.toLowerCase()))
   return previous.filter(account => names.has(account.Name.toLowerCase()))
+}
+// 最近一次額度查詢取得的 Antigravity 結果：usage 為額度視窗，error 為資料端輸出的失敗分類文字；兩者都為 null 表示沒有資料（沒有 Antigravity 項目，或腳本沒有查詢）。
+export type AgyUsageState = { usage: AgyUsageBucket[] | null; error: string | null }
+export function agyUsageOf(dispatch: Dispatch | null): AgyUsageState {
+  const account = dispatch?.accounts.find(isAntigravityAccount)
+  return { usage: account?.Usage ?? null, error: account?.UsageError ?? null }
+}
+// 沒有查詢額度的更新（腳本帶 -SkipQuota）不含 Antigravity 額度與失敗原因，沿用最近一次查詢的結果，與 mergeQuota 對 Codex 額度的處理一致；本次更新已帶額度或失敗原因時以本次為準。
+export function mergeAgyUsage(previous: AgyUsageState | null, dispatch: Dispatch | null): Dispatch | null {
+  if (dispatch === null || dispatch.error !== null || previous === null || (previous.usage === null && previous.error === null)) return dispatch
+  return { ...dispatch, accounts: dispatch.accounts.map(account => isAntigravityAccount(account) && !account.Usage && !account.UsageError ? { ...account, Usage: previous.usage, UsageError: previous.error } : account) }
 }
 export function lowestPrimary(quota: Quota[]): number | null {
   const values = quota.filter(account => account.State === 'ok').map(account => roundPercent(account.PrimaryRemaining)).filter((value): value is number => value !== null)
@@ -146,7 +157,8 @@ export function accountExtra(account: DispatchAccount | undefined, now: Date, li
 }
 const AGY_NAME = 'Antigravity'
 const AGY_IDLE_TEXT = '尚未派工'
-// Antigravity 沒有額度查詢：可用時靠右「可用」、圓點灰色（上次派工失敗或被拒絕只在說明列出，不使圓點變色）；權限設定不符（派工入口會拒絕）時靠右「權限不符」、額度用完時靠右「已達上限」，皆為紅字且圓點紅色。
+const AGY_NO_USAGE_TEXT = '沒有額度資料'
+// 額度只供顯示，不參與可用判定，列在額度子畫面（antigravityQuotaRows）。這一列呈現可不可用：可用時靠右「可用」、圓點灰色（上次派工失敗或被拒絕只在說明列出，不使圓點變色）；權限設定不符（派工入口會拒絕）時靠右「權限不符」、額度用完時靠右「已達上限」，皆為紅字且圓點紅色。
 // 說明依序為恢復時間、上次派工結果與不支援的 model；都沒有時顯示「尚未派工」。
 export function antigravityRow(account: DispatchAccount, now: Date): BoardRow {
   const mismatch = account.PermissionStatus === 'mismatch'
@@ -251,22 +263,75 @@ function orderExecutors(entries: ExecutorEntry[]): BoardRow[] {
   const unusable = entries.filter(entry => !entry.availability.usable).sort((a, b) => (a.availability.recoveryMs ?? Infinity) - (b.availability.recoveryMs ?? Infinity))
   return [...usable, ...unusable].map(entry => entry.row)
 }
-function executorEntries(quota: Quota[], dispatch: Dispatch | null, now: Date, codexRow: (account: Quota, dispatch: Dispatch | null, now: Date) => BoardRow, antigravity: (account: DispatchAccount, now: Date) => BoardRow): ExecutorEntry[] {
+// Antigravity 的額度視窗長度（分鐘），用來決定哪一個視窗是主要視窗（最短者）；無法辨識的視窗排在最後。
+function agyWindowMinutes(window: string): number {
+  const text = window.trim().toLowerCase()
+  if (text === 'weekly') return 7 * 1440
+  if (text === 'daily') return 1440
+  const match = /^(\d+)(h|d)$/.exec(text)
+  return match ? Number(match[1]) * (match[2] === 'h' ? 60 : 1440) : Infinity
+}
+export function agyWindowLabel(window: string): string {
+  const text = window.trim().toLowerCase()
+  if (text === 'weekly') return '週'
+  if (text === 'daily') return '1 天'
+  const match = /^(\d+)(h|d)$/.exec(text)
+  return match ? `${match[1]} ${match[2] === 'h' ? '小時' : '天'}` : window
+}
+type AgyGroup = { name: string; buckets: AgyUsageBucket[] }
+function agyGroups(usage: AgyUsageBucket[]): AgyGroup[] {
+  const groups = new Map<string, AgyUsageBucket[]>()
+  for (const bucket of usage) groups.set(bucket.Group, [...(groups.get(bucket.Group) ?? []), bucket])
+  return [...groups].map(([name, buckets]) => ({ name, buckets: [...buckets].sort((a, b) => agyWindowMinutes(a.Window) - agyWindowMinutes(b.Window)) }))
+}
+// 視窗說明：「5 小時 · 12-09 17:30 重置 · 週 6%（12-13 14:14 重置）」。第一個視窗的剩餘量顯示在列的靠右與額度條，其餘視窗接在後面；沒有重設時間（額度全滿）時省略該段。
+function agyWindowDetail(buckets: AgyUsageBucket[]): DetailSegment[] {
+  const [first, ...rest] = buckets
+  const firstReset = first.ResetsAtUtc ? time(first.ResetsAtUtc) : null
+  const result: DetailSegment[] = [{ text: agyWindowLabel(first.Window), tone: 'normal' }]
+  if (firstReset) result.push({ text: ` · ${firstReset} 重置`, tone: 'normal' })
+  for (const bucket of rest) {
+    const percent = roundPercent(bucket.RemainingPercent)
+    result.push({ text: ` · ${agyWindowLabel(bucket.Window)} `, tone: 'normal' }, { text: `${percent}%`, tone: numberTone('weekly', percent) })
+    if (bucket.ResetsAtUtc) result.push({ text: `（${time(bucket.ResetsAtUtc)} 重置）`, tone: 'normal' })
+  }
+  return result
+}
+// 額度子畫面的 Antigravity 列：每個模型群組一列，靠右為最短視窗的剩餘量並附額度條，說明比照 Codex 列。權限不符與額度用完的標示、恢復時間、上次派工結果與不支援的 model 只放在第一列，避免重複。
+// 查詢失敗（資料端輸出失敗分類）時比照 Codex 的查詢失敗列：紅字紅點「無法取得：<原因>」，狀態標示與說明接在後面，之後的 60 秒更新沿用，直到下一次額度查詢成功。
+// 從未查詢或 agy 沒有回報任何額度時維持單列，說明前加註「沒有額度資料」。
+export function antigravityQuotaRows(account: DispatchAccount, now: Date): BoardRow[] {
+  const base = antigravityRow(account, now)
+  const usage = account.Usage ?? null
+  const failure = account.UsageError?.trim() ?? ''
+  if (usage === null || !usage.length) {
+    if (failure) return [{ ...base, name: `${AGY_NAME} · 無法取得：${clip(failure, 40)}`, tone: 'error', dot: 'error', right: base.right === '可用' ? '' : base.right }]
+    return [{ ...base, extra: [{ text: AGY_NO_USAGE_TEXT, tone: 'normal' }, { text: ' · ', tone: 'normal' }, ...(base.extra ?? [])] }]
+  }
+  const mismatch = account.PermissionStatus === 'mismatch'
+  const limited = futureTimeText(account.UsageLimitUntilUtc, now) !== ''
+  const abnormal = mismatch ? '權限不符' : limited ? '已達上限' : null
+  const status = accountExtra(account, now, limited && !mismatch) ?? []
+  const firstExtra: DetailSegment[] = [...(abnormal === null ? [] : [{ text: abnormal, tone: 'error' as const }]), ...(abnormal !== null && status.length ? [{ text: ' · ', tone: 'normal' as const }] : []), ...status]
+  return agyGroups(usage).map((group, index) => {
+    const percents = group.buckets.map(bucket => roundPercent(bucket.RemainingPercent))
+    const primary = percents[0] ?? null
+    const lowest = Math.min(...percents.filter((value): value is number => value !== null))
+    return row(group.name, { tag: AGY_NAME, dot: abnormal !== null ? 'error' : quotaTone(Number.isFinite(lowest) ? lowest : null), right: primary === null ? '-' : `剩 ${primary}%`, bar: { percent: primary, tone: quotaTone(primary), window: agyWindowLabel(group.buckets[0].Window) }, detail: agyWindowDetail(group.buckets), extra: index === 0 && firstExtra.length ? firstExtra : null, wrap: true })
+  })
+}
+function executorEntries(quota: Quota[], dispatch: Dispatch | null, now: Date, codexRow: (account: Quota, dispatch: Dispatch | null, now: Date) => BoardRow, antigravity: (account: DispatchAccount, now: Date) => BoardRow[]): ExecutorEntry[] {
   const nowMs = now.getTime()
   return [
     ...quota.map(account => ({ row: codexRow(account, dispatch, now), availability: codexAvailabilityOf(account, findDispatchAccount(dispatch, account.Name), nowMs) })),
-    ...(dispatch?.accounts ?? []).filter(isAntigravityAccount).map(account => ({ row: antigravity(account, now), availability: antigravityAvailabilityOf(account, nowMs) }))
+    ...(dispatch?.accounts ?? []).filter(isAntigravityAccount).flatMap(account => antigravity(account, now).map(item => ({ row: item, availability: antigravityAvailabilityOf(account, nowMs) })))
   ]
 }
 // 主畫面的執行者列。
 export function executorRows(quota: Quota[], dispatch: Dispatch | null, now: Date): BoardRow[] {
-  return orderExecutors(executorEntries(quota, dispatch, now, codexStatusRow, antigravityRow))
+  return orderExecutors(executorEntries(quota, dispatch, now, codexStatusRow, (account, at) => [antigravityRow(account, at)]))
 }
-// 額度子畫面的執行者列；Antigravity 沒有額度查詢，說明列前加註。
+// 額度子畫面的執行者列；Antigravity 依模型群組各列一列，同一執行者的列維持相鄰。
 export function quotaAccountRows(quota: Quota[], dispatch: Dispatch | null, now: Date): BoardRow[] {
-  const antigravity = (account: DispatchAccount, at: Date): BoardRow => {
-    const base = antigravityRow(account, at)
-    return { ...base, extra: [{ text: '不提供額度查詢', tone: 'normal' }, { text: ' · ', tone: 'normal' }, ...(base.extra ?? [])] }
-  }
-  return orderExecutors(executorEntries(quota, dispatch, now, codexQuotaRow, antigravity))
+  return orderExecutors(executorEntries(quota, dispatch, now, codexQuotaRow, antigravityQuotaRows))
 }
