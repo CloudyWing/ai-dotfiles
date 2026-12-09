@@ -180,7 +180,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目，先手�
 | `GLOSSARY.md` | 專案專屬業務術語 | 由 `glossary` skill 依使用者確認維護 |
 | `docs/adr/` | Architecture Decision Record | 依 `adr` skill 的決策門檻，經使用者同意後追加 |
 
-`.local/ai-context/` 存放 AI 脈絡索引產物，`.local/ai-sessions/` 存放交接檔、報告與其他工作產物，各目錄的用途見 [session-artifacts skill](./skills/session-artifacts/SKILL.md)。`~/.ai-agents/.local/machine.json` 記錄派工帳號清單與 FlaUI.Mcp 執行檔路徑等只屬於這台電腦的資訊。
+`.local/ai-context/` 存放 AI 脈絡索引產物，`.local/ai-sessions/` 存放交接檔、報告與其他工作產物，`~/.ai-agents/.local/` 記錄派工帳號等只屬於這台電腦的設定與狀態。各資料夾與檔案的用途見 [docs/local-files.md](./docs/local-files.md)。
 
 ---
 
@@ -236,7 +236,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 ├── templates/                          # 專案初始化、Demo 外框、派工與 Claude 設定的範本
 ├── scripts/                            # 安裝、派工、查詢與索引腳本
 ├── claude-plugins/                     # 本機 marketplace、hook 與狀態看板 plugin
-├── docs/                               # 選用環境的安裝說明、Agent／Skill 索引（生成檔）與 ADR（adr/）
+├── docs/                               # 選用環境與本機檔案的說明、Agent／Skill 索引（生成檔）與 ADR（adr/）
 ├── .githooks/                          # Git 原生 Hook
 ├── AGENTS.md                           # 維護本 repo 的專案層規則
 ├── README.md                           # 本文件
