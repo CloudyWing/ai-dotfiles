@@ -63,15 +63,92 @@ test('R04 git check-ignore 不是 1 時不提醒', async ($, on) => {
   expect(result.additionalContext ?? []).toEqual([])
 })
 
-test('R05 post-edit-write 的訊息只寫入 debug log，不送給模型', async ($, on) => {
+test('R05 post-edit-write 有確定違規時（破折號與 BOM）以 additionalContext 送給模型，不含泛用提示；所有行仍寫入 debug log', async ($, on) => {
   mock.env(on, {})
   const state = world(on)
   state.files.set('C:\\repo\\docs\\b.md', '\uFEFF這裡——轉折\n')
   const result = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Write', tool_input: { file_path: 'C:\\repo\\docs\\b.md', content: '這裡——轉折\n' }, tool_response: {}, tool_use_id: 't' })
-  expect(result.additionalContext ?? []).toEqual([])
+  const contexts = (result.additionalContext ?? []).filter(text => text.startsWith('[post-edit-write hook]'))
+  expect(contexts.length).toBe(1)
+  expect(contexts[0]).toContain('WARNING: C:\\repo\\docs\\b.md contains forbidden full-width dash')
+  expect(contexts[0]).toContain('  written line 1: 這裡——轉折')
+  expect(contexts[0]).toContain('line numbers are relative to the written text')
+  expect(contexts[0]).toContain('has unexpected UTF-8 BOM')
+  expect(contexts[0]).not.toContain('was written. Please run check-markdown skill')
   expect(state.logs[0]).toBe('[post-edit-write hook] C:\\repo\\docs\\b.md was written. Please run check-markdown skill to verify Markdown formatting.')
   expect(state.logs.some(line => line.includes('forbidden full-width dash'))).toBe(true)
   expect(state.logs.some(line => line.includes('has unexpected UTF-8 BOM'))).toBe(true)
+})
+
+test('R05b 乾淨的 .md 不回傳 post-edit-write 的 additionalContext，泛用提示只在 debug log', async ($, on) => {
+  mock.env(on, {})
+  const state = world(on)
+  state.files.set('C:\\repo\\docs\\c.md', '# 標題\n\n一般段落。\n')
+  const result = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Write', tool_input: { file_path: 'C:\\repo\\docs\\c.md', content: '# 標題\n\n一般段落。\n' }, tool_response: {}, tool_use_id: 't' })
+  expect(result.additionalContext ?? []).toEqual([])
+  expect(state.logs).toEqual(['[post-edit-write hook] C:\\repo\\docs\\c.md was written. Please run check-markdown skill to verify Markdown formatting.'])
+})
+
+test('R05e 散文冒號的 REVIEW 候選只寫入 debug log，不送給模型', async ($, on) => {
+  mock.env(on, {})
+  const state = world(on)
+  state.files.set('C:\\repo\\docs\\d.md', '這是重點：所有請求都會驗證。\n')
+  const result = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Write', tool_input: { file_path: 'C:\\repo\\docs\\d.md', content: '這是重點：所有請求都會驗證。\n' }, tool_response: {}, tool_use_id: 't' })
+  expect((result.additionalContext ?? []).some(text => text.includes('[post-edit-write hook]'))).toBe(false)
+  expect(state.logs.some(line => line.includes('REVIEW: C:\\repo\\docs\\d.md has candidate prose-colon lines'))).toBe(true)
+  expect(state.logs.some(line => line === '  written line 1: 這是重點：所有請求都會驗證。')).toBe(true)
+})
+
+test('R05f Edit 既有含破折號的檔案：new_string 乾淨時不回傳，new_string 含破折號時只回傳本次寫入的行', async ($, on) => {
+  mock.env(on, {})
+  const state = world(on)
+  state.files.set('C:\\repo\\docs\\e.md', '作者原文——保留\n要改的一行\n')
+  const clean = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Edit', tool_input: { file_path: 'C:\\repo\\docs\\e.md', old_string: '要改的一行', new_string: '改好的一行' }, tool_response: {}, tool_use_id: 't' })
+  expect(clean.additionalContext ?? []).toEqual([])
+  expect(state.logs.some(line => line.includes('forbidden full-width dash'))).toBe(false)
+  const dirty = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Edit', tool_input: { file_path: 'C:\\repo\\docs\\e.md', old_string: '要改的一行', new_string: '新的——一行' }, tool_response: {}, tool_use_id: 't' })
+  const contexts = dirty.additionalContext ?? []
+  expect(contexts.length).toBe(1)
+  expect(contexts[0]).toContain('  written line 1: 新的——一行')
+  expect(contexts[0]).not.toContain('作者原文')
+})
+
+test('R05g Edit 片段位於既有圍欄區塊內時不回傳，位於區塊外時回傳；片段內有圍欄標記時以檔案前綴為起始狀態', async ($, on) => {
+  mock.env(on, {})
+  const state = world(on)
+  const edit = (newString: string) => $.classic.PostToolUse({ session_id: 's1', tool_name: 'Edit', tool_input: { file_path: 'C:\\repo\\docs\\f.md', old_string: 'x', new_string: newString }, tool_response: {}, tool_use_id: 't' })
+  state.files.set('C:\\repo\\docs\\f.md', '# 標題\n\n```text\n前\n新的——一行\n後\n```\n')
+  expect((await edit('新的——一行')).additionalContext ?? []).toEqual([])
+  state.files.set('C:\\repo\\docs\\f.md', '# 標題\n\n```text\n前\n```\n\n新的——一行\n')
+  const outside = (await edit('新的——一行')).additionalContext ?? []
+  expect(outside.length).toBe(1)
+  expect(outside[0]).toContain('  written line 1: 新的——一行')
+  state.files.set('C:\\repo\\docs\\f.md', '# 標題\n\n```text\n前\n結束\n```\n正文——破折號\n```\n')
+  const mixed = (await edit('結束\n```\n正文——破折號')).additionalContext ?? []
+  expect(mixed.length).toBe(1)
+  expect(mixed[0]).toContain('  written line 3: 正文——破折號')
+  expect(mixed[0]).not.toContain('written line 1: 結束')
+})
+
+test('R05c .ps1 缺 BOM 時以 additionalContext 回傳 WARNING', async ($, on) => {
+  mock.env(on, {})
+  const state = world(on)
+  state.files.set('C:\\repo\\scripts\\a.ps1', 'Write-Output x\n')
+  const result = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Edit', tool_input: { file_path: 'C:\\repo\\scripts\\a.ps1', old_string: 'a', new_string: 'b' }, tool_response: {}, tool_use_id: 't' })
+  expect(result.additionalContext).toEqual(["[post-edit-write hook] WARNING: C:\\repo\\scripts\\a.ps1 is missing UTF-8 BOM. '.ps1' files require BOM. Please rewrite the file as UTF-8 with BOM."])
+  expect(state.logs).toEqual(result.additionalContext)
+})
+
+test('R05d post-edit-write 與 doc-path 的 additionalContext 在同一事件共存', async ($, on) => {
+  mock.env(on, {})
+  const state = world(on, 1)
+  const content = '這裡——轉折\n另見 D:\\Work\\data.csv'
+  state.files.set(DOC, content)
+  const result = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Write', tool_input: { file_path: DOC, content }, tool_response: {}, tool_use_id: 't' })
+  const contexts = result.additionalContext ?? []
+  expect(contexts.length).toBe(2)
+  expect(contexts.some(text => text.startsWith('[post-edit-write hook] WARNING: ' + DOC + ' contains forbidden full-width dash'))).toBe(true)
+  expect(contexts.some(text => text.startsWith('doc-placement: ' + DOC))).toBe(true)
 })
 const LOCAL = 'C:\\Local'
 const CALL_ROOT = LOCAL + '\\ai-agents\\mcp-calls'

@@ -1,6 +1,7 @@
 ﻿#Requires -Version 7.0
 # post-edit-write 檢查的測試：Markdown 排版候選與 BOM 規範。判定在 hooks\core\post-edit-write.ts，
-# 由 tests\run-hook.ts 以命令型 hook 的 stdin 形式執行，診斷行輸出到 stdout。
+# 由 tests\run-hook.ts 以命令型 hook 的 stdin 形式執行。post-edit-write 模式的 stdout 是 debug log 的診斷行；
+# post-edit-write-context 模式的 stdout 是送給模型的 additionalContext（破折號與 BOM 的警告，沒有時無輸出）。
 [CmdletBinding()]
 param()
 Set-StrictMode -Version Latest
@@ -33,9 +34,9 @@ function Assert-True {
 }
 
 function Invoke-Check {
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$StdinText)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$StdinText, [string]$Mode = 'post-edit-write')
     $startInfo = [System.Diagnostics.ProcessStartInfo]::new('node')
-    foreach ($argument in @('--no-warnings', $runHook, 'post-edit-write')) { $startInfo.ArgumentList.Add($argument) }
+    foreach ($argument in @('--no-warnings', $runHook, $Mode)) { $startInfo.ArgumentList.Add($argument) }
     $startInfo.RedirectStandardInput = $true
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
@@ -58,8 +59,11 @@ function Invoke-Check {
 }
 
 function New-Input {
-    param([string]$Tool, [string]$FilePath)
-    return ([ordered]@{ tool_name = $Tool; tool_input = [ordered]@{ file_path = $FilePath } } | ConvertTo-Json -Compress -Depth 4)
+    param([string]$Tool, [string]$FilePath, [string]$Content, [string]$NewString)
+    $toolInput = [ordered]@{ file_path = $FilePath }
+    if ($PSBoundParameters.ContainsKey('Content')) { $toolInput['content'] = $Content }
+    if ($PSBoundParameters.ContainsKey('NewString')) { $toolInput['new_string'] = $NewString }
+    return ([ordered]@{ tool_name = $Tool; tool_input = $toolInput } | ConvertTo-Json -Compress -Depth 4)
 }
 
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('post-edit-write-test-' + [guid]::NewGuid().ToString('N'))
@@ -83,11 +87,11 @@ try {
     Test-Case 'E03 全形破折號列出行號，圍欄區塊與行內 code 內的不算' {
         $text = "第一行`n這裡${dash}轉折`n``````text`n區塊內${dash}不算`n```````n行內 ``a${dash}b`` 不算`n"
         [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
-        $lines = @(Invoke-Check (New-Input 'Write' $mdPath))
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text))
         $expected = @(
             $writtenLine,
-            "[post-edit-write hook] WARNING: $mdPath contains forbidden full-width dash (two consecutive U+2014). Replace with comma/semicolon or split into separate sentences:",
-            "  line 2: 這裡${dash}轉折"
+            "[post-edit-write hook] WARNING: $mdPath contains forbidden full-width dash (two consecutive U+2014) in the text written by this operation. Replace with comma/semicolon or split into separate sentences, changing only these written lines (line numbers are relative to the written text):",
+            "  written line 2: 這裡${dash}轉折"
         )
         Assert-True (($lines -join "`n") -ceq ($expected -join "`n")) ('輸出不符：' + ($lines -join ' / '))
     }
@@ -95,22 +99,23 @@ try {
     Test-Case 'E04 散文式冒號候選列出，白名單引言與非句尾結尾不列' {
         $text = "這是重點：所有請求都會驗證。`n設定如下：所有請求都會驗證。`n標籤：值`n"
         [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
-        $lines = @(Invoke-Check (New-Input 'Write' $mdPath))
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text))
         Assert-True ($lines.Count -eq 3) ('行數不符：' + ($lines -join ' / '))
-        Assert-True ($lines[1].StartsWith("[post-edit-write hook] REVIEW: $mdPath has candidate prose-colon lines", [StringComparison]::Ordinal)) ('REVIEW 行不符：' + $lines[1])
-        Assert-True ($lines[2] -ceq '  line 1: 這是重點：所有請求都會驗證。') ('候選行不符：' + $lines[2])
+        Assert-True ($lines[1].StartsWith("[post-edit-write hook] REVIEW: $mdPath has candidate prose-colon lines in the text written by this operation", [StringComparison]::Ordinal)) ('REVIEW 行不符：' + $lines[1])
+        Assert-True ($lines[2] -ceq '  written line 1: 這是重點：所有請求都會驗證。') ('候選行不符：' + $lines[2])
     }
 
     Test-Case 'E05 破折號與冒號同時出現時先列破折號' {
-        [System.IO.File]::WriteAllText($mdPath, "這是重點：所有請求${dash}都會驗證。`n", $utf8NoBom)
-        $lines = @(Invoke-Check (New-Input 'Write' $mdPath))
+        $text = "這是重點：所有請求${dash}都會驗證。`n"
+        [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text))
         Assert-True ($lines.Count -eq 5 -and $lines[1].Contains('forbidden full-width dash') -and $lines[3].Contains('candidate prose-colon')) ('輸出不符：' + ($lines -join ' / '))
     }
 
     Test-Case 'E06 .md 帶 BOM 時提示不應有 BOM' {
         [System.IO.File]::WriteAllText($mdPath, "內容`n", $utf8Bom)
         $lines = @(Invoke-Check (New-Input 'Write' $mdPath))
-        Assert-True ($lines.Count -eq 2 -and $lines[1] -ceq "[post-edit-write hook] WARNING: $mdPath has unexpected UTF-8 BOM. '.md' files should not have BOM. Please rewrite without BOM or run /fix-file-encoding.") ('輸出不符：' + ($lines -join ' / '))
+        Assert-True ($lines.Count -eq 2 -and $lines[1] -ceq "[post-edit-write hook] WARNING: $mdPath has unexpected UTF-8 BOM. '.md' files should not have BOM. Please rewrite the file as UTF-8 without BOM.") ('輸出不符：' + ($lines -join ' / '))
     }
 
     Test-Case 'E07 .ps1 與 .csv 缺 BOM 時提示，帶 BOM 時不輸出' {
@@ -118,7 +123,7 @@ try {
             $path = Join-Path $root ('a' + $extension)
             [System.IO.File]::WriteAllText($path, "x`n", $utf8NoBom)
             $lines = @(Invoke-Check (New-Input 'Write' $path))
-            Assert-True ($lines.Count -eq 1 -and $lines[0] -ceq "[post-edit-write hook] WARNING: $path is missing UTF-8 BOM. '$extension' files require BOM. Please rewrite with BOM or run /fix-file-encoding.") ("$extension 缺 BOM 的輸出不符：" + ($lines -join ' / '))
+            Assert-True ($lines.Count -eq 1 -and $lines[0] -ceq "[post-edit-write hook] WARNING: $path is missing UTF-8 BOM. '$extension' files require BOM. Please rewrite the file as UTF-8 with BOM.") ("$extension 缺 BOM 的輸出不符：" + ($lines -join ' / '))
             [System.IO.File]::WriteAllText($path, "x`n", $utf8Bom)
             $lines = @(Invoke-Check (New-Input 'Write' $path))
             Assert-True ($lines.Count -eq 0) ("$extension 帶 BOM 不應輸出：" + ($lines -join ' / '))
@@ -131,7 +136,7 @@ try {
             [System.IO.File]::WriteAllText($path, "x`n", $utf8Bom)
             $lines = @(Invoke-Check (New-Input 'Write' $path))
             $lower = $extension.ToLowerInvariant()
-            Assert-True ($lines.Count -eq 1 -and $lines[0] -ceq "[post-edit-write hook] WARNING: $path has unexpected UTF-8 BOM. '$lower' files should not have BOM. Please rewrite without BOM or run /fix-file-encoding.") ("$extension 的輸出不符：" + ($lines -join ' / '))
+            Assert-True ($lines.Count -eq 1 -and $lines[0] -ceq "[post-edit-write hook] WARNING: $path has unexpected UTF-8 BOM. '$lower' files should not have BOM. Please rewrite the file as UTF-8 without BOM.") ("$extension 的輸出不符：" + ($lines -join ' / '))
         }
     }
 
@@ -153,6 +158,100 @@ try {
             $lines = @(Invoke-Check $inputText)
             Assert-True ($lines.Count -eq 0) ("不應輸出：$inputText → " + ($lines -join ' / '))
         }
+    }
+
+    Test-Case 'C01 含破折號的 .md 回傳含 WARNING 的 additionalContext，不含泛用提示' {
+        $text = "第一行`n這裡${dash}轉折`n"
+        [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text) 'post-edit-write-context')
+        Assert-True ($lines.Count -eq 1) ('輸出行數不符：' + ($lines -join ' / '))
+        $output = $lines[0] | ConvertFrom-Json
+        Assert-True ($output.hookSpecificOutput.hookEventName -ceq 'PostToolUse') 'hookEventName 不符'
+        $context = [string]$output.hookSpecificOutput.additionalContext
+        Assert-True ($context.Contains("[post-edit-write hook] WARNING: $mdPath contains forbidden full-width dash")) ('缺少 WARNING：' + $context)
+        Assert-True ($context.Contains("  written line 2: 這裡${dash}轉折")) ('缺少逐行清單：' + $context)
+        Assert-True (-not $context.Contains('was written. Please run check-markdown skill')) ('不應含泛用提示：' + $context)
+    }
+
+    Test-Case 'C02 乾淨的 .md 不回傳 additionalContext，泛用提示仍在 debug log' {
+        [System.IO.File]::WriteAllText($mdPath, "# 標題`n`n一般段落。`n", $utf8NoBom)
+        $context = @(Invoke-Check (New-Input 'Write' $mdPath) 'post-edit-write-context')
+        Assert-True ($context.Count -eq 0) ('不應回傳 additionalContext：' + ($context -join ' / '))
+        $log = @(Invoke-Check (New-Input 'Write' $mdPath))
+        Assert-True ($log.Count -eq 1 -and $log[0] -ceq $writtenLine) ('debug log 不符：' + ($log -join ' / '))
+    }
+
+    Test-Case 'C03 .ps1 缺 BOM 回傳 WARNING，帶 BOM 時不回傳' {
+        $path = Join-Path $root 'ctx.ps1'
+        [System.IO.File]::WriteAllText($path, "x`n", $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Write' $path) 'post-edit-write-context')
+        Assert-True ($lines.Count -eq 1) ('輸出行數不符：' + ($lines -join ' / '))
+        $context = [string](($lines[0] | ConvertFrom-Json).hookSpecificOutput.additionalContext)
+        Assert-True ($context -ceq "[post-edit-write hook] WARNING: $path is missing UTF-8 BOM. '.ps1' files require BOM. Please rewrite the file as UTF-8 with BOM.") ('WARNING 不符：' + $context)
+        [System.IO.File]::WriteAllText($path, "x`n", $utf8Bom)
+        $lines = @(Invoke-Check (New-Input 'Write' $path) 'post-edit-write-context')
+        Assert-True ($lines.Count -eq 0) ('帶 BOM 不應回傳：' + ($lines -join ' / '))
+    }
+
+    Test-Case 'C04 散文冒號 REVIEW 與其逐行清單不在 additionalContext，仍在 debug log' {
+        $text = "這是重點：所有請求都會驗證。`n"
+        [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
+        $context = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text) 'post-edit-write-context')
+        Assert-True ($context.Count -eq 0) ('不應回傳 additionalContext：' + ($context -join ' / '))
+        $log = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text))
+        Assert-True ($log.Count -eq 3 -and $log[1].StartsWith("[post-edit-write hook] REVIEW: $mdPath has candidate prose-colon lines", [StringComparison]::Ordinal) -and $log[2] -ceq '  written line 1: 這是重點：所有請求都會驗證。') ('debug log 不符：' + ($log -join ' / '))
+    }
+
+    Test-Case 'C05 破折號與冒號同時出現時，additionalContext 只含破折號的 WARNING' {
+        $text = "這是重點：所有請求${dash}都會驗證。`n"
+        [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text) 'post-edit-write-context')
+        Assert-True ($lines.Count -eq 1) ('輸出行數不符：' + ($lines -join ' / '))
+        $context = [string](($lines[0] | ConvertFrom-Json).hookSpecificOutput.additionalContext)
+        Assert-True ($context.Contains('forbidden full-width dash') -and -not $context.Contains('prose-colon')) ('內容不符：' + $context)
+    }
+
+    Test-Case 'C06 Edit 既有含破折號的檔案：new_string 乾淨時不回傳，new_string 含破折號時只回傳本次寫入的行' {
+        [System.IO.File]::WriteAllText($mdPath, "作者原文${dash}保留`n改好的一行`n", $utf8NoBom)
+        $clean = @(Invoke-Check (New-Input 'Edit' $mdPath -NewString '改好的一行') 'post-edit-write-context')
+        Assert-True ($clean.Count -eq 0) ('new_string 乾淨不應回傳：' + ($clean -join ' / '))
+        $cleanLog = @(Invoke-Check (New-Input 'Edit' $mdPath -NewString '改好的一行'))
+        Assert-True ($cleanLog.Count -eq 1 -and $cleanLog[0] -ceq $writtenLine) ('debug log 不符：' + ($cleanLog -join ' / '))
+        $dirty = @(Invoke-Check (New-Input 'Edit' $mdPath -NewString "新的${dash}一行") 'post-edit-write-context')
+        Assert-True ($dirty.Count -eq 1) ('輸出行數不符：' + ($dirty -join ' / '))
+        $context = [string](($dirty[0] | ConvertFrom-Json).hookSpecificOutput.additionalContext)
+        Assert-True ($context.Contains("  written line 1: 新的${dash}一行") -and -not $context.Contains('作者原文')) ('內容不符：' + $context)
+    }
+
+    Test-Case 'C08 Edit 片段位於既有圍欄區塊內時不回傳，位於區塊外時回傳' {
+        $fence = '```'
+        $line = "新的${dash}一行"
+        [System.IO.File]::WriteAllText($mdPath, "# 標題`n`n${fence}text`n前`n${line}`n後`n${fence}`n", $utf8NoBom)
+        $inside = @(Invoke-Check (New-Input 'Edit' $mdPath -NewString $line) 'post-edit-write-context')
+        Assert-True ($inside.Count -eq 0) ('圍欄區塊內不應回傳：' + ($inside -join ' / '))
+        [System.IO.File]::WriteAllText($mdPath, "# 標題`n`n${fence}text`n前`n${fence}`n`n${line}`n", $utf8NoBom)
+        $outside = @(Invoke-Check (New-Input 'Edit' $mdPath -NewString $line) 'post-edit-write-context')
+        Assert-True ($outside.Count -eq 1) ('圍欄區塊外應回傳：' + ($outside -join ' / '))
+        $context = [string](($outside[0] | ConvertFrom-Json).hookSpecificOutput.additionalContext)
+        Assert-True ($context.Contains("  written line 1: $line")) ('內容不符：' + $context)
+    }
+
+    Test-Case 'C09 Edit 片段內含圍欄標記時，以檔案前綴為起始狀態判定' {
+        $fence = '```'
+        $piece = "結束`n${fence}`n正文${dash}破折號"
+        [System.IO.File]::WriteAllText($mdPath, "# 標題`n`n${fence}text`n前`n${piece}`n${fence}`n", $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Edit' $mdPath -NewString $piece) 'post-edit-write-context')
+        Assert-True ($lines.Count -eq 1) ('輸出行數不符：' + ($lines -join ' / '))
+        $context = [string](($lines[0] | ConvertFrom-Json).hookSpecificOutput.additionalContext)
+        Assert-True ($context.Contains("  written line 3: 正文${dash}破折號") -and -not $context.Contains('written line 1')) ('內容不符：' + $context)
+    }
+
+    Test-Case 'C07 取不到寫入文字（Write 缺 content）時不掃描破折號，仍有泛用提示' {
+        [System.IO.File]::WriteAllText($mdPath, "第一行${dash}轉折`n", $utf8NoBom)
+        $context = @(Invoke-Check (New-Input 'Write' $mdPath) 'post-edit-write-context')
+        Assert-True ($context.Count -eq 0) ('不應回傳：' + ($context -join ' / '))
+        $log = @(Invoke-Check (New-Input 'Write' $mdPath))
+        Assert-True ($log.Count -eq 1 -and $log[0] -ceq $writtenLine) ('debug log 不符：' + ($log -join ' / '))
     }
 }
 finally {

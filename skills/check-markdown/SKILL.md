@@ -104,7 +104,9 @@ policy.allow_implicit_invocation: true
 - ❌ `這個設計有風險——它假設輸入永遠合法。`
 - ✅ `這個設計有風險，它假設輸入永遠合法。`
 
-post-edit-write hook 會在寫檔後掃描 `.md` 檔的 `——`，但 PostToolUse 的純文字輸出不進入模型 context，寫檔後仍須自行檢查；程式碼區塊與反引號內的內容保留原樣，不套用此規則。
+程式碼區塊與反引號內的內容保留原樣，不套用此規則。
+
+Claude 端的 post-edit-write hook 在寫入 `.md` 後掃描本次寫入的文字（Write 的整份內容、Edit 的替換文字）中的 `——`，有發現時把逐行清單送進模型 context，收到時依本節修正這些行。hook 只涵蓋本節與 BOM，散文式冒號（6.6）與其餘規則，以及沒有這個 hook 的執行端，仍須自行檢查。
 
 ### 7. 平台特定注意事項
 

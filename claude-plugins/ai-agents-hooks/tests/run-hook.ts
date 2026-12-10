@@ -63,8 +63,14 @@ if (mode === 'host-guard') {
   const reminder = memoryWriteReminder(input)
   if (reminder !== undefined) emit({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reminder } })
 } else if (mode === 'post-edit-write') {
-  const { postEditWriteMessages } = await import('../hooks/core/post-edit-write')
-  await postEditWriteMessages(io, input)
+  // 診斷行（含泛用提示）經 io.log 輸出到 stdout，對應 debug log 的內容。
+  const { postEditWriteFindings } = await import('../hooks/core/post-edit-write')
+  await postEditWriteFindings(io, input)
+} else if (mode === 'post-edit-write-context') {
+  // 輸出送給模型的部分（破折號與 BOM 的警告）：有發現時為 hookSpecificOutput.additionalContext，沒有發現時無輸出。debug log 不輸出。
+  const { postEditWriteFindings } = await import('../hooks/core/post-edit-write')
+  const findings = await postEditWriteFindings({ ...io, log: () => undefined }, input)
+  if (findings.length > 0) emit({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: findings.join('\n') } })
 } else if (mode === 'mcp-call') {
   // 輸入為 { event, kind: 'completed' | 'failed', now? }；LOCALAPPDATA 取自本程序的環境變數（未設定時不寫入）。
   // 輸出為 { written: 寫入的完整路徑或 null }，檔案內容由測試自行讀取。

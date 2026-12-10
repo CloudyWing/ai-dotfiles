@@ -5,7 +5,7 @@ import { hostGuardDenyReason } from './core/host-guard'
 import { WATCHED_MCP_TOOL_PATTERN, writeMcpCallRecord } from './core/mcp-call-record'
 import type { McpCallKind } from './core/mcp-call-record'
 import { memoryWriteReminder } from './core/memory-write'
-import { postEditWriteMessages } from './core/post-edit-write'
+import { postEditWriteFindings } from './core/post-edit-write'
 
 const EDIT_TOOLS = /^(Edit|Write)$/
 const GIT_TIMEOUT_MS = 8000
@@ -39,8 +39,11 @@ async function docPath($: Engine, input: unknown): Promise<string | undefined> {
   return docPathReminder(ioOf($), input)
 }
 
-async function postEditWrite($: Engine, input: unknown): Promise<void> {
-  await postEditWriteMessages(ioOf($), input)
+// 確定違規的診斷（全形破折號與 BOM）合成一段文字送給模型；沒有時回傳 undefined。
+// 散文冒號的 REVIEW 候選與泛用提示只寫入 debug log，所有診斷行都寫入 debug log。
+async function postEditWrite($: Engine, input: unknown): Promise<string | undefined> {
+  const findings = await postEditWriteFindings(ioOf($), input)
+  return findings.length === 0 ? undefined : findings.join('\n')
 }
 
 // 受控 MCP 伺服器（Playwright、FlaUI.Mcp）的工具呼叫，每次寫一個紀錄檔到 %LOCALAPPDATA%\ai-agents\mcp-calls\<agent_id>\。
@@ -64,8 +67,8 @@ export const register: Register = on => {
   })
 
   on('classic.PostToolUse', { tool_name: EDIT_TOOLS }, async ($, e, next) => {
-    await postEditWrite($, e)
-    return next(e)
+    const findings = await postEditWrite($, e)
+    return withContext(await next(e), findings)
   })
 
   on('classic.PostToolUse', { tool_name: EDIT_TOOLS }, async ($, e, next) => {
