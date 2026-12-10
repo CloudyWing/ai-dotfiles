@@ -16,7 +16,7 @@ $docsDir = Join-Path $repoRoot "docs"
 $claudeAgentsDir = Join-Path $repoRoot "agents\claude"
 $codexAgentsDir = Join-Path $repoRoot "agents\codex"
 $skillsDir = Join-Path $repoRoot "skills"
-$personaAgents = @("Analyst", "Developer", "Editor", "Maintainer")
+$personaAgents = @("Analyst", "Editor", "Maintainer")
 
 function Get-FrontMatterValue {
     [CmdletBinding()]

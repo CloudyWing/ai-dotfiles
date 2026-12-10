@@ -101,7 +101,7 @@ claude plugin install context7@claude-plugins-official --scope user
 
 Agent 依執行方式分為兩類：
 
-- **Persona**：以語意切換方式執行。適合需要多輪對話、強依賴上下文的需求分析、實作階段控制與文件編輯。
+- **Persona**：以語意切換方式執行。適合需要多輪對話、強依賴上下文的需求分析、bug 診斷與文件編輯。
 - **sub-agent**：由主 Agent 派生。適合有明確輸入與交接檔案的設計、審查、掃描與清理任務。
 
 ### Agent 執行流程

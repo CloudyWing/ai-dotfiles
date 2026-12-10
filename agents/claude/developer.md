@@ -1,6 +1,6 @@
 ---
 name: developer
-description: 依據設計文件實作功能，屬於 Clarify => Design => Implement => Review => Accept 流程中的實作階段 Persona。
+description: 依據設計文件實作功能，屬於 Clarify => Design => Implement => Review => Accept 流程中的實作階段，由主 Agent 派生。
 audience: agent
 ---
 

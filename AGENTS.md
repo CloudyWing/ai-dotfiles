@@ -17,7 +17,7 @@
 
 ## 3. Persona 路由規則
 
-- `rules/claude/10-persona-routing.md` 的 Persona 路由表**只列 Persona**（Analyst / Developer / Editor / Maintainer），不列 skill。`Support Engineer` 是 `Maintainer` 派生的執行層 sub-agent，不在 Persona 表。
+- `rules/claude/10-persona-routing.md` 的 Persona 路由表**只列 Persona**（Analyst / Editor / Maintainer），不列 skill。`Developer` 與 `Support Engineer` 是派生的執行層 sub-agent，不在 Persona 表。
 - Skill 的觸發靠 SKILL.md 內 description 的 `Use when ...` 句子。新增 skill 時不需動 Persona 表。
 
 ## 4. Codex Agent 定義格式

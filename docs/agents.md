@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | `Analyst` | Persona / Claude | agent | 需求解構與釐清，透過對話將模糊需求轉化為可驗證標準。 |
 | `Architect` | sub-agent / Claude | agent | 以 SA/SD 視角將需求元素轉化為系統設計文件，含架構、技術選型與分階段實作計畫。 |
-| `developer` | Persona / Claude | agent | 依據設計文件實作功能，屬於 Clarify => Design => Implement => Review => Accept 流程中的實作階段 Persona。 |
+| `developer` | sub-agent / Claude | agent | 依據設計文件實作功能，屬於 Clarify => Design => Implement => Review => Accept 流程中的實作階段，由主 Agent 派生。 |
 | `Editor` | Persona / Claude | human | 文件編輯：與作者討論文件結構與內容，協助潤稿與重組敘事。寫作過程中的協作為主要用法。 |
 | `maintainer` | Persona / Claude | human | 維護工程師：判定進入類型，執行 bug 診斷與需求調整的範圍決定，產出 fix-plan 後交由 Support Engineer 實作並驗收。 |
 | `Prototyper` | sub-agent / Claude | human | 依需求摘要與專案樣式基準，按指定版本產出可在瀏覽器開啟的客戶版、開發版或精簡版 Demo 畫面。 |
