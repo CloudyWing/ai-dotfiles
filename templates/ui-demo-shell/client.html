@@ -6,7 +6,7 @@
   <title>UI Demo</title>
   <link rel="stylesheet" href="shell.css">
 </head>
-<body>
+<body data-edition="client">
   <div class="shell-root">
     <header class="shell-topbar">
       <div class="shell-heading">
@@ -16,11 +16,7 @@
       <div class="shell-tools">
         <button type="button" class="shell-btn" id="annotationToggle" aria-pressed="false">註解模式：關</button>
         <button type="button" class="shell-btn" id="resetDemo">重設畫面</button>
-        <div class="shell-viewport-group" role="group">
-          <button type="button" class="shell-btn shell-btn-active" data-width="1280">桌面 1280</button>
-          <button type="button" class="shell-btn" data-width="768">平板 768</button>
-          <button type="button" class="shell-btn" data-width="390">手機 390</button>
-        </div>
+        <div class="shell-viewport-group" id="viewportGroup" role="group"></div>
         <button type="button" class="shell-btn" id="panelToggle">收合說明</button>
       </div>
     </header>
@@ -44,17 +40,8 @@
           <p class="shell-panel-text" id="screenSummary"></p>
         </section>
         <section class="shell-panel-section">
-          <h2 class="shell-panel-heading">版面層級</h2>
-          <table class="shell-table">
-            <thead>
-              <tr><th>區塊</th><th>層級</th><th>理由</th></tr>
-            </thead>
-            <tbody id="layerRows"></tbody>
-          </table>
-        </section>
-        <section class="shell-panel-section">
-          <h2 class="shell-panel-heading">待你確認</h2>
-          <ul class="shell-annotation-list" id="pendingList"></ul>
+          <h2 class="shell-panel-heading">待確認業務問題</h2>
+          <ul class="shell-annotation-list" id="businessList"></ul>
         </section>
         <section class="shell-panel-section" id="annotationSection">
           <h2 class="shell-panel-heading">註解</h2>

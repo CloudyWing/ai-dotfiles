@@ -10,7 +10,13 @@
 
   var currentScreenIndex = 0;
   var annotationOn = false;
-  var frameWidth = 1280;
+  var frameWidth = null;
+
+  // 外框版本由入口檔 body 的 data-edition 決定：client 為客戶版，dev 為開發版。
+  // 缺少或未知值時以客戶版渲染，並於畫面清單下方提示。
+  var editionAttr = document.body.getAttribute('data-edition');
+  var editionKnown = editionAttr === 'client' || editionAttr === 'dev';
+  var edition = editionKnown ? editionAttr : 'client';
 
   var el = {
     title: document.getElementById('shellTitle'),
@@ -20,13 +26,18 @@
     overlay: document.getElementById('annotationOverlay'),
     summary: document.getElementById('screenSummary'),
     layerRows: document.getElementById('layerRows'),
+    businessList: document.getElementById('businessList'),
+    designPendingRows: document.getElementById('designPendingRows'),
+    substituteRows: document.getElementById('substituteRows'),
+    patternRows: document.getElementById('patternRows'),
+    techCheckList: document.getElementById('techCheckList'),
+    viewportGroup: document.getElementById('viewportGroup'),
     annotationSection: document.getElementById('annotationSection'),
     annotationList: document.getElementById('annotationList'),
     annotationToggle: document.getElementById('annotationToggle'),
     panel: document.getElementById('infoPanel'),
     panelToggle: document.getElementById('panelToggle'),
-    resetDemo: document.getElementById('resetDemo'),
-    pendingList: document.getElementById('pendingList')
+    resetDemo: document.getElementById('resetDemo')
   };
 
   function currentScreen() {
@@ -148,43 +159,117 @@
     renderPanel(screen);
   }
 
-  function renderPanel(screen) {
-    el.summary.textContent = screen.summary || '';
-    renderPendingItems(screen);
+  function toArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
 
-    clear(el.layerRows);
+  // 表格資料為空時輸出一列單一儲存格，colSpan 等於欄數
+  function renderTable(tbody, items, columnCount, emptyText, toCells) {
+    if (!tbody) {
+      return;
+    }
 
-    (screen.layers || []).forEach(function (layer) {
+    clear(tbody);
+
+    if (items.length === 0) {
+      var emptyRow = document.createElement('tr');
+      var emptyCell = document.createElement('td');
+      emptyCell.colSpan = columnCount;
+      emptyCell.textContent = emptyText;
+      emptyRow.appendChild(emptyCell);
+      tbody.appendChild(emptyRow);
+      return;
+    }
+
+    items.forEach(function (item) {
       var row = document.createElement('tr');
+      var source = item && typeof item === 'object' ? item : {};
 
-      [layer.block, layer.level, layer.reason].forEach(function (value) {
+      toCells(source).forEach(function (value) {
         var cell = document.createElement('td');
         cell.textContent = value || '';
         row.appendChild(cell);
       });
 
-      el.layerRows.appendChild(row);
+      tbody.appendChild(row);
     });
   }
 
-  // 外框只顯示需使用者決定的待確認項；替身、樣本路徑、契約來源、模式來源與固定資料留在 demo-data.js
-  function renderPendingItems(screen) {
-    clear(el.pendingList);
-    var interaction = screen.interaction || {};
-    var pending = Array.isArray(interaction.pendingItems) ? interaction.pendingItems : [];
-
-    if (pending.length === 0) {
-      var empty = document.createElement('li');
-      empty.textContent = '無';
-      el.pendingList.appendChild(empty);
+  // 清單資料為空時輸出一個 li，文字為「無」；項目不是字串時輸出格式提示，不顯示物件內容
+  function renderList(list, items) {
+    if (!list) {
       return;
     }
 
-    pending.forEach(function (text) {
+    clear(list);
+
+    if (items.length === 0) {
+      var empty = document.createElement('li');
+      empty.textContent = '無';
+      list.appendChild(empty);
+      return;
+    }
+
+    items.forEach(function (text) {
       var item = document.createElement('li');
-      item.textContent = text;
-      el.pendingList.appendChild(item);
+      item.textContent = typeof text === 'string' ? text : '（此項資料格式不正確，應為一句文字）';
+      list.appendChild(item);
     });
+  }
+
+  function renderBusinessQuestions(screen) {
+    renderList(el.businessList, toArray(screen.businessQuestions));
+  }
+
+  function renderLayers(screen) {
+    renderTable(el.layerRows, toArray(screen.layers), 3, '無', function (layer) {
+      return [layer.block, layer.level, layer.reason];
+    });
+  }
+
+  function renderDesignPending(screen) {
+    renderTable(el.designPendingRows, toArray(screen.designPending), 2, '無', function (item) {
+      var candidates = toArray(item.candidates);
+
+      return [item.text, candidates.length === 0 ? '無候選值' : candidates.join('、')];
+    });
+  }
+
+  function renderSubstitutes(screen) {
+    renderTable(el.substituteRows, toArray(screen.substitutes), 3, '無替身', function (substitute) {
+      return [substitute.component, substitute.differences, substitute.contractSource];
+    });
+  }
+
+  function renderPatternSources(screen) {
+    var interaction = screen.interaction || {};
+
+    renderTable(el.patternRows, toArray(interaction.patternSources), 2, '無', function (pattern) {
+      return [pattern.operation, pattern.source];
+    });
+  }
+
+  function renderTechChecks(screen) {
+    renderList(el.techCheckList, toArray(screen.techChecks));
+  }
+
+  // 兩版皆顯示畫面用途與待確認業務問題；其餘區塊只在開發版渲染
+  function renderPanel(screen) {
+    if (el.summary) {
+      el.summary.textContent = screen.summary || '';
+    }
+
+    renderBusinessQuestions(screen);
+
+    if (edition !== 'dev') {
+      return;
+    }
+
+    renderLayers(screen);
+    renderDesignPending(screen);
+    renderTechChecks(screen);
+    renderSubstitutes(screen);
+    renderPatternSources(screen);
   }
 
   // 2. 註解模式：關閉時直接移除疊層 DOM 節點，不使用隱藏樣式
@@ -248,18 +333,81 @@
     el.frameWrap.style.width = width + 'px';
   }
 
-  function bindViewportButtons() {
-    var buttons = document.querySelectorAll('[data-width]');
+  function addNavMessage(text) {
+    var message = document.createElement('p');
+    message.className = 'shell-empty';
+    message.textContent = text;
+    el.screenList.parentNode.appendChild(message);
+  }
 
-    Array.prototype.forEach.call(buttons, function (button) {
-      button.addEventListener('click', function () {
-        Array.prototype.forEach.call(buttons, function (other) {
-          other.classList.remove('shell-btn-active');
-        });
-        button.classList.add('shell-btn-active');
-        applyFrameWidth(parseInt(button.getAttribute('data-width'), 10));
-      });
+  function isValidDevice(device) {
+    return !!device && typeof device === 'object' && hasText(device.label) &&
+      typeof device.width === 'number' && isFinite(device.width) &&
+      Math.floor(device.width) === device.width && device.width > 0;
+  }
+
+  function removeViewportGroup() {
+    if (el.viewportGroup && el.viewportGroup.parentNode) {
+      el.viewportGroup.parentNode.removeChild(el.viewportGroup);
+    }
+
+    el.viewportGroup = null;
+  }
+
+  // 寬度按鈕由 demo-data.js 的 devices 決定：2 項以上建立按鈕，1 項只套用寬度，0 項不設固定寬度
+  function buildViewportButtons() {
+    var valid = [];
+    var invalidNumbers = [];
+
+    toArray(data.devices).forEach(function (device, index) {
+      if (isValidDevice(device)) {
+        valid.push(device);
+      } else {
+        invalidNumbers.push(index + 1);
+      }
     });
+
+    var group = el.viewportGroup;
+
+    if (valid.length >= 2 && group) {
+      clear(group);
+
+      valid.forEach(function (device, index) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'shell-btn';
+        button.setAttribute('data-width', String(device.width));
+        button.textContent = device.label + ' ' + device.width;
+
+        if (index === 0) {
+          button.classList.add('shell-btn-active');
+        }
+
+        button.addEventListener('click', function () {
+          Array.prototype.forEach.call(group.children, function (other) {
+            other.classList.remove('shell-btn-active');
+          });
+          button.classList.add('shell-btn-active');
+          applyFrameWidth(device.width);
+        });
+
+        group.appendChild(button);
+      });
+
+      applyFrameWidth(valid[0].width);
+    } else if (valid.length >= 1) {
+      removeViewportGroup();
+      applyFrameWidth(valid[0].width);
+    } else {
+      removeViewportGroup();
+      frameWidth = null;
+      el.frameWrap.style.width = '';
+      addNavMessage('尚未於 demo-data.js 登記支援裝置。');
+    }
+
+    if (invalidNumbers.length > 0) {
+      addNavMessage('支援裝置資料不完整，已略過第 ' + invalidNumbers.join('、') + ' 筆。');
+    }
   }
 
   // 4. 說明面板收合：收合後畫面容器佔滿可用寬度
@@ -272,8 +420,12 @@
     el.title.textContent = data.title || 'UI Demo';
 
     buildScreenList();
-    bindViewportButtons();
-    applyFrameWidth(frameWidth);
+
+    if (!editionKnown) {
+      addNavMessage('外框版本未設定，只顯示客戶版內容。');
+    }
+
+    buildViewportButtons();
 
     el.annotationToggle.addEventListener('click', toggleAnnotation);
     el.panelToggle.addEventListener('click', togglePanel);

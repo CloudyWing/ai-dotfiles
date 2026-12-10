@@ -141,7 +141,7 @@ flowchart TD
 
 流程分為四條路徑。
 
-- **功能線**：Analyst 確認需求後，依 Workflow 深度推進。`full` 先由 Architect 設計再實作，`light` 不經設計直接實作。實作由主 Agent 派出，第一次審查由 Opus 深審，修正後的審查由 Sonnet 輕審，最後由 Analyst 確認交付結果符合需求。需要先看畫面時，先由 Prototyper 產出 Demo。
+- **功能線**：Analyst 確認需求後，依 Workflow 深度推進。`full` 先由 Architect 設計再實作，`light` 不經設計直接實作。實作由主 Agent 派出，第一次審查由 Opus 深審，修正後的審查由 Sonnet 輕審，最後由 Analyst 確認交付結果符合需求。需要先看畫面時，先由 Prototyper 產出 Demo；產出前 Analyst 會詢問要產出客戶版、開發版或精簡版（可複選），以及產品支援的裝置寬度，Demo 只顯示這些寬度的切換。客戶版給需求訪談時對客戶展示，開發版給系統設計師確認版面與技術細節，精簡版只含畫面，供 Architect 設計時參考。
 - **bug 線**：Maintainer 診斷後派生 Support Engineer 修正並驗收。
 - **技術債清理**：由 Refactorer 處理，每批修改後執行測試。
 - **架構改善**：`architecture-improvement` skill 由人員觸發，先產出候選報告，確認範圍後才進入設計。

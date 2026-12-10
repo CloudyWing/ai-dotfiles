@@ -19,7 +19,21 @@ policy.allow_implicit_invocation: true
    - 有效深度為 `light` 時（「版面規劃」依升級判定一律為 `full`，因此只會是「無畫面」），不派生 `Architect`、不做影響範圍盤點，改依「light 路徑」推進。
    - 有效深度為 `full` 時，需求涉及既有程式碼，且需求摘要未以絕對路徑列舉影響範圍時，先依 `executor-selection` skill 以 `-Type survey` 派生取證者取得影響範圍盤點報告，收下後才派生 `Architect`。需求改變使用者可見的行為、命令、檔名或術語，而需求摘要未列舉使用者文件時，即使影響範圍已列舉，也派生取證者補做使用者文件盤點；盤點報告含「使用者文件引用」節，以本次改動的術語、檔名、命令與被取代的舊名稱為搜尋詞，列出使用者文件中的命中位置。
    - 以 `-Type design` 呼叫選派入口並以輸出的 `dispatchLine` 為本輪判定行，再以 Agent 工具派生 `Architect`（`subagent_type` 為 `Architect`，`model` 取自輸出的 `executor.model`），prompt 帶入 `LineContext`、需求摘要的絕對路徑，以及盤點報告的絕對路徑（若有；未提供時 `Architect` 以需求摘要已列舉的檔案清單為盤點對象）。需求不涉及既有程式碼（全新檔案）時，盤點報告與檔案清單皆可缺。「版面規劃」傳入的需求摘要須含區塊清單與初步層級判斷。等待 `Architect` 產出 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/design.md` 後進入「Design 與 Demo 驗收」。
-4. 「先做 Demo」：先以 `-Type design -Tags uiux` 呼叫選派入口。選出 Claude 執行者時以 Agent 工具派生 `Prototyper`（`subagent_type` 為 `Prototyper`，`model` 取自輸出的 `executor.model`）；選出外部執行者時依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」），`role_file` 填 `Prototyper` 規則檔，`dispatch_slug` 取 Demo 名稱（Demo 寫入 `ui-demo/<dispatch_slug>/`）。兩者都傳入需求摘要、畫面清單與 Demo 強度（完整版或精簡版），Demo 產出後進入「Design 與 Demo 驗收」。驗收通過並將訪談結果回填需求摘要後，再依第 3 點派生 `Architect`。
+4. 「先做 Demo」：先以 `-Type design -Tags uiux` 呼叫選派入口。選出 Claude 執行者時以 Agent 工具派生 `Prototyper`（`subagent_type` 為 `Prototyper`，`model` 取自輸出的 `executor.model`）；選出外部執行者時依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」），`role_file` 填 `Prototyper` 規則檔，`dispatch_slug` 取 Demo 名稱（Demo 寫入 `ui-demo/<dispatch_slug>/`）。兩者都傳入需求摘要、畫面清單、版本、支援裝置、用途，以及 app-name、baseline-path、sample-path、confirmed-choices，版本與支援裝置取自需求摘要 `## Demo 版本` 節，Demo 產出後進入「Design 與 Demo 驗收」。
+   - 外部執行者的派遣檔不新增 JSON 鍵，在 `## 任務` 開頭寫入下列六行，其後設 `### 需求摘要` 子節，貼入同線 `requirement-summary.md` 全文並把標題層級下移兩級。外部執行者讀不到其他專案的 `handoff/`，需求摘要因此以全文傳遞。
+
+     ```markdown
+     - 版本：<客戶版、開發版、精簡版的子集，以「、」分隔>
+     - 支援裝置：<名稱 寬度，以「、」分隔>
+     - 用途：<內部候選版、客戶展示版或實作基準版>
+     - 畫面清單：<畫面名稱，以「、」分隔>
+     - 基準：app-name=<值>；baseline-path=<絕對路徑>；sample-path=<絕對路徑>；confirmed-choices=<逐筆或「無」>
+     - 需求摘要：見本節 `### 需求摘要` 子節
+     ```
+
+   - 客戶版與開發版寫入同一目錄 `ui-demo/<demo-name>/`。精簡版與外框版本同時請求時，精簡版另寫一份派遣檔，`dispatch_slug` 為 `<demo-name>-lite`。已產出的目錄之後要追加版本時，以 `<demo-name>-r<n>`（n 自 2 起）重新產出全部請求版本，不覆寫既有目錄。
+   - 外部執行者單次最多寫入 20 檔。外框版本的固定檔為 5 檔（單一入口）或 6 檔（兩入口），畫面檔上限分別為 15 與 14；派工前計算，超過時把畫面清單拆成多個 Demo 名稱，各自含全部請求的外框版本。
+   - 驗收通過並將訪談結果回填需求摘要後，再依第 3 點派生 `Architect`。
 
 ## Design 與 Demo 驗收
 
@@ -36,7 +50,7 @@ policy.allow_implicit_invocation: true
 | 循環 | `Critical` 或等級相當 | `Major` 或等級相當 | `Minor` 或等級相當 |
 | --- | --- | --- | --- |
 | Design | 需求項目、已確定實作約束或必要垂直路徑遺失 | 設計路徑矛盾、必要章節或正負向驗證缺漏 | 路徑、計數、標籤或格式可機械修正，且不改變行為 |
-| Demo | 需求涵蓋的畫面或主要互動遺失、真實寫入或外部副作用 | 主要互動、版面層級或基準對應錯誤、誤刪產品提示、畫面含設計註記、主要替身無樣本依據、清單缺失或未揭露、外框含驗收用欄位、自增區塊或技術待辦、能力超範圍、註解或重設錯誤、流程與來源相反、錯用 app 或未確認正式流程 | 單一可定位路徑或來源標籤筆誤、已揭露但一欄格式缺漏、註解混入模擬限制或待確認項句式不合、說明表欄位或文案標點缺漏，且不改變畫面行為 |
+| Demo | 需求涵蓋的畫面或主要互動遺失、真實寫入或外部副作用 | 主要互動、版面層級或基準對應錯誤、誤刪產品提示、畫面含設計註記、主要替身無樣本依據、清單缺失或未揭露、客戶版外框含開發版專屬項目、開發版外框缺必列項目或顯示樣本路徑與固定資料、兩版畫面不同源、寬度切換與支援裝置不符、能力超範圍、註解或重設錯誤、流程與來源相反、錯用 app 或未確認正式流程 | 單一可定位路徑或來源標籤筆誤、已揭露但一欄格式缺漏、註解混入模擬限制或待確認項句式不合、說明表欄位或文案標點缺漏，且不改變畫面行為 |
 
 ### Design 驗收檢查清單
 
@@ -62,7 +76,7 @@ Design 驗收向使用者呈現下列內容，`design.md` 是給 Developer 的 A
 4. `Architect` 標注為「建議建立 ADR」的選型項目（若有），連同每項的被捨棄選項、維護者可能做出的違反修改與當時的來源，以及建檔須經使用者同意的說明，讓使用者看了就能直接回覆要不要建。
 5. 下一步：Design 驗收通過後，主 Agent 依 `rules/claude/30-dispatch.md`「Workflow Phase 的實作分流」派生 `Developer`，不需手動切換 Persona；未通過時不派生。
 
-Demo 驗收向使用者呈現 Demo 目錄路徑與開啟方式、版面決策說明表、驗收結果與循環輪數，以及需使用者拍板的項目。Demo 確認後，將訪談結果回填需求摘要，再依「需求確認後的分派」第 3 點派生 `Architect`。
+Demo 驗收向使用者呈現 Demo 目錄路徑、各版本入口檔路徑與開啟方式、版面決策說明表、驗收結果與循環輪數，以及需使用者拍板的項目。Demo 確認後，將訪談結果回填需求摘要，再依「需求確認後的分派」第 3 點派生 `Architect`。
 
 ## 自動推進鏈
 

@@ -27,7 +27,7 @@
 | --- | --- | --- |
 | `review` | 同 Codex 審查 | prompt 要求先以讀檔工具讀完 `~\.ai-agents\instructions.md`；入口在啟動前寫出 `worktree-inventory.md`；成功後檢查報告的 Finding manifest，結果在 `review_report_check` |
 | `factcheck` | 同 Codex 事實校閱 | prompt 要求先讀完 `instructions.md`；agy 以內建的網路搜尋查證，不做 manifest 檢查 |
-| `design` | 派遣檔本身；自訂，例如 `demo-summary.md` | 以 `--json-schema` 取得 `files`（相對 Demo 根目錄的 `path` 與 `content`）與 `summary`。入口驗證路徑與大小（副檔名限 `.html`、`.css`、`.js`、`.json`、`.svg`、`.md`，最多 20 檔、合計 2 MiB）後寫入 `<work-root>/.local/ai-sessions/ui-demo/<dispatch_slug>/`，目錄已存在時先備份到 `backups/`，`summary` 存成報告檔 |
+| `design` | 派遣檔本身；自訂，例如 `demo-summary.md` | 以 `--json-schema` 取得 `files`（相對 Demo 根目錄的 `path` 與 `content`）與 `summary`。入口驗證路徑與大小（副檔名限 `.html`、`.css`、`.js`、`.json`、`.svg`、`.md`，最多 20 檔、合計 2 MiB）後寫入 `<work-root>/.local/ai-sessions/ui-demo/<dispatch_slug>/`，目錄已存在時先備份到 `backups/`，`summary` 存成報告檔。`## 任務` 開頭的固定行依 `workflow-orchestration` skill「需求確認後的分派」第 4 點 |
 | `generate` | 派遣檔本身；自訂，例如 `generate-report.md` | agy 以影像子代理產生影像，存在 agy 對話目錄；入口成功後把檔頭與副檔名相符的影像複製到輸出目錄的 `images`，沒有影像時 `failure_reason` 為 `image-missing` |
 | `test` | 派遣檔本身；自訂，例如 `test-report.md` | cwd 為輸出目錄下的 `workspace`。入口依登錄表 `agy-test` 的 `mcpServers` 寫出 `workspace\.agents\mcp_config.json`，伺服器名稱為 `aia-<登錄表名稱>`；`flaui-mcp` 的指令以唯讀方式取自主 checkout `.local\machine.json` 的 `mcp_commands.flaui-mcp`（由 `scripts\Register-McpServer.ps1 -FlaUI` 寫入），取不到時不啟用該伺服器並記在 `attempt.mcp_servers_unavailable`。網頁截圖與快照落在輸出目錄的 `playwright`，桌面截圖由入口依步驟編號從 agy 對話目錄收集到 `screenshots`。MCP 呼叫統計在 `attempt.mcp_tool_calls`，欄位同 Codex 測試取證 |
 

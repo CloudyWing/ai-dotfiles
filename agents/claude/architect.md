@@ -37,7 +37,7 @@ audience: agent
 - 狀態管理策略（如適用）
 - 版面資訊層級（涉及畫面變更時必填）
 
-版面資訊層級的區塊表格、P0 至 P2 判定依據與理由欄寫法依 `uiux` skill「版面資訊層級決策」與「版面決策說明」。視覺數值不寫入 `design.md`，改引用呼叫端傳入且與 app-name 相符的實際 baseline-path 及確認來源。本輪已有 Demo 時，引用 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/` 並以 Demo 為版面依據，本章節僅記錄層級歸類與差異說明。
+版面資訊層級的區塊表格、P0 至 P2 判定依據與理由欄寫法依 `uiux` skill「版面資訊層級決策」與「版面決策說明」。視覺數值不寫入 `design.md`，改引用呼叫端傳入且與 app-name 相符的實際 baseline-path 及確認來源。本輪已有 Demo 時，引用 Demo 目錄作為版面依據，本章節僅記錄層級歸類與差異說明。有精簡版時以精簡版為依據；只有外框版本（客戶版、開發版）時以 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/` 的 `screens/` 與 `demo-data.js` 的 `layers` 為依據，與版本無關；精簡版與外框版本並存且層級不一致時，在差異說明逐項列出。
 
 ### 空白情境明文表態
 

@@ -4,55 +4,74 @@
 
 ## 使用步驟
 
-以下步驟適用完整版。精簡版只執行步驟 1、3、4 並產出 `screens/` 目錄，其餘依下節「完整版與精簡版」處理。
+以下步驟適用外框版本（客戶版、開發版）。精簡版只執行步驟 1、3、4 並產出 `screens/` 目錄，其餘依下節「版本」處理。
 
-1. 依 `skills/uiux/SKILL.md`「基準輸入與確認狀態」核對呼叫端選定的 app-name、baseline-path、sample-path、用途及 confirmed-choices。錯配時停止並指出缺件位置；缺基準交回協調者依 `uiux-baseline`「協調者基準準備」處理。
-2. 將本目錄整份複製到 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/`。`<demo-name>` 取自需求主題，使用 kebab-case。
+1. 依 `skills/uiux/SKILL.md`「基準輸入與確認狀態」核對呼叫端選定的 app-name、baseline-path、sample-path、用途及 confirmed-choices，並確認呼叫端提供版本與支援裝置。錯配或缺漏時停止並指出缺件位置；缺基準交回協調者依 `uiux-baseline`「協調者基準準備」處理。
+2. 將本目錄複製到 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/`，不複製 `README.md` 與 `screens/_screen-template.html`，並刪除未請求版本的入口檔（`client.html` 或 `dev.html`）。`<demo-name>` 取自需求主題，使用 kebab-case。
 3. 依指定 baseline-path 的「已統一慣例」及 confirmed-choices 填入 `screens/screen.css` 的 token 值；候選與正式採用依 `uiux` 的同一程序。
-4. 以 `screens/_screen-template.html` 為起點，逐一產出畫面檔，檔名對應 `demo-data.js` 的 `id`。
-5. 於 `demo-data.js` 登記畫面清單、版面層級、註解及下方「替身與有限互動」的宣告資料；依該章初始化畫面固定資料。
-6. 以瀏覽器開啟 `index.html` 確認。無須架站，雙擊即可。
+4. 以本範本目錄（`~/.ai-agents/templates/ui-demo-shell/`）的 `screens/_screen-template.html` 為起點，逐一產出畫面檔，檔名對應 `demo-data.js` 的 `id`。
+5. 於 `demo-data.js` 登記支援裝置（`devices`）、畫面清單（以實際畫面取代範本的示範項目）、版面層級、註解及下方「替身與有限互動」的宣告資料；依該章初始化畫面固定資料。
+6. 以瀏覽器開啟請求版本的入口檔（`client.html`、`dev.html`）確認。無須架站，雙擊即可。
 
-## 完整版與精簡版
+## 版本
 
-| 強度 | 用途 | 保留的檔案 |
+| 版本 | 讀者 | 保留的檔案 |
 | --- | --- | --- |
-| 完整版 | 溝通媒介（需求訪談、提案、對客戶） | 全部 |
-| 精簡版 | 版面契約（無訪談但版面複雜） | 僅 `screens/` 目錄 |
+| 客戶版 | 客戶（需求訪談時由使用者在旁操作說明） | `client.html`、`shell.css`、`shell.js`、`demo-data.js`、`screens/` |
+| 開發版 | 系統設計師 | `dev.html`、`shell.css`、`shell.js`、`demo-data.js`、`screens/` |
+| 精簡版 | `Architect` | 僅 `screens/` 目錄 |
 
-精簡版不複製 shell，層級說明改寫入 `design.md` 的版面資訊層級章節。
+- 客戶版與開發版合稱外框版本。兩者同時請求時寫入同一目錄，共用同一份 `screens/` 與 `demo-data.js`，兩版共同畫面因此一致。
+- 精簡版不複製外框，層級說明改寫入 `design.md` 的版面資訊層級章節。精簡版與外框版本同時請求時，精簡版另放 `ui-demo/<demo-name>-lite/`。
+- 請求的版本含客戶版時，畫面層只使用已確認值；未確認的候選值只以文字列在 `designPending`，由開發版顯示。
 
 ## 產品文案與設計註記分離
 
 畫面層保留真實產品文案，例如日期格式提示、必填錯誤、空資料引導與業務備註欄位；設計理由、開發註記、模擬限制與待確認項只放外框或交接資料。畫面層須可單獨開啟並呈現成品外觀。
 
-完整版將設計註記放入外框說明面板與可關閉的座標註解；精簡版放入交接資料。進入操作時關閉座標註解，關閉時移除疊層與註解清單 DOM；開啟註解時 iframe 唯讀。
+外框版本將設計註記放入外框說明面板與可關閉的座標註解；精簡版放入交接資料。進入操作時關閉座標註解，關閉時移除疊層與註解清單 DOM；開啟註解時 iframe 唯讀。
 
 ### 外框說明面板內容
 
-外框的讀者是需求訪談對象。說明面板固定四區：畫面用途、版面層級、待你確認、註解，不自行增設區塊。其餘資料屬驗收與交接用途，只放 `demo-data.js` 與 Prototyper 回報，外框一律不顯示。
+說明面板的區塊依版本固定如下，不自行增設區塊。客戶版入口檔不含開發版專屬區塊的 DOM。
+
+| 區塊 | 資料來源 | 客戶版 | 開發版 |
+| --- | --- | --- | --- |
+| 畫面用途 | `summary` | 顯示 | 顯示 |
+| 版面層級 | `layers` | 不含 | 顯示 |
+| 待確認業務問題 | `businessQuestions` | 顯示 | 顯示 |
+| 設計待決定事項 | `designPending` | 不含 | 顯示 |
+| 技術驗證待辦 | `techChecks` | 不含 | 顯示 |
+| 替身與真實元件 | `substitutes` 的 component、differences、contractSource | 不含 | 顯示 |
+| 操作依據 | `interaction.patternSources` | 不含 | 顯示 |
+| 註解 | `annotations` | 顯示 | 顯示 |
+
+開發版面板依上表由上而下排列，畫面用途之後依序為版面層級、待確認業務問題、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據、註解。
 
 | 內容 | 去處 |
 | --- | --- |
-| 替身、樣本路徑、契約來源、模式來源、固定資料、允許操作 | `demo-data.js` 與 Prototyper 回報 |
+| 樣本路徑、固定資料、允許操作 | `demo-data.js` 與 Prototyper 回報，兩版外框皆不顯示 |
 | 模擬限制（固定資料、不連線、不寫入） | 頁首固定一句，不逐條寫成註解 |
 | 色彩與樣式來源 | 視覺數值對照，只放 Prototyper 回報 |
-| 需使用者決定的事項 | 外框「待你確認」 |
+| 寬度切換按鈕 | 依 `devices` 產生；只登記一種寬度時不顯示切換 |
 
-註解只寫該區塊的業務規則或使用者會看到的行為。
+- `businessQuestions` 每筆以一句話寫出要客戶決定的業務事項與影響的畫面行為，不含技術或版面用語。
+- `designPending` 寫版面、元件或視覺的待決定事項，`candidates` 列未確認的候選值。
+- `techChecks` 寫需技術驗證才能確認的事項。
+- 註解只寫該區塊的業務規則或使用者會看到的行為。
 
 ## 替身與有限互動
 
 先以呼叫端的 sample-path 與 baseline-path 對照元件，替身外觀取自樣本頁，操作方式與能力依元件契約。樣本無 JS 而無法重現的外觀列入差異及待確認，正式交付前由協調者釐清，不宣稱已相符。
 
-1. 逐畫面填 substitutes。每筆 component、samplePath、contractSource、differences 皆為非空字串，分別記錄替身名稱、絕對樣本路徑、指定基準的契約定位及真實元件差異。無替身填空陣列，並在 Prototyper 回報與精簡版交接資料明記「無替身」。替身清單不顯示於外框。
-2. 填 interaction.allowedOperations，僅宣告切頁、頁籤、展開、彈窗、驗證回饋五種操作的子集。每項須有基準記錄或使用者確認來源，記於 patternSources 的 operation 與 source。未記錄的能力或流程若需使用者決定，填入 pendingItems 並交回協調者，停止該正式流程，不自行設計。pendingItems 每筆以一句話寫出要決定什麼，以及影響哪個畫面行為，並顯示於外框「待你確認」，不封鎖已確認操作。需技術驗證才能確認的事項只列入 Prototyper 回報的待確認項。
-3. 填 interaction.fixedData，使用已確認的離線固定假資料物件，以本機原生 JS 模擬必要操作；範本預設為空物件，不虛構日曆、業務紀錄或能力。allowedOperations、patternSources、pendingItems 預設空陣列。allowedOperations 為空時畫面僅供檢視，重設仍可用。
-4. 完整版外框只呈現「待你確認」，替身清單、差異、固定資料、允許操作與模式來源依「外框說明面板內容」留在 `demo-data.js` 與回報。精簡版僅產 screens，將同一份宣告與限制放入協調者交接資料；版面層級另交 Architect，維持產品畫面與設計註記分離。
+1. 逐畫面填 substitutes。每筆 component、samplePath、contractSource、differences 皆為非空字串，分別記錄被替代的真實元件名稱（基準元件名稱）、絕對樣本路徑、指定基準的契約定位及真實元件差異。無替身填空陣列，並在 Prototyper 回報與精簡版交接資料明記「無替身」。開發版外框顯示 component、differences、contractSource，samplePath 不顯示。
+2. 填 interaction.allowedOperations，僅宣告切頁、頁籤、展開、彈窗、驗證回饋五種操作的子集。每項須有基準記錄或使用者確認來源，記於 patternSources 的 operation 與 source。未記錄的能力或流程若需使用者決定，涉及業務行為（流程是否存在、步驟順序、欄位與業務規則）者填入 businessQuestions，涉及呈現方式（版面、元件、視覺值）者填入 designPending，並交回協調者，停止該正式流程，不自行設計；兩者只顯示，不封鎖已確認操作。需技術驗證才能確認的事項填入 techChecks。
+3. 填 interaction.fixedData，使用已確認的離線固定假資料物件，以本機原生 JS 模擬必要操作；範本預設為空物件，不虛構日曆、業務紀錄或能力。allowedOperations、patternSources、businessQuestions、designPending、techChecks 預設空陣列。allowedOperations 為空時畫面僅供檢視，重設仍可用。
+4. 外框版本依「外框說明面板內容」呈現各版區塊，固定資料與允許操作留在 `demo-data.js` 與回報。精簡版僅產 screens，將同一份宣告與限制放入協調者交接資料；版面層級另交 Architect，維持產品畫面與設計註記分離。
 
 ### 固定資料初始化與重設
 
-完整版每個畫面以本機 script 載入同一份 ../demo-data.js，在 body 的 data-screen-id 填自身 screen.id，取得 interaction.fixedData 後複製為可變操作狀態，保留固定物件原值。以下腳本內嵌在畫面底部；畫面的呈現及已確認事件處理使用 demoState，不新增獨立腳本檔。
+外框版本每個畫面以本機 script 載入同一份 ../demo-data.js，在 body 的 data-screen-id 填自身 screen.id，取得 interaction.fixedData 後複製為可變操作狀態，保留固定物件原值。以下腳本內嵌在畫面底部；畫面的呈現及已確認事件處理使用 demoState，不新增獨立腳本檔。
 
 ~~~html
 <script src="../demo-data.js"></script>
@@ -73,7 +92,7 @@
 
 精簡版把同一份已確認固定資料內嵌於畫面腳本，複製為操作狀態；提交同樣以 type=button 或 preventDefault 阻擋原生表單網路送出。兩種形式均不使用 fetch、XHR、WebSocket、外部導航、真實寫入或 localStorage。
 
-完整版使用外框 resetDemo 重設入口，先關閉座標註解，再重載目前本機畫面，保留選取索引；畫面重新複製固定資料並還原初始狀態。精簡版以重載本機頁面為重設入口，交接資料記錄開啟方式。外框只呈現宣告，不讀取 iframe DOM 或內頁狀態，不增加訊息橋接。
+外框版本使用外框 resetDemo 重設入口，先關閉座標註解，再重載目前本機畫面，保留選取索引；畫面重新複製固定資料並還原初始狀態。精簡版以重載本機頁面為重設入口，交接資料記錄開啟方式。外框只呈現宣告，不讀取 iframe DOM 或內頁狀態，不增加訊息橋接。
 
 ## 技術限制
 
@@ -88,12 +107,13 @@
 
 ```plaintext
 ui-demo-shell/
-├── index.html          # shell 外框：畫面清單、畫面容器、說明面板、工具列
+├── client.html         # 客戶版外框入口：畫面清單、畫面容器、說明面板、工具列
+├── dev.html            # 開發版外框入口：依系統設計師關注點列出的說明面板區塊
 ├── shell.css           # 外框樣式，選擇器一律 .shell- 前綴
-├── shell.js            # 畫面切換、註解疊層、viewport 切換、面板收合
-├── demo-data.js        # 畫面清單、層級說明與註解資料
-├── README.md           # 本文件
+├── shell.js            # 依入口檔版本渲染面板、畫面切換、註解疊層、寬度切換、面板收合
+├── demo-data.js        # 支援裝置、畫面清單、層級說明、待確認項與註解資料
+├── README.md           # 本文件，複製時不帶
 └── screens/
-    ├── _screen-template.html   # 純畫面層骨架
+    ├── _screen-template.html   # 純畫面層骨架，複製時不帶
     └── screen.css              # 畫面層共用樣式與 token
 ```

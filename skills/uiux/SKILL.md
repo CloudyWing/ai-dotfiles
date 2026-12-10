@@ -22,7 +22,7 @@ policy.allow_implicit_invocation: true
 
 ## 基準輸入與確認狀態
 
-內部候選版可展示待選方案；客戶展示版與實作基準版只使用已確認值；確認狀態由協調者管理。展示用途與完整版／精簡版為獨立選擇。
+內部候選版可展示待選方案；客戶展示版與實作基準版只使用已確認值；確認狀態由協調者管理。展示用途與版本（客戶版、開發版、精簡版）為獨立選擇。請求的版本含客戶版時，用途為客戶展示版，畫面層只使用已確認值；未確認的候選值只以文字列在開發版 `designPending` 的 `candidates`，不呈現在畫面上。
 
 1. 取得呼叫端選定的 `app-name`、`baseline-path`、`sample-path`、用途及 `confirmed-choices`。單一與多 app 都需交付實際絕對路徑。`confirmed-choices` 每筆包含用途類、選定值、使用者確認來源；無待決策採用時填空清單。
 2. 實讀指定基準，核對「掃描範圍」的 app-name 與 app 來源根是否符合本輪目標。`baseline-path` 須位於同一 `work-root` 的 `style-baselines` 目錄；多 app 檔名為 `ui-style-baseline.<app-name>.md`，單一 app 可沿用固定檔名。`sample-path` 須與「引用方式」記錄的樣本頁相同，並可讀取。缺欄、檔案不可讀或 app 錯配時停止並指出具體欄位與絕對缺件位置，交回協調者依 `uiux-baseline`「協調者基準準備」處理；只消費指定 app，不自行拼接路徑或換用其他基準。
@@ -200,7 +200,10 @@ policy.allow_implicit_invocation: true
 | 版面決策說明表存在 | 表格具備三層歸類，且理由欄以業務行為陳述而非視覺詞彙 |
 | 畫面覆蓋完整 | 需求摘要涵蓋的畫面皆已產出，無遺漏 |
 | 替身外觀有對應樣本頁 | 每個 samplePath 可讀且與 baseline-path 指定 app 相同；對照樣本與 Demo 的標記／CSS 及可見外觀。靜態無法重現者保留限制，不宣稱通過。主要元件無依據或對應錯誤為 Major；單一可定位路徑筆誤為 Minor |
-| 替身清單存在 | 完整版 `demo-data.js` 的 substitutes 或精簡版交接資料，加上 Prototyper 回報，列每個替身名稱、來源與真實差異；無替身在回報明記「無替身」。清單缺失或替身未揭露為 Major；已揭露但一欄格式缺漏為 Minor |
-| 外框內容限於四區 | 外框說明面板只有畫面用途、版面層級、待你確認、註解四區，不顯示 samplePath、contractSource、模式來源、固定資料 JSON 或自增區塊（如色彩來源）；每筆待確認項為一句話，寫出要決定什麼與影響的畫面行為，技術驗證待辦未混入；註解只寫業務規則或使用者可見行為，不含模擬限制。外框含驗收用欄位、自增區塊或技術待辦為 Major；註解混入模擬限制或待確認項句式不合為 Minor |
-| 互動未超出宣告範圍 | 實讀畫面事件路徑與 allowedOperations、fixedData、patternSources，核對無真實寫入／外部呼叫、重設回固定起點；註解開啟時 iframe 唯讀且疊層顯示，關閉時移除疊層與清單 DOM 並恢復操作；pendingItems 只顯示，不封鎖已確認操作。真實寫入、外部副作用或主要互動遺失為 Critical；能力超範圍、註解未關或重設錯誤為 Major；無行為影響的文字格式為 Minor |
+| 替身清單存在 | 外框版本 `demo-data.js` 的 substitutes 或精簡版交接資料，加上 Prototyper 回報，列每個替身名稱、來源與真實差異；無替身在回報明記「無替身」。清單缺失或替身未揭露為 Major；已揭露但一欄格式缺漏為 Minor |
+| 客戶版外框內容 | `client.html` 的說明面板只有畫面用途、待確認業務問題、註解三區，頁面原始碼不含版面層級、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據的區塊，外框不顯示 samplePath 與固定資料；每筆 `businessQuestions` 為一句話，寫出要客戶決定的業務事項與影響的畫面行為，不含版面或技術用語；註解只寫業務規則或使用者可見行為，不含模擬限制。出現開發版專屬區塊、samplePath 或固定資料為 Major；`businessQuestions` 混入版面或技術用語、句式不合，或註解混入模擬限制為 Minor |
+| 開發版外框內容 | `dev.html` 的說明面板依序有畫面用途、版面層級、待確認業務問題、設計待決定事項（含候選值）、技術驗證待辦、替身與真實元件（真實元件、差異、契約來源）、操作依據、註解，不顯示 samplePath、固定資料或自增區塊（如色彩來源）；技術驗證待辦未混入 `businessQuestions` 或 `designPending`。缺任一必列區塊、顯示 samplePath 或固定資料、含自增區塊為 Major；項目歸類錯置或句式不合為 Minor |
+| 兩版共同畫面一致 | 客戶版與開發版同時請求時，兩個入口檔位於同一目錄，引用同一份 `screens/` 與 `demo-data.js`。兩版畫面不同源為 Major |
+| 寬度切換符合支援裝置 | `demo-data.js` 的 `devices` 與需求摘要 `## Demo 版本` 的支援裝置逐項相同，外框寬度按鈕依此產生；只有一種寬度時不顯示切換。不符為 Major |
+| 互動未超出宣告範圍 | 實讀畫面事件路徑與 allowedOperations、fixedData、patternSources，核對無真實寫入／外部呼叫、重設回固定起點；註解開啟時 iframe 唯讀且疊層顯示，關閉時移除疊層與清單 DOM 並恢復操作；businessQuestions 與 designPending 只顯示，不封鎖已確認操作。真實寫入、外部副作用或主要互動遺失為 Critical；能力超範圍、註解未關或重設錯誤為 Major；無行為影響的文字格式為 Minor |
 | 互動流程與基準記錄的操作模式一致 | 每項 patternSources 可定位基準的新增／編輯、刪除確認或查詢觸發來源，呈現方式與操作順序相符；未記錄者標 pending 並交回協調者，不自行設計。流程與來源相反、錯用 app 或未確認流程正式交付為 Major；來源標籤筆誤為 Minor |

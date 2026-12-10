@@ -7,7 +7,7 @@
 | `developer` | Persona / Claude | agent | 依據設計文件實作功能，屬於 Clarify => Design => Implement => Review => Accept 流程中的實作階段 Persona。 |
 | `Editor` | Persona / Claude | human | 文件編輯：與作者討論文件結構與內容，協助潤稿與重組敘事。寫作過程中的協作為主要用法。 |
 | `maintainer` | Persona / Claude | human | 維護工程師：判定進入類型，執行 bug 診斷與需求調整的範圍決定，產出 fix-plan 後交由 Support Engineer 實作並驗收。 |
-| `Prototyper` | sub-agent / Claude | human | 依需求摘要與專案樣式基準產出可在瀏覽器開啟的 Demo 畫面，供需求訪談與版面確認使用。 |
+| `Prototyper` | sub-agent / Claude | human | 依需求摘要與專案樣式基準，按指定版本產出可在瀏覽器開啟的客戶版、開發版或精簡版 Demo 畫面。 |
 | `refactorer` | sub-agent / Claude | human | 掃描 C#/.NET 專案，清除技術債、現代化程式碼語法，並強化符合專案慣例的程式碼品質。每次清理後執行測試確保行為不變。 |
 | `support-engineer` | sub-agent / Claude | agent | 技術支援工程師：依 fix-plan、需求調整計畫或任務契約完成實作修改，回報改動範圍與驗證證據。 |
 | `contract-auditor` | sub-agent / Codex | human | 掃描前後端 API 介面，比對 Controller/DTO 與 TypeScript Client 型別的一致性，列出不一致點與修正建議。 |
