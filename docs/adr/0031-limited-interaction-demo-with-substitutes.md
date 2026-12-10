@@ -1,6 +1,7 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-02
+superseded-by: 0058
 ---
 
 # ADR-0031：Demo 以替身加有限互動呈現，不預覽真實元件
