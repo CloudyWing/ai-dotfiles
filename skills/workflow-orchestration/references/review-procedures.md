@@ -1,20 +1,50 @@
 # 審查程序
 
-本檔收錄審查者判定之後的派遣單細節、規則檔改寫的審查前置、外部審查的發動、審查者未完成的處置與 Reviewer 回收的輸入規格。審查者與發動條件見 `rules/claude/40-workflow.md`「審查者判定」「外部審查條件」「Reviewer 派遣發動判準」。發動步驟見 `../SKILL.md`「審查的發動」。
+本檔收錄審查者判定之後的派遣單細節、規則檔改寫的審查前置、重複條文移除例外的條件、`light` 線的必發清單判定、審查者未完成的處置與 Reviewer 回收的輸入規格。審查者與發動條件見 `rules/claude/40-workflow.md`「審查者判定」「外部審查條件」「Reviewer 派遣發動判準」，外部審查的發動與再評估見 `external-review.md`。發動步驟見 `../SKILL.md`「審查的發動」。
+
+## 審查者判定的補充
+
+- `Frontend Reviewer` 與 `Contract Auditor` 的角色規則檔維持在 `agents/codex/`，由選派到的審查者依該檔執行，層級依 `rules/claude/40-workflow.md`「審查者判定」的表判定。
+- 外部審查者的檔位（`profile`）或 model 與 effort 取自登錄表中該執行者的節點，不依檔數或規則檔與否分層。此判定屬規則決定，不需使用者在當下 Session 指定。
+- 同一層級內，審查流程、派遣檔與報告檔名（派遣檔的 `report_name`）不因審查者而異；外部審查的 `report_name` 與循環依 `external-review.md`「外部審查的發動與回收」。報告 `## 總覽` 第一行寫明審查者。
 
 ## 規則檔改寫的審查前置
 
-規則檔的機制條款改寫必發，且審查者不得是改寫者。改寫者對自己剛產出的條款存在盲點，需由另一個 Agent 稽核。`Minor` 批次修正只移除重複條文時不發審查，條件見 `rules/claude/40-workflow.md`「Reviewer 派遣發動判準」的「重複條文移除例外」。
+規則檔的機制條款改寫必發，且審查者不得是改寫者。改寫者對自己剛產出的條款存在盲點，需由另一個 Agent 稽核。`Minor` 批次修正只移除重複條文時不發審查，條件見本檔「重複條文移除例外」。
 
 - 變更盤點：改寫者必須在派遣單附上變更盤點，逐筆列出本輪改動、其中的撤回與更正，以及反覆修改次數最多的區域。盤點讓審查者能針對機制層改動做一致性檢查；缺少盤點的全庫掃描容易漏掉機制層問題。
 - 交互比對：改寫者另行自檢一次，與審查結果交互比對。兩者可見範圍不同，改寫者知道改動歷史，能看出規範描述的是某個檔案的舊行為；審查者只讀當前內容，不受「這是我寫的」影響。兩份結果各自可能包含對方沒有的項目，因此合併後才是完整清單，不以任一份取代另一份。
+
+## 重複條文移除例外
+
+`rules/claude/40-workflow.md`「Reviewer 派遣發動判準」的「重複條文移除例外」，適用於共同收斂契約判定順序 1 結束循環後的 `Minor` 批次修正。協調者以實際 diff 核對 diff 沒有新增任何規定，並在回報逐項列出被移除的文字與承接位置的檔案與章節。承接位置須同時符合下列四項，任一項不符或列不出承接位置時不適用，照常另發審查。
+
+1. 位於本次 diff 沒有改動的條文。
+2. 完整陳述該規定，只指向他處的引用句不算。
+3. 載入範圍不小於被移除處，常駐載入的規則只能由常駐載入的規則承接。兩處的載入條件無法比較時視為不符，例如角色檔與觸發條件不同的 skill。
+4. 其他條文以「」、`§` 或項次編號引用被移除條文時，引用在移除後仍指得到內容，同檔內的引用也算。
+
+目的是讓這類修正在 push 前完成，避免移除一句重複條文耗用一輪審查。
+
+## light 線的必發清單判定
+
+有效深度為 `light` 的線，必發清單五列的文字不變，判定方式依下表調整。
+
+| 必發清單項目 | `light` 處置 |
+| --- | --- |
+| 第 1 項 | 可不發。前提是主 Agent 已核對執行端回報的建置與測試命令原文與完整原始輸出（stdout、stderr、exit code），結果成功且與回報一致，且變更不含 `library` 公開 API 改動。任一前提不成立時恢復必發 |
+| 第 2 項 | 必發 |
+| 第 3、4 項 | 判定來源改為派工回報（含 Claude subagent 回報與主 Agent 自理時寫入 `exceptions.md` 的條目）中的「偏離設計」「替代方案」條目與「未解決項目」，命中即發 |
+| 第 5 項 | 必發，符合「重複條文移除例外」時不發；發動時審查者判定、審查者不得是改寫者與變更盤點前置維持不變 |
+
+發動時的派遣單內容與 Spec 基準見本檔「light 線的 Reviewer 派遣單與回收」。
 
 ## Reviewer 派遣單與回收
 
 - 讀取範圍：Reviewer Agent 只讀取派遣檔、指定目標，以及 `required_reads` 指定的 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告（若有），依 `## 驗收條件` 逐條回報驗收結果。
 - 審查 Workflow 實作時，主 Agent 在 `required_reads` 同時列出 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告三份檔案的絕對路徑，供 Reviewer 執行需求對照核對。採 `convergence.md`「世代上限的整體檢視」的「只審修正」時，依該節列出 `required_reads`，不列 `design.md` 與 Developer 結案報告。
 - 第二輪以後的審查：`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 對同一條線的第二輪以後審查，`required_reads` 另列同一角色前輪報告的絕對路徑，審查者依其 `F-<三位數>` finding ID 判定閉合狀態。
-- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.toml`「啟動流程」。外部審查者的發動與回收依本檔「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
+- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.toml`「啟動流程」。外部審查者的發動與回收依 `external-review.md`「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
 - 回收後：設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/requirement-summary.md` 原文裁決，裁決前依 `analyst.md` 的 context 完整性自我聲明確認依據來源。
 
 ## Claude 審查者的發動
@@ -41,15 +71,6 @@
 
 4. 結束：subagent 回報後執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action End -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本以 Start 記下的基準（不是目前的派遣檔內容）取得派生後的來源狀態，比對派生前的狀態得出 `source_changed`（`targets` 被刪除也算已變），核對派遣檔雜湊是否仍與 Start 相同，並對報告執行 `Test-CodexReviewReport.ps1` 同一套檢查得出 `review_report_check`，補完執行紀錄。回收依 `run.md`「回收」，入口結果 JSON 的 `final.source_changed` 與 `final.review_report_check` 改取自 End 輸出的同名欄位。`result` 為 `failed` 時不收下，`failure_reason` 為 `source-changed`、`dispatch-changed`、`report-missing` 或 `review-report-invalid`，排除原因後重新發動。`source_changed` 為 `false` 只表示 `targets` 的內容與 `HEAD` 沒有變動，不表示審查者沒有寫入其他位置。紀錄沒有 token 用量，`Get-LineCost.ps1` 在該列標示 `platform` 為 `claude`，不計入 token 合計並於 `warnings` 列出。
 5. 收下後同樣把報告複製為同線 `<report_name>`，並把 `## 例外回報` 節的條目併入同線 `exceptions.md`。
-
-## 外部審查的發動與回收
-
-命中 `rules/claude/40-workflow.md`「外部審查條件」時，依下列步驟加開外部審查。條件、時點、單位、略過處置與再評估判準以該檔為準。
-
-1. 為每條來源線撰寫一份派遣檔。`task_type` 為 `review`；`targets` 為該線命中主題的 commit 範圍，E5 為使用者指名的變更，再評估後再跑時為成立的 hunk 所在檔案與行範圍；`report_name` 為角色報告名加 `-external`；循環標示的 `target-key` 為 `<lineSlug>-ext`，首次為第 1 輪，再跑時世代加一。
-2. 以 `-Type review -Tags external-review -Label 外部審查` 呼叫選派入口。`omitted` 時不發動，依「外部審查條件」的略過處置註明；`selected` 時依 `../SKILL.md`「審查的發動」第 2 步發動。
-3. 回收同內部審查，報告收下後該外部循環即關閉。外部 finding 需要修正時交實作者修正，修正回收後以輕審（`-Type review -Label 輕審`）審查修正 diff。該輕審派遣檔的 `required_reads` 列外部審查報告的絕對路徑，`## 驗收條件` 要求逐項判定外部 finding 的 `F-<三位數>` 是否閉合。
-4. 提出 push 或發佈授權請求前，依「外部審查再評估」評估每個曾做外部審查的主題，並把結論行寫入審查結論。
 
 ## 審查者未完成的計次與換人
 
