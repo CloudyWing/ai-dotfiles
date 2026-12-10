@@ -4,7 +4,7 @@
 
 ## 使用步驟
 
-以下步驟適用外框版本（客戶版、開發版）。精簡版只執行步驟 1、3、4 並產出 `screens/` 目錄，其餘依下節「版本」處理。
+以下步驟適用外框版本（客戶版、開發版）。精簡版只執行步驟 1、3、4 並產出 `screens/` 目錄，執行步驟 3 前先把本範本的 `screens/screen.css` 複製到該目錄，其餘依下節「版本」處理。
 
 1. 依 `skills/uiux/SKILL.md`「基準輸入與確認狀態」核對呼叫端選定的 app-name、baseline-path、sample-path、用途及 confirmed-choices，並確認呼叫端提供版本與支援裝置。錯配或缺漏時停止並指出缺件位置；缺基準交回協調者依 `uiux-baseline`「協調者基準準備」處理。
 2. 將本目錄複製到 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/`，不複製 `README.md` 與 `screens/_screen-template.html`，並刪除未請求版本的入口檔（`client.html` 或 `dev.html`）。`<demo-name>` 取自需求主題，使用 kebab-case。
