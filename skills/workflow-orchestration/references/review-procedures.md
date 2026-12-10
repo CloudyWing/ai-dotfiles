@@ -76,7 +76,7 @@
 
 計次的判定與各層換人見 `rules/claude/30-dispatch.md`「審查者的未完成」，各回收項目是否計次見 `codex-dispatch` skill `references/run.md`「回收」表的「計入審查者未完成」欄。操作依下列步驟。
 
-1. 計次：`pwsh -NoProfile -File scripts/Update-ExecutorIncomplete.ps1 -Action Add -WorkRoot <work-root> -LineSlug <lineSlug> -Task <任務識別> -ExecutorId <審查者 id> -Reason <acceptance-failed|collect-returned> -Evidence <證據位置>`。任務識別為內部深審 `review-<cycle_id>-deep`、內部輕審 `review-<cycle_id>-light`、外部審查 `review-<cycle_id>`。
+1. 計次：`pwsh -NoProfile -File scripts/Update-ExecutorIncomplete.ps1 -Action Add -WorkRoot <work-root> -LineSlug <lineSlug> -Task <任務識別> -ExecutorId <審查者 id> -Reason <acceptance-failed|collect-returned> -Evidence <證據位置>`。任務識別為內部深審 `review-<cycle_id>-deep`、內部輕審 `review-<cycle_id>-light`、外部審查 `review-<cycle_id>`（外部循環的 `cycle_id` 已含 `-ext`）。深審與輕審分開計，使深審的未完成不消耗輕審後備 `opus` 的次數。
 2. 取值：以 `-Action Show` 取得 `incomplete_argument`；`pass_incomplete` 為 `false` 時重新選派不帶 `-Incomplete`。
 3. 重新選派：以同一層級的呼叫加 `-Incomplete <incomplete_argument>`。`selected` 時沿用同一份派遣檔改派，`profile` 改為新執行者對應的值；`needs-user-decision` 與 `stopped` 時停止並交使用者決定；外部審查的 `omitted` 依略過處置。
 4. 重設：循環結束時，對該循環的每個審查任務執行 `-Action Reset`。

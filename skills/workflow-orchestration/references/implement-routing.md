@@ -43,7 +43,7 @@
 
 ## Claude 實作 subagent 隔離操作
 
-派生前主 Agent 執行 `git status --porcelain`，將輸出項目分為「本 Session 已知改動」與「他人項目」。處置條件見 `rules/claude/30-dispatch.md`「Claude 實作 subagent 隔離」，各條件的操作如下。
+派生前主 Agent 執行 `git status --porcelain`，將輸出項目分為「本 Session 已知改動」與「他人項目」。不覆寫他人未提交改動這項原則見 `rules/claude/30-dispatch.md`「Claude 實作 subagent 隔離」，各條件的處置與操作如下。
 
 | 條件 | 操作 |
 | --- | --- |
@@ -57,7 +57,7 @@
 ## Workflow Phase 的判定記錄
 
 - `[派工]` 判定行使用選派入口輸出的 `dispatchLine`，說明以 `P<n>` 起首。
-- 整個 Workflow 由各 Phase 選派結果中排序值最大的執行者單一承接。判定結果寫入 `design-accepted` 檢查點「下一站」欄，格式為 `Developer 派工：全部 Phase=<執行者>`；Phase 中另有主 Agent 執行的規則檔或文件撰寫時，於同一欄逐 Phase 標示，例如 `P1=主 Agent、P2=<執行者 id>`。
+- 整個 Workflow 由各 Phase 選派結果中排序值最大的執行者單一承接。同一執行者做完前面的 Phase 後已理解相關程式碼，接著做後面的 Phase 較不易出錯；這個理由只在同一次派生延續脈絡時成立，因此不把 Phase 拆給不同的冷啟動執行者。判定結果寫入 `design-accepted` 檢查點「下一站」欄，格式為 `Developer 派工：全部 Phase=<執行者>`；Phase 中另有主 Agent 執行的規則檔或文件撰寫時，於同一欄逐 Phase 標示，例如 `P1=主 Agent、P2=<執行者 id>`。
 - 後續檢查點（`developer-collected`）沿用同一欄，更新執行者。未完成次數不寫入檢查點，接手時以 `scripts/Update-ExecutorIncomplete.ps1 -Action Show` 讀取（見 `executor-selection` skill「執行者轉移與交接單」）。
 
 ## Workflow 不使用隔離工作樹的原因
