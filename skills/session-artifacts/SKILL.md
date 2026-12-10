@@ -109,6 +109,16 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 3. 以 `git` 與磁碟的實際狀態核對「現況」（分支位置、未 push 的 commit、`git worktree list`）。與文件不一致時以實際狀態為準，並更正文件。
 4. 逐項確認「等使用者決定」仍待回覆，已被使用者回覆者移除並依回覆更新其他區塊。
 
+## 結案標記檔
+
+寫入時點與寫入者依 `rules/claude/20-coordination.md`「結案報告」的結案標記檔，本節是其細則。
+
+- 寫入前取得已驗證的 `LineContext`，檔案已存在時先依「覆寫前備份」處理。
+- `kind` 為 `adhoc` 的線與 bug 線同樣適用；保留 slug `coordination` 的全貌文件線不適用。未登記線的工作不為寫標記而登記線。
+- 此檔是工作總覽面板判定線已結案的訊號，檔名固定為 `closure-report.md`，與 Developer 的 `implement-closure-report.md` 是不同檔案。
+- 結案報告涵蓋多條線時，每條已登記且已結案的線各寫一份，內容只含該線的部分；由子 Session 擔任 `Analyst` 的子線由該子 Session 自行寫入，主 Session 不代寫。
+- 已結案的線再度派工、開始新一輪修正或收到使用者在同線追加的需求時，協調者先把 `closure-report.md` 依「覆寫前備份」移入 `history/<lineSlug>/`，使進行中的線不被面板判為已結案。
+
 ## requirement-summary.md 格式
 
 需求意圖驗收與設計驗收都以同線 `requirement-summary.md` 為唯一比對依據，此檔使需求原意不依賴對話 context 而存在。只在使用者確認需求摘要後寫入，欄位如下：

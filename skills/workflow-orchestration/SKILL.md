@@ -7,7 +7,7 @@ policy.allow_implicit_invocation: true
 
 # Workflow 推進與收斂
 
-本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與放寬範圍由 `rules/claude/40-workflow.md`「Workflow 深度」規定。角色權責、授權類停頓、升級與收斂停止的判定順序由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定；交接檢查點的建檔內容依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」。執行者由執行者登錄表選出，見 `executor-selection` skill。
+本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與放寬範圍由 `rules/claude/40-workflow.md`「Workflow 深度」規定。角色權責、授權類停頓、升級與收斂停止的判定順序由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定；交接檢查點的寫入時點與接手規定依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」，欄位見本 Skill「交接檢查點欄位」。執行者由執行者登錄表選出，見 `executor-selection` skill。
 
 ## 需求確認後的分派
 
@@ -80,7 +80,7 @@ Demo 驗收向使用者呈現 Demo 目錄路徑、各版本入口檔路徑與開
 
 ## 自動推進鏈
 
-Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢查點的建檔與建檔內容仍依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」執行，寫完後原 Session 直接繼續。
+Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢查點依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」建檔，欄位見本 Skill「交接檢查點欄位」，寫完後原 Session 直接繼續。
 
 1. 分支前置。啟動 Workflow 屬 `git-workflow` 註記的阻擋範圍，先依 `git-workflow` skill「git-workflow 註記與模式載入」確認註記有效。再依該 skill「線分支與獨立 worktree」的適用判定決定直接在整合分支或開線分支；`release-flow` 已有版本標籤且目前位於主分支（`git-workflow` skill「主分支判定」的結果）時停止並詢問版號，尚無版本標籤時主分支即整合分支（見 `references/release-flow.md`「初次發佈前」）。開線分支時執行該節的建立程序並切換 work-root，之後的 `design-accepted` 交接檢查點、派工與回收都使用新 work-root。
 2. 依 `rules/claude/30-dispatch.md` Workflow Phase 的實作分流逐 Phase 呼叫選派入口，將結果記入 `design-accepted` 交接檢查點「下一站」欄（格式 `Developer 派工：全部 Phase=<執行者>`，見 `references/implement-routing.md`「Workflow Phase 的判定記錄」），再依本 Skill「Claude 實作路徑」（`references/claude-implement.md`）派生 Developer。
@@ -93,6 +93,18 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 9. 結案報告完成後，確認本線成果都已成為 commit，完成報告同步。之後依 `git-workflow` 註記模式進入整理與落地。線分支落地前依 `git-workflow` skill「落地程序」第 1 步整理為主題粒度，整理與符合 `rules/claude/20-coordination.md`「授權分類」落地條件的落地不需授權；`trunk` 於 push 前完成審查與整理，`release-flow` 於合併前流程整理。提出 push 授權請求（`release-flow` 為發佈授權請求）之前，依 `rules/claude/40-workflow.md`「外部審查條件」逐主題判定並加開外部審查，再完成「外部審查再評估」，判定單位、發動、回收與再評估見 `references/external-review.md`。push 與發佈待使用者當輪授權。Accept 之後對尚未推送 commit 的修正建立一般 commit，於推送前由依主題重整併回所屬主題。
 
 第 1、2 步是 Design 階段的收尾，第 3 至 5 步屬 Implement，第 6、7 步屬 Review，第 8、9 步屬 Accept。回收後的 commit 在第 3 步收下後建立。Accept 階段涵蓋 Analyst 需求意圖驗收、Workflow 結案報告，以及依註記模式的整理與落地。
+
+## 交接檢查點欄位
+
+寫入時點、確認事項與接手規定依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」。`handoff-checkpoint.md` 的必要欄位如下，全部路徑使用絕對路徑。
+
+- `lineSlug`、`work-root`。
+- 檢查點類型：`design-accepted` 或 `developer-collected`。
+- `requirement-summary.md` 路徑；`design.md` 路徑與 Design 驗收結果。
+- 已回收的派遣報告與結案報告路徑，及各自的回收三態。
+- 下一站：尚未執行的 Developer 派工、文件同步、Reviewer 或需求意圖驗收。Developer 派工記錄執行者，格式見 `references/implement-routing.md`「Workflow Phase 的判定記錄」。
+- 未決事項清單。
+- 尚無證據的待解問題：每筆含問題描述與已取得證據的來源位置，無時填「無」。
 
 ## 審查的發動
 
