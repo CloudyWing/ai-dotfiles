@@ -77,7 +77,7 @@
     },
     {
       "id": "codex-factcheck", "display": "Codex factcheck", "platform": "codex", "profile": "factcheck", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
-      "profileSettings": { "model": "gpt-6.2-sol", "effort": "medium", "subagentModel": "gpt-6-luna", "subagentEffort": "max" },
+      "profileSettings": { "model": "gpt-6.2-sol", "effort": "medium", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-6-luna"] },
       "accepts": ["generate", "factcheck"], "tags": ["web", "image-gen"], "when": {},
       "order": 35
     },
