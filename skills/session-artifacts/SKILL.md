@@ -21,6 +21,22 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 - **需保留非交付**：整合任務素材、截圖、樣式基準、Demo 畫面與測試環境資料檔分別存入 `<work-root>/.local/ai-sessions/inputs/`、`screenshots/`、`style-baselines/`、`ui-demo/` 與 `test-context/test-context.md`。測試取證的截圖在派遣的輸出目錄內產生，收下後把需要保留的複製到 `screenshots/`。測試環境資料檔的建立與使用見「測試環境資料檔」。
 - **交付產物**：使用者預期交付的資料檔、程式碼與文件存放於專案原本的位置，不放入 `.local/ai-sessions/`。
 
+## work-root 判定細則
+
+`task anchor` 與 `work-root` 的定義與判定順序見 `instructions.md` §1.5「work-root 判定」，本節是其中各步的細則。
+
+- **指定目標的解析**（`task anchor` 判定順序第 1 步，依下列優先序）：
+  - 目錄：直接以該目錄為 `task anchor`。
+  - 檔案：以該檔案所在目錄為 `task anchor`。若只提供檔名或相對路徑，先在可見 workspace 內解析成實際路徑；同名檔案有多個且無法判斷時，先回報候選並要求確認。
+  - 子系統、前端 app、後端 service 或模組名稱：以可解析出的對應目錄為 `task anchor`。
+- **技術棧根標記**：
+  - .NET：`*.sln`、`*.slnx`、`*.csproj`
+  - Node / 前端：`package.json`
+  - Python：`pyproject.toml`、`requirements.txt`
+  - Java：`pom.xml`、`build.gradle`、`settings.gradle`
+  - Go：`go.mod`
+- **多技術棧原則**：同一 repo 內不同技術棧各自有獨立根標記時，以目前 `task anchor` 所在技術棧的最近標記為準，不強制共用同一個 `work-root`。
+
 ## 測試環境資料檔
 
 本機 E2E 與測試取證需要登入時，兩端的執行者都讀專案層的 `<work-root>/.local/ai-sessions/test-context/test-context.md`。測試帳號跨線共用，壽命長於任何一條線，因此不放在線目錄。
