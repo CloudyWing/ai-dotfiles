@@ -22,7 +22,7 @@ policy.allow_implicit_invocation: true
 ## 設定讀取（IOptions vs IConfiguration）
 
 - **禁止**在服務類別中直接注入 `IConfiguration` 並以字串索引取值，會散落硬編碼 Key 且缺乏型別安全。
-- 統一使用 **Options Pattern**：定義 POCO 設定類別，以 `IOptions<T>` / `IOptionsSnapshot<T>` / `IOptionsMonitor<T>` 注入。
+- 統一使用 **Options Pattern**：定義 POCO 設定類別，以 `IOptions<T>` / `IOptionsSnapshot<T>` / `IOptionsMonitor<T>` 注入，三者的選用依 `csharp-di` skill「Options 介面的選用」。
 
 ## SameSite Cookie
 

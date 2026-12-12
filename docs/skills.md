@@ -37,7 +37,7 @@
 | `csharp-auth` | 知識型 | agent | ASP.NET Core 認證授權規範：JWT Bearer 驗證參數、OIDC 整合、Claims 慣例與 Policy 授權。當撰寫或修改認證、授權、Token 驗證相關程式碼時自動套用。 |
 | `csharp-background-service` | 知識型 | agent | Background Service 開發規範：IHostedService 預熱的有界條件、Channel Queue 模式、Timer 重疊與回收陷阱、多 instance 排程。當撰寫或審查 .NET 背景工作、排程任務或佇列處理邏輯時自動套用。 |
 | `csharp-comments` | 知識型 | agent | C# 註解風格：單行註解格式、註解用途原則，以及 TODO / UNDONE / HACK 工作清單關鍵字的分類與使用時機。撰寫或檢視 C# 程式碼註解時套用。 |
-| `csharp-di` | 知識型 | agent | .NET 相依性注入規範：Generic Host 的容器建立、服務註冊慣例、Keyed Services 與 Service Locator 禁令。當撰寫涉及 DI 容器配置（多實作、非 Web 宿主）的程式碼時自動套用。 |
+| `csharp-di` | 知識型 | agent | .NET 相依性注入規範：Generic Host 的容器建立、服務註冊與自動註冊、生命週期組合（Captive Dependency、根容器解析、範圍驗證、Options 介面選用）、Scope 的建立、內建容器不支援的注入方式與循環依賴、Keyed Services 與 Service Locator 禁令。當註冊服務並選擇生命週期、在註冊 Factory 或背景工作中解析服務、處理循環依賴，或撰寫涉及 DI 容器配置的程式碼時自動套用。 |
 | `csharp-docs` | 知識型 | agent | C# 文件與 XML 註解標準：強制使用標準標籤與用詞規範產生類別與方法的說明。Use when writing, reviewing, or generating XML documentation comments (///) in C# files, or when the user asks to add, fix, or supplement XML docs. |
 | `csharp-error-handling` | 知識型 | agent | C# 例外處理規範：業務錯誤的表達方式、Guard Clause 寫法、IExceptionHandler 全域錯誤處理與 ProblemDetails 回應標準化。當設計例外、撰寫 try-catch 或全域錯誤處理時自動套用。 |
 | `csharp-grpc` | 知識型 | agent | gRPC 服務開發規範：Proto 檔案的目錄與命名慣例、服務類別命名、全域錯誤攔截器與用戶端工廠模式。當偵測到 gRPC 專案或撰寫 .proto、gRPC 服務與用戶端時自動套用。 |
