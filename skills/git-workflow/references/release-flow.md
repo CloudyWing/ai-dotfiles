@@ -35,7 +35,7 @@
 
 ### 版本標籤判定
 
-`git tag --list "v*"` 沒有輸出，且存在 `origin` 遠端時 `git ls-remote --tags origin "v*"` 也沒有輸出，即為尚無版本標籤。遠端查詢失敗時停止回報，不判定。
+本模式的遠端判定以 `origin` 為準。`git remote` 列出 `origin` 以外的遠端時停止回報，不判定，由使用者決定。`git tag --list "v*"` 沒有輸出，且存在 `origin` 遠端時 `git ls-remote --tags origin "v*"` 也沒有輸出，即為尚無版本標籤。遠端查詢失敗時停止回報，不判定。
 
 尚無版本標籤時，`main` 是整合分支。
 
@@ -60,10 +60,11 @@
 
 只看主分支是否已推送，遠端的其他分支不影響判定。依下列順序判定，命中即停止。
 
-1. `git remote` 的輸出不含 `origin` 時，判定為未推送。
-2. `git ls-remote --heads origin refs/heads/main` 成功且沒有輸出時，判定為未推送。
-3. `git ls-remote --heads origin refs/heads/main` 成功且有輸出時，判定為已推送。
-4. 命令失敗時停止回報，不判定，也不壓縮。
+1. `git remote` 列出 `origin` 以外的遠端時停止回報，不判定，也不壓縮，由使用者決定。本模式其他步驟的 `origin/main` 都以 `origin` 為唯一遠端。
+2. `git remote` 沒有輸出時，判定為未推送。
+3. `git ls-remote --heads origin refs/heads/main` 成功且沒有輸出時，判定為未推送。
+4. `git ls-remote --heads origin refs/heads/main` 成功且有輸出時，判定為已推送。
+5. 命令失敗時停止回報，不判定，也不壓縮。
 
 ### 初次發佈流程
 
@@ -93,7 +94,7 @@
 - `git status --porcelain --untracked-files=all` 沒有輸出。
 - 本機分支只有 `main`，且 `git worktree list --porcelain` 只列出主 checkout。其他分支與 worktree 以壓縮前的歷史為基底，壓縮後會與 `main` 失去共同祖先，所以有其他分支或 worktree 時列出清單，由使用者決定先落地或刪除。
 - 「遠端分支判定」為未推送。
-- 以 `git ls-remote --heads origin` 列出遠端的其他分支（沒有 `origin` 時略過）。有任何分支時列出清單並停止，由使用者決定先刪除、落地或接受它們與新 `main` 失去共同祖先。這項只影響能否壓縮，不改變「遠端分支判定」的結果。
+- 以 `git ls-remote --heads origin` 列出遠端的其他分支（沒有遠端時略過），查詢失敗時停止回報。有任何分支時列出清單並停止，由使用者決定先刪除、落地或接受它們與新 `main` 失去共同祖先。這項只影響能否壓縮，不改變「遠端分支判定」的結果。
 
 1. 記錄 `beforeSha` 為 `git rev-parse main` 的輸出。
 2. 建立備份：`git branch backup/main-before-initial-squash-<beforeSha 前 7 碼> <beforeSha>`。同名分支已存在時停止，不覆蓋。
