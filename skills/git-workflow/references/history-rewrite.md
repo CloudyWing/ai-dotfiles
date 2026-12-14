@@ -9,7 +9,7 @@
 | S | `rangeBase` |
 | --- | --- |
 | `trunk` 的 `main` | `origin/main`；不存在時範圍為空，跳過整理 |
-| 尚無版本標籤時 `release-flow` 的 `main` | `origin/main`；不存在時範圍為空，跳過整理。初次發佈的壓縮另依 `release-flow.md`「壓縮成初始 commit」 |
+| 尚無版本標籤時 `release-flow` 的 `main` | `origin/main`；不存在時範圍為空，跳過整理。初次發佈與不發佈而首次推送 `main` 的壓縮另依 `release-flow.md`「初次發佈前」與「壓縮成初始 commit」 |
 | `release/*`、`hotfix/*` | `main` |
 | `feature/<lineSlug>` | 該分支的 upstream，即整合分支 |
 
@@ -38,7 +38,7 @@
 
 | 時點 | 範圍 |
 | --- | --- |
-| `../SKILL.md`「落地程序」第 1 步 | `<整合分支>..feature/<lineSlug>` |
+| `../SKILL.md`「落地程序」第 1 步（`generate-commit` skill「Commit 粒度」的初次發佈前例外成立時略過） | `<整合分支>..feature/<lineSlug>` |
 | `trunk` 每次 push 前 | `origin/main..main` |
 | `release-flow`「合併前流程」第 2 步 | `main..<release 分支>` |
 | `release-flow` 尚無版本標籤時每次 push 前，與初次發佈的已推送路徑 | `origin/main..main` |

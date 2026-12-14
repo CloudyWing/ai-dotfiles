@@ -29,7 +29,7 @@
 
 ## 線分支落地
 
-依本體「線分支與獨立 worktree」的落地程序，以線分支的 upstream（`release/*`、`hotfix/*`，尚無版本標籤時為 `main`）為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於「合併前流程」完成。落地前依落地程序第 1 步整理為主題粒度。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
+依本體「線分支與獨立 worktree」的落地程序，以線分支的 upstream（`release/*`、`hotfix/*`，尚無版本標籤時為 `main`）為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於「合併前流程」完成。落地前依落地程序第 1 步整理為主題粒度，「初次發佈前」的 `main` 未推送時依該節略過。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
 
 ## 初次發佈前
 
@@ -48,6 +48,12 @@
 | 其他分支或 detached HEAD | 停止回報 | 停止回報 |
 
 - 開發期間 commit 的變更集含 `CHANGELOG.md` 時，處置與已有版本標籤時相同，CHANGELOG 在初次發佈流程才寫入。
+- `main` 未推送時，commit 與線分支落地依 `generate-commit` skill「Commit 粒度」的初次發佈前例外，不依主題分組。
+- 不發佈而首次推送 `main`（「遠端分支判定」為未推送，且已有 `origin` 遠端）時依下列順序，前一步完成才進入下一步。之後的初次發佈走「初次發佈流程」第 7 步的已推送路徑。
+    1. 在壓縮前的歷史上完成 `rules/claude/20-coordination.md`「授權分類」push 條對各主題的收完要求與未解事項處理，含依 `rules/claude/40-workflow.md`「外部審查條件」以各來源線的 commit 範圍發動外部審查與「外部審查再評估」。逐主題記下收完依據，寫入同線報告。目的是壓縮後 `main` 上不再有各主題的 commit 範圍，只留在備份分支，主題表與外部審查都要在壓縮前取得它。
+    2. 依「壓縮成初始 commit」第 1 至 6 步把 `main` 整理為單一 commit，不打標籤。
+    3. 依本體「commit 粒度檢查」與「push 授權請求」推送。初始 commit 在主題表的「收完依據」欄列出第 1 步記下的全部主題與其收完依據。
+    4. 推送成功後依「壓縮成初始 commit」第 7 步刪除備份分支。使用者不授權推送時保留備份分支並列出名稱；之後再次壓縮時，該分支依前置條件列出，由使用者決定刪除。
 - 每次 push 前，對 `origin/main..main` 依 `history-rewrite.md`「依主題重整」整理，並執行本體「commit 粒度檢查」，push 授權請求附主題表與主題對比對。`origin/main` 不存在時本項不適用。
 
 ### 遠端分支判定
@@ -127,5 +133,5 @@ hotfix 合併到 `main` 後，偵測進行中的 release 分支，即本機 `ref
 ## 改寫與 force push
 
 - 未合併的 `release/*`、`hotfix/*` 推送後仍可改寫，條件見本體「改寫與 force push 邊界」。
-- `main` 不改寫。已發佈內容的修正以 `hotfix/vX.Y.Z` 的新 commit 處理。唯一的例外是尚無版本標籤且未推送的 `main`，初次發佈時依「壓縮成初始 commit」整理。
+- `main` 不改寫。已發佈內容的修正以 `hotfix/vX.Y.Z` 的新 commit 處理。唯一的例外是尚無版本標籤且未推送的 `main`，初次發佈或不發佈而首次推送 `main` 時依「壓縮成初始 commit」整理（見「初次發佈前」）。
 - 已合併的 `release/*`、`hotfix/*` 不改寫。

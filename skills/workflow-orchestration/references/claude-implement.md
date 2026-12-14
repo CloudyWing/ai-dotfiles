@@ -51,8 +51,8 @@ Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` �
 
 ## 回收後的 commit
 
-- 回收判定為「收下」後立即執行，不等審查與需求意圖驗收。把來源工作樹的未 commit 變更依 `generate-commit` skill「Commit 粒度」分組並建立 commit，commit 落在符合 `git-workflow` 註記模式的來源分支。報告「Phase 對照」節用於核對實際改動路徑（「主 Agent 核對」第 3 項），不是分組依據。
-- 一次回收涵蓋多個 Phase 時，同一主題的檔案為一筆；多個主題依各主題最早出現的 Phase 先後建立。同一檔案含多個主題時依段落分組。
+- 回收判定為「收下」後立即執行，不等審查與需求意圖驗收。把來源工作樹的未 commit 變更依 `generate-commit` skill「Commit 粒度」建立 commit，commit 落在符合 `git-workflow` 註記模式的來源分支。來源分支為線分支時，本次回收的全部變更為一筆回收檢查點 commit；來源分支為整合分支時依主題分組（`generate-commit` skill「Commit 粒度」的初次發佈前例外成立時不分組）。報告「Phase 對照」節用於核對實際改動路徑（「主 Agent 核對」第 3 項），不是分組依據。
+- 來源分支為整合分支、初次發佈前例外不成立，且一次回收涵蓋多個 Phase 時，同一主題的檔案為一筆；多個主題依各主題最早出現的 Phase 先後建立。同一檔案含多個主題時依段落分組。
 - 來源分支為線分支時不需授權。來源分支為整合分支時 commit 即落地，不需授權，須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。
-- 審查退回的修正與文件同步的改動，回收並覆核後建立新的一般 commit，同樣依「Commit 粒度」分組。這些 commit 於落地前與推送前由 `git-workflow` skill `references/history-rewrite.md`「依主題重整」併回所屬主題。
+- 審查退回的修正與文件同步的改動，回收並覆核後建立新的一般 commit，同樣依「Commit 粒度」建立。這些 commit 於落地前與推送前由 `git-workflow` skill `references/history-rewrite.md`「依主題重整」併回所屬主題，初次發佈前例外成立時不併回。
 - 回收衝突時停止並保留證據。

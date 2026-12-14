@@ -131,7 +131,7 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 
 線的這一段工作符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時執行，不需授權。線還有後續工作（例如審查尚未完成）時可留在線分支繼續，待該段完成再落地；落地後的修正直接在整合分支進行，同樣適用落地條件。
 
-1. 對 `<整合分支>..feature/<lineSlug>` 依 `references/history-rewrite.md`「依主題重整」整理，並通過「commit 粒度檢查」。範圍已符合時不整理，只產生主題表與主題對比對。是否需要授權依「整理流程」第 1 步的判定，線分支範圍全部尚未推送時不需授權。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。本步須在第 2 步的 rebase 之前完成。
+1. 對 `<整合分支>..feature/<lineSlug>` 依 `references/history-rewrite.md`「依主題重整」整理，並通過「commit 粒度檢查」。範圍已符合時不整理，只產生主題表與主題對比對。`generate-commit` skill「Commit 粒度」的初次發佈前例外成立時略過本步，不整理也不執行粒度檢查。是否需要授權依「整理流程」第 1 步的判定，線分支範圍全部尚未推送時不需授權。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。本步須在第 2 步的 rebase 之前完成。
 2. `git merge-base --is-ancestor <整合分支> feature/<lineSlug>` 的 exit code 為 `0` 時，線分支已包含整合分支，略過本步，直接執行第 3 步。exit code 不是 `0` 時，從整理後的線分支建立整理分支，在整理分支執行 `git -c rebase.updateRefs=false rebase <整合分支>`，以 `references/history-rewrite.md` 第一層「整合上游變更」路徑驗證，通過後依該檔第一層「更新來源分支指標」更新線分支，再依「刪除重整建立的分支」刪除本步建立的分支。發生衝突時依該檔第一層「解衝突路徑」處理。
 3. 在主 checkout 先確認 `git branch --show-current` 是整合分支，不是時停止回報，不切換分支，此時主 checkout 可能有進行中的整理。確認後執行 `git merge --ff-only feature/<lineSlug>`。整合分支已前進而被拒時，重做第 2 步一次；仍被拒時停止回報。主 checkout 含其他線未 commit 的改動時不 stash、不還原，git 因檔案重疊拒絕時停止回報。
 4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\`、`.local\ai-sessions\report\<lineSlug>\` 與 `.local\ai-sessions\history\<lineSlug>\` 複製回主 checkout 同路徑，`.local\ai-sessions\backups\` 下的各時間戳目錄複製到主 checkout 的 `backups\` 下（存在者才複製）。這些目錄屬保留性質，第 5 步移除 worktree 時會一併刪除。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`；`backups\` 下已有同名時間戳目錄時停止回報，不覆蓋。複製後逐檔比對 SHA-256。檢查點 ref 為 repo 共用，不需歸還。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
@@ -192,7 +192,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 | --- | --- |
 | `references/history-rewrite.md`「整理流程」第 1 步（判定範圍是否已符合） | `<參照>..<S>`，參照依該檔 `rangeBase` 對照表 |
 | `references/history-rewrite.md`「整理流程」第 6 步（任何依主題重整之後） | `<rangeBase>..<afterSha>` |
-| 「落地程序」第 1 步（線分支落地前） | `<整合分支>..feature/<lineSlug>` |
+| 「落地程序」第 1 步（線分支落地前；初次發佈前例外成立時略過） | `<整合分支>..feature/<lineSlug>` |
 | 提出 push 授權請求前（各模式，含 `release-flow` 合併後推送 `main`） | 每個待推送分支的 `<遠端追蹤分支>..<分支>`；遠端沒有對應分支時為該分支將推送的全部 commit |
 | `release-flow`「合併前流程」第 2 步 | `main..<release 分支>` |
 
@@ -221,7 +221,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
     - 一筆含兩個以上主題。已依「Commit 粒度」標註「例外合併」並附該例外要求的證據者，以及依 `generate-commit` skill「初始 commit」產生的初始 commit 不在此列。
     - 步驟 2 的配對或步驟 3 的共用檔案沒有寫出屬不同主題的說明，或說明沒有指出被改寫的行為何與較早 commit 的主題無關。
     - 僅 push 與發佈時點：某主題的收完依據缺少（含外部審查項與已審主題的再評估行），或最後一輪審查有未閉合的 `Critical` 或 `Major`。使用者已依 `rules/claude/20-coordination.md`「授權分類」的 push 條或 `references/release-flow.md`「合併前流程」第 1 步當輪講明接受的主題與 finding 不在此列。
-6. 不通過時不提出推送，落地前時點不落地。範圍內全部是尚未推送的 commit 時，依 `references/history-rewrite.md`「依主題重整」處理後重做本檢查；範圍含已推送的 commit 時依「改寫與 force push 邊界」。`main` 的首次推送（`origin/main` 不存在）在 `references/history-rewrite.md` 的 `rangeBase` 對照表沒有可用的基準，不重整，停止並回報主題表與主題對比對，由使用者決定；其他分支依對照表的 `rangeBase` 重整。通過後把主題表與主題對比對原樣放入 push 授權請求或發佈授權請求。
+6. 不通過時不提出推送，落地前時點不落地。範圍內全部是尚未推送的 commit 時，依 `references/history-rewrite.md`「依主題重整」處理後重做本檢查；範圍含已推送的 commit 時依「改寫與 force push 邊界」。`release-flow` 尚無版本標籤時 `main` 的首次推送，依 `references/release-flow.md`「初次發佈前」壓縮成初始 commit 後重做本檢查；此時才發現某主題的收完依據缺漏時不提出推送，以壓縮保留的備份分支上該主題的 commit 範圍補齊後重做本檢查。其他 `main` 的首次推送（`origin/main` 不存在）在 `references/history-rewrite.md` 的 `rangeBase` 對照表沒有可用的基準，不重整，停止並回報主題表與主題對比對，由使用者決定；其他分支依對照表的 `rangeBase` 重整。通過後把主題表與主題對比對原樣放入 push 授權請求或發佈授權請求。
 
 步驟 1 至 3 的輸出由 git 計算，步驟 4 須比對的主題對是範圍內的每兩筆。步驟 4 的主題、主題對比對與說明由 Agent 填寫，使用者在授權請求中直接核對。
 
@@ -237,7 +237,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 | --- | --- | --- |
 | 線分支本機 commit | 可 | 限 `feature/<lineSlug>` 的本機 commit。本身不需授權，需求摘要另有授權要求時才需轉述 |
 | 線分支 rebase | 可 | 須先建備份分支，一遇衝突就停下；解衝突須新的當輪授權，使用者直接回覆或新的轉述皆可，rebase 的轉述授權不涵蓋解衝突 |
-| 線分支的整理、整合分支上整理範圍全部尚未推送時的整理、整合分支落地（含 `merge --ff-only` 與直接在整合分支的 commit） | 不適用 | 本身不需授權。整理範圍是否全部尚未推送，依 `references/history-rewrite.md`「整理流程」第 1 步判定，含已推送的 commit 時依「改寫與 force push 邊界」。落地須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。需求摘要另有授權要求時，使用者須在執行端當輪直接授權 |
+| 線分支的整理、整合分支上整理範圍全部尚未推送時的整理、整合分支落地（含 `merge --ff-only` 與直接在整合分支的 commit） | 不適用 | 本身不需授權。整理範圍是否全部尚未推送，依 `references/history-rewrite.md`「整理流程」第 1 步判定；`release-flow` 尚無版本標籤時 `main` 的壓縮改依 `references/release-flow.md`「遠端分支判定」。含已推送的 commit 時依「改寫與 force push 邊界」。落地須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。需求摘要另有授權要求時，使用者須在執行端當輪直接授權 |
 | 發佈（`release/*`、`hotfix/*` 合併進 `main` 與打標籤，含初次發佈）、push、force push | 不可 | 使用者須在執行端當輪直接授權 |
 
 「commit 類」授權中，只有線分支本機 commit 適用轉述。
@@ -263,7 +263,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 | 未合併的 `release/*`、`hotfix/*` | 可 | `--force-with-lease`，每次取得當輪授權 |
 | `trunk` 的 `main` | 需使用者當輪授權 | 授權涵蓋該次改寫與 force push，每次單獨取得 |
 | `release-flow` 的 `main` | 不改寫 | 修正已發佈內容以新 commit 處理 |
-| 尚無版本標籤且未推送的 `release-flow` 的 `main` | 不適用（未推送） | 初次發佈時依 `references/release-flow.md`「壓縮成初始 commit」整理為單一 commit，隨初次發佈的當輪授權執行，不涉及 force push |
+| 尚無版本標籤且未推送的 `release-flow` 的 `main` | 不適用（未推送） | 初次發佈時依 `references/release-flow.md`「壓縮成初始 commit」整理為單一 commit，隨初次發佈的當輪授權執行；不發佈而首次推送 `main` 時同樣壓縮，壓縮屬整合分支上尚未推送範圍的整理而不需授權，推送依「push 授權請求」。兩者都不涉及 force push |
 | 已合併的 `release/*`、`hotfix/*` | 不改寫 | 版本由標籤保存 |
 | 線分支、整理分支、備份分支 | 不推送 | 已被推送時停止並詢問使用者 |
 | 缺少或無效註記時的 `main` | 不改寫 | 視同 `release-flow` |
