@@ -391,6 +391,7 @@ try {
         $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
         $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
         foreach ($fragment in @('測試取證規則', 'aia-playwright', 'aia-flaui-mcp', '不指定 filename', ('測試環境資料檔: ' + $e1.ContextFile))) { Assert-True $prompt.Contains($fragment) ('prompt 缺少：' + $fragment) }
+        Assert-True ($prompt.Contains('讀完 `' + (Join-Path $e1.AiRoot 'instructions.md') + '` 的全文')) 'test 要求先讀完 instructions.md 全文'
     }
     Test-Case 'TE06 桌面截圖複製到該次輸出目錄的 screenshots，雜湊與來源一致' {
         $shot = @($run1.Document.attempt.screenshots.files)[0]

@@ -275,7 +275,7 @@ try {
         Assert-True (($argument -join ' ') -notmatch 'sandbox|dangerously') '不得有 --sandbox 與略過權限旗標'
         $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
         foreach ($fragment in @('結構化輸出', '.html、.css、.js、.json、.svg、.md', '最多 20 檔', '只讀取 --add-dir 加入的目錄內的檔案', 'file://')) { Assert-True $prompt.Contains($fragment) ('prompt 缺少：' + $fragment) }
-        Assert-True (-not $prompt.Contains('讀完 `')) 'design 不要求讀 instructions.md'
+        Assert-True ($prompt.Contains('讀完 `' + (Join-Path $e1.AiRoot 'instructions.md') + '` 的全文')) 'design 要求先讀完 instructions.md 全文'
     }
     $e2 = New-DesignEnvironment -Name 'demo-entry-overwrite'
     $null = Set-AgyScenario -Directory $e2.Scenarios -Scenario (Get-DemoScenario -File @((New-DemoFile 'index.html' 'V1'), (New-DemoFile 'old.css' 'o')))

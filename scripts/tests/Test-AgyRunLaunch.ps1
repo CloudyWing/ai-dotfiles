@@ -13,6 +13,7 @@ foreach ($name in @('00-common.ps1', '20-process.ps1')) { . (Join-Path $scriptsR
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 . (Join-Path $scriptsRoot 'agy-run\20-launch.ps1')
 . (Join-Path $scriptsRoot 'agy-run\50-materialize.ps1')
+. (Join-Path $scriptsRoot 'agy-run\60-mcp.ps1')
 
 $work = New-TestDirectory -Name 'agy-launch'
 $settingsFile = 'C:\work\run\agy-settings.json'
@@ -152,6 +153,14 @@ Test-Case 'L14 事實校閱 prompt 使用「執行者」標籤，不要求照抄
     Assert-True $prompt.Contains('執行者: Agy factcheck') '應使用執行者標籤'
     Assert-True (-not $prompt.Contains('工作樹盤點檔')) '不應列盤點檔'
     Assert-True (-not $prompt.Contains('逐字照抄')) '不應要求照抄'
+}
+Test-Case 'L14b design 與 test prompt 要求先讀完 instructions.md 全文；generate 不要求' {
+    foreach ($taskType in @('design', 'test')) {
+        $prompt = New-AgyPrompt -Order (New-PromptOrder -TaskType $taskType) -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine ('Agy ' + $taskType) -AiAgentsRoot 'C:\ai'
+        Assert-True $prompt.Contains('讀完 `C:\ai\instructions.md` 的全文') ($taskType + ' prompt 缺少 instructions.md 全文指示')
+    }
+    $generate = New-AgyPrompt -Order (New-PromptOrder -TaskType 'generate') -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine 'Agy generate' -AiAgentsRoot 'C:\ai'
+    Assert-True (-not $generate.Contains('instructions.md')) 'generate 不應要求讀 instructions.md'
 }
 
 exit (Complete-TestRun)

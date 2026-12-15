@@ -20,9 +20,9 @@ function Get-AgyTaskTypeSetting {
     $settings = [ordered]@{
         review = [pscustomobject]@{ report_check = 'review-manifest'; executor_label = '審查者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $true; structured = $false; images = $false; mcp = $false }
         factcheck = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $false }
-        design = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $false; inventory = $false; structured = $true; images = $false; mcp = $false }
+        design = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $true; images = $false; mcp = $false }
         generate = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @(); read_instructions = $false; inventory = $false; structured = $false; images = $true; mcp = $false }
-        test = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('execution_root', 'ai-agents', 'report_line_root'); read_instructions = $false; inventory = $false; structured = $false; images = $false; mcp = $true }
+        test = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('execution_root', 'ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $true }
     }
     if (-not $PSBoundParameters.ContainsKey('TaskType')) { return $settings }
     # OrderedDictionary 的鍵查詢不分大小寫，先以區分大小寫的比對確認受理。
