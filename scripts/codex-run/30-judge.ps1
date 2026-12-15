@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# 事件流判讀、用量與結果判定。結果只依四項：結束碼、最後訊息、報告檔、服務端拒絕種類。依賴 00-common.ps1。
+# 事件流判讀、用量與結果判定。結果只依四項：結束碼、最後訊息、報告檔、服務端拒絕種類。依賴 run-common\00-common.ps1。
 
 function Get-RunLocalFailurePattern {
     # 本地失敗詞彙：命中者視為本機執行失敗，不屬服務端拒絕，不觸發未分類換帳號。

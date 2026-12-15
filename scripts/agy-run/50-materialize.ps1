@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# agy 入口由輸出產生報告。依賴 codex-run\00-common.ps1。
+# agy 入口由輸出產生報告。依賴 run-common\00-common.ps1。
 
 function Write-AgyReport {
     [CmdletBinding()]

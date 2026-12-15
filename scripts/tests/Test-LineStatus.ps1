@@ -933,7 +933,7 @@ exit 0
         @($usageRunFailParsed.warnings) -contains 'Antigravity 額度無法查詢（結束碼 3），未顯示額度'
     }
     # 派工程式中斷後的待判定（pending）：存活判定取自紀錄的 processes，時限推導取自 -NowUtc；使用獨立 fixture 根目錄與獨立的彙整呼叫。
-    . (Join-Path $PSScriptRoot '..\codex-run\15-liveness.ps1')
+    . (Join-Path $PSScriptRoot '..\run-common\15-liveness.ps1')
     $pendProcs = New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'
     function Start-PendProcess {
         $process = Start-Process -FilePath $hostPath -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 300') -PassThru -WindowStyle Hidden
@@ -1061,13 +1061,13 @@ exit 0
         $openPath = Join-Path $tempRoot 'open-check\open.record.json'
         $donePath = Join-Path $tempRoot 'open-check\done.record.json'
         & {
-            . (Join-Path $PSScriptRoot '..\codex-run\00-common.ps1')
+            . (Join-Path $PSScriptRoot '..\run-common\00-common.ps1')
             Write-RunJsonAtomic -Path $openPath -InputObject ([ordered]@{ run_key = 'open'; started_utc = $startedRecent; ended_utc = $null; result = $null; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity)) })
             Write-RunJsonAtomic -Path $donePath -InputObject ([ordered]@{ run_key = 'done'; started_utc = $startedRecent; ended_utc = $startedRecent; result = 'success'; processes = $null })
         }
         $childPath = Join-Path $tempRoot 'open-check\child.record.json'
         & {
-            . (Join-Path $PSScriptRoot '..\codex-run\00-common.ps1')
+            . (Join-Path $PSScriptRoot '..\run-common\00-common.ps1')
             Write-RunJsonAtomic -Path $childPath -InputObject ([ordered]@{ run_key = 'child'; started_utc = $startedRecent; ended_utc = $null; result = $null; processes = (New-PendProcesses -Owner (New-PendOwner -Identity $deadOwner.Identity) -Child (New-PendChild -Identity $deadChild.Identity)) })
         }
         Test-Case D-PEND-11 { (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $openPath) })) -eq $true -and (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $donePath) })) -eq $false -and (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $openPath) }) -RequireChild) -eq $false -and (Test-RunRecordOpen -Items @([pscustomobject]@{ File = (Get-Item -LiteralPath $childPath) }) -RequireChild) -eq $true }

@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# 權限設定參數、exec 引數組成、MXC 偵測與 codex 執行檔解析。依賴 00-common.ps1、20-process.ps1。
+# 權限設定參數、exec 引數組成、MXC 偵測與 codex 執行檔解析。依賴 run-common\00-common.ps1、run-common\20-process.ps1。
 
 $script:RunPermissionProfileName = 'dispatch_review'
 $script:RunGlobScanMaxDepth = 6

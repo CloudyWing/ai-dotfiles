@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # agy 入口 test（測試取證）的 MCP 支援：工作區 MCP 設定、全域名稱衝突檢查、allow 規則、事件流的 MCP 呼叫統計與桌面截圖收集。
-# 依賴 codex-run\00-common.ps1（Get-RunJsonProperty、Get-RunSha256File）與 55-mcp-evidence.ps1（Get-RunOutputArtifact）。
+# 依賴 run-common\00-common.ps1（Get-RunJsonProperty、Get-RunSha256File）與 55-mcp-evidence.ps1（Get-RunOutputArtifact）。
 # 登錄表 mcpServers 的名稱在 agy 內一律加前綴 aia-（design 2.4），與使用者全域 mcp_config.json 的伺服器名稱區隔。
 
 $script:AgyMcpServerPrefix = 'aia-'

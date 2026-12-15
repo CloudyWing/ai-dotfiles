@@ -12,7 +12,7 @@ $clearScript = Join-Path $scriptsRoot 'Clear-CodexAccountHealth.ps1'
 $selectorScript = Join-Path $scriptsRoot 'Select-DispatchExecutor.ps1'
 $hostPath = [Environment]::ProcessPath
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-. (Join-Path $scriptsRoot 'codex-run\00-common.ps1')
+. (Join-Path $scriptsRoot 'run-common\00-common.ps1')
 . (Join-Path $scriptsRoot 'codex-run\40-accounts.ps1')
 
 function Invoke-ClearScript {
@@ -254,6 +254,7 @@ try {
         $null = New-Item -ItemType Directory -Path $isoScripts -Force
         Copy-Item -LiteralPath $clearScript -Destination $isoScripts
         Copy-Item -LiteralPath (Join-Path $scriptsRoot 'codex-run') -Destination $isoScripts -Recurse
+        Copy-Item -LiteralPath (Join-Path $scriptsRoot 'run-common') -Destination $isoScripts -Recurse
         Copy-Item -LiteralPath (Join-Path $scriptsRoot 'lib') -Destination $isoScripts -Recurse
         $savedCeiling = [Environment]::GetEnvironmentVariable('GIT_CEILING_DIRECTORIES')
         [Environment]::SetEnvironmentVariable('GIT_CEILING_DIRECTORIES', (Split-Path -Parent $iso))

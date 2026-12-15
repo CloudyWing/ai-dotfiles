@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 . (Join-Path $PSScriptRoot 'agy-run-fixtures\AgyTestHelpers.ps1')
-foreach ($name in @('00-common.ps1', '20-process.ps1')) { . (Join-Path $scriptsRoot ('codex-run\' + $name)) }
+foreach ($name in @('00-common.ps1', '20-process.ps1')) { . (Join-Path $scriptsRoot ('run-common\' + $name)) }
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 . (Join-Path $scriptsRoot 'agy-run\20-launch.ps1')
 . (Join-Path $scriptsRoot 'agy-run\50-materialize.ps1')

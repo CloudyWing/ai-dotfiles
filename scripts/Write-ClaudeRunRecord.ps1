@@ -22,7 +22,7 @@ End 時 targets 已被刪除或來源狀態無法計算，視為來源已變：s
 
 存活依據：Start 在初稿記下 processes 欄位（machine，以及 owner：呼叫端往上走查祖先行程，取最近一個名稱為 claude 的 Claude Code 主行程，記 pid、name 與 start_utc）。
 找不到主行程（例如以 node 執行的 Claude Code，或祖先鏈被截斷）時 owner 為 null、capture_error 記原因，stderr 輸出一行警告，Start 仍成功，讀取端沿用時限判定。
-未結束的紀錄由 Get-RunRecordState（codex-run\15-liveness.ps1）判定狀態：主行程已不存在時為 pending（待判定，結果不明），此時 Start 的拒絕訊息附狀態與收尾指引。
+未結束的紀錄由 Get-RunRecordState（run-common\15-liveness.ps1）判定狀態：主行程已不存在時為 pending（待判定，結果不明），此時 Start 的拒絕訊息附狀態與收尾指引。
 pending 的紀錄由新的協調者 Session 對該次執行 -Action End 收尾，End 不核對 processes，依目前的報告與來源狀態判定 result，之後可重新 Start（整筆重跑，不續行）。
 來源快照只涵蓋派遣檔 targets，不涵蓋 targets 以外的寫入，Claude 審查者沒有沙盒限制寫入範圍。
 
@@ -91,9 +91,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 
-$moduleRoot = Join-Path $PSScriptRoot 'codex-run'
-foreach ($module in @('00-common.ps1', '10-order.ps1', '15-liveness.ps1', '35-review-check.ps1', '45-profile-sync.ps1', '50-source-state.ps1', '55-mcp-evidence.ps1')) {
-    . (Join-Path $moduleRoot $module)
+foreach ($module in @('run-common\00-common.ps1', 'codex-run\10-order.ps1', 'run-common\15-liveness.ps1', 'run-common\35-review-check.ps1', 'codex-run\45-profile-sync.ps1', 'run-common\50-source-state.ps1', 'run-common\55-mcp-evidence.ps1')) {
+    . (Join-Path $PSScriptRoot $module)
 }
 
 function ConvertTo-RecordIsoTime {

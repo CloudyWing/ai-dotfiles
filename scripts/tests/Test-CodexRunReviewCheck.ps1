@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
-$moduleRoot = Join-Path $scriptsRoot 'codex-run'
+$moduleRoot = Join-Path $scriptsRoot 'run-common'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 foreach ($module in @('00-common.ps1', '35-review-check.ps1')) { . (Join-Path $moduleRoot $module) }
 $wrapperPath = Join-Path $scriptsRoot 'Test-CodexReviewReport.ps1'

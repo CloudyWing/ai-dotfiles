@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # agy 入口的啟動：找執行檔、組命令列與 prompt、啟動並等待子行程。
-# 依賴 codex-run\00-common.ps1 與 20-process.ps1（只用 New-RunProcessStartInfo、Remove-RunSecretEnvironmentVariable、Invoke-RunWithoutStdHandleInheritance）。
+# 依賴 run-common\00-common.ps1 與 20-process.ps1（只用 New-RunProcessStartInfo、Remove-RunSecretEnvironmentVariable、Invoke-RunWithoutStdHandleInheritance）。
 
 # prompt 超過此字元數時不以命令列傳遞，改走 --input-format stream-json 的標準輸入（Windows 命令列上限 32767 字元）。
 $script:AgyPromptArgumentLimit = 24000

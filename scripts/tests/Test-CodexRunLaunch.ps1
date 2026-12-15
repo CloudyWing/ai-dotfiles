@@ -11,8 +11,10 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $moduleRoot = Join-Path $scriptsRoot 'codex-run'
+$commonRoot = Join-Path $scriptsRoot 'run-common'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-foreach ($module in @('00-common.ps1', '20-process.ps1', '25-sandbox.ps1')) { . (Join-Path $moduleRoot $module) }
+foreach ($module in @('00-common.ps1', '20-process.ps1')) { . (Join-Path $commonRoot $module) }
+. (Join-Path $moduleRoot '25-sandbox.ps1')
 
 $hostPath = [Environment]::ProcessPath
 $startedPids = New-Object 'System.Collections.Generic.List[int]'
@@ -503,10 +505,10 @@ try {
             Assert-True (Test-Path -LiteralPath (Join-Path $script:argsRun.Home 'args.json')) '假 codex 以 CODEX_HOME 為落點，代表值正確'
         }
         Test-Case 'START-WRAPPED 每個 .Start() 都位於 Invoke-RunWithoutStdHandleInheritance 的 ScriptBlock 內' {
-            foreach ($file in @('20-process.ps1', '25-sandbox.ps1')) {
+            foreach ($file in @('run-common\20-process.ps1', 'codex-run\25-sandbox.ps1')) {
                 $tokens = $null
                 $errors = $null
-                $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $moduleRoot $file), [ref]$tokens, [ref]$errors)
+                $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scriptsRoot $file), [ref]$tokens, [ref]$errors)
                 Assert-Equal 0 ($errors.Count) ($file + ' 解析失敗')
                 $calls = @($ast.FindAll({
                             param($node)
@@ -580,8 +582,8 @@ exit 0
         $restorePath = Join-Path $probeDir 'restore-probe.ps1'
         [IO.File]::WriteAllText($probePath, $probeText, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
         [IO.File]::WriteAllText($restorePath, $restoreProbeText, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
-        $commonPath = Join-Path $moduleRoot '00-common.ps1'
-        $processModule = Join-Path $moduleRoot '20-process.ps1'
+        $commonPath = Join-Path $commonRoot '00-common.ps1'
+        $processModule = Join-Path $commonRoot '20-process.ps1'
 
         function Invoke-HandleProbe {
             param([ValidateSet('guarded', 'unguarded')][string]$Mode)
@@ -710,7 +712,7 @@ exit 0
             $eventsPath = Join-Path $root 'flush.events.jsonl'
             $stderrPath = Join-Path $root 'flush.stderr.txt'
             [Environment]::SetEnvironmentVariable('FAKE_MODE', 'emit-then-sleep')
-            $job = Start-ThreadJob -ArgumentList @($moduleRoot, $fakeCodex, $codexHome, $eventsPath, $stderrPath) -ScriptBlock {
+            $job = Start-ThreadJob -ArgumentList @($commonRoot, $fakeCodex, $codexHome, $eventsPath, $stderrPath) -ScriptBlock {
                 param($ModuleRoot, $Fake, $CodexHome, $Events, $Stderr)
                 Set-StrictMode -Version Latest
                 $ErrorActionPreference = 'Stop'

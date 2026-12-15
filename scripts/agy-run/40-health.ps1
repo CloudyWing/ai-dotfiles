@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# agy 健康記錄的寫入與清除，是 agy-health.json 唯一的寫入點。依賴 codex-run\00-common.ps1（Enter-RunFileLock、Write-RunJsonAtomic）
+# agy 健康記錄的寫入與清除，是 agy-health.json 唯一的寫入點。依賴 run-common\00-common.ps1（Enter-RunFileLock、Write-RunJsonAtomic）
 # 與 lib\agy-health.ps1（讀取與判定，由入口一併載入）。檔案位於 machine.json 同目錄，鎖檔為同目錄的 agy-health.lock。
 
 function Register-AgyHealth {

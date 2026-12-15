@@ -54,9 +54,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 
-$moduleRoot = Join-Path $PSScriptRoot 'codex-run'
-foreach ($module in (Get-ChildItem -LiteralPath $moduleRoot -Filter '*.ps1' | Sort-Object -Property Name)) {
-    . $module.FullName
+# 先載入與 agy 入口共用的 run-common，再載入 Codex 專用的 codex-run；兩個目錄各自依檔名排序。
+foreach ($moduleDirectory in @('run-common', 'codex-run')) {
+    $moduleRoot = Join-Path $PSScriptRoot $moduleDirectory
+    foreach ($module in (Get-ChildItem -LiteralPath $moduleRoot -Filter '*.ps1' | Sort-Object -Property Name)) {
+        . $module.FullName
+    }
 }
 
 try {

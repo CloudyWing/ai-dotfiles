@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptsRoot
 $entryPath = Join-Path $scriptsRoot 'Invoke-CodexRun.ps1'
-foreach ($module in @('00-common.ps1', '40-accounts.ps1')) { . (Join-Path $scriptsRoot ('codex-run\' + $module)) }
+foreach ($module in @('run-common\00-common.ps1', 'codex-run\40-accounts.ps1')) { . (Join-Path $scriptsRoot $module) }
 $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 $fence = '```'
 

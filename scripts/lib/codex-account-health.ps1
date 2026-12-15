@@ -2,7 +2,7 @@
 # Codex 帳號健康狀態的唯讀判定。解析主 checkout 的 machine.json 路徑、讀取登記帳號、讀取健康狀態檔與檔位設定檔的主要 model，
 # 並判定「某檔位在某帳號上是否可用」。選派入口（Select-DispatchExecutor.ps1）與派工入口（codex-run\40-accounts.ps1）共用本檔，
 # 兩者不各自實作到期比較與鍵比對。
-# 本檔只定義函式，載入時不設定任何變數，函式不依賴呼叫端的變數，也不載入其他檔案，也不依賴 codex-run 的任何函式。
+# 本檔只定義函式，載入時不設定任何變數，函式不依賴呼叫端的變數，也不載入其他檔案，也不依賴 run-common 或 codex-run 的任何函式。
 # 與選派入口相同，只讀檔，不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程
 # （Test-SelectDispatchExecutor.ps1 的 S03、S06 與 Test-CodexRunHealth.ps1 同時檢查本檔）。健康狀態檔的寫入只在 codex-run\40-accounts.ps1。
 

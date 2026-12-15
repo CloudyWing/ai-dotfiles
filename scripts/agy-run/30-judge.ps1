@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# agy 入口的輸出解析與結果判定。只讀輸出檔與傳入的文字，不寫檔。依賴 codex-run\00-common.ps1（Get-RunJsonProperty）。
+# agy 入口的輸出解析與結果判定。只讀輸出檔與傳入的文字，不寫檔。依賴 run-common\00-common.ps1（Get-RunJsonProperty）。
 
 # 服務端拒絕與登入失效的樣式。P1 取得的實際樣本只有 model 不支援（g2-model-bogus）；額度用完與登入失效取不到實際輸出，
 # 樣式暫定，取自官方文件的 authentication required 與 agy.exe 的靜態字串（UNAUTHENTICATED、QUOTA_EXHAUSTED、RESOURCE_EXHAUSTED、

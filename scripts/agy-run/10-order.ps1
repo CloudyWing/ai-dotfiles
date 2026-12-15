@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # agy 入口的派遣檔解析與啟動前檢查。派遣檔格式與 codex-run 相同（schema ai-agents.codex-run-order.v1），
-# 差異只在 profile（取 antigravity 執行者 id）與受理的 task_type。依賴 codex-run\00-common.ps1 與 lib\executor-registry.ps1。
+# 差異只在 profile（取 antigravity 執行者 id）與受理的 task_type。依賴 run-common\00-common.ps1 與 lib\executor-registry.ps1。
 
 function Get-AgyTaskTypeSetting {
     [CmdletBinding()]

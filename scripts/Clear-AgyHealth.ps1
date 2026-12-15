@@ -47,7 +47,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 
-. (Join-Path $PSScriptRoot 'codex-run\00-common.ps1')
+. (Join-Path $PSScriptRoot 'run-common\00-common.ps1')
 . (Join-Path $PSScriptRoot 'lib\codex-account-health.ps1')
 . (Join-Path $PSScriptRoot 'lib\agy-health.ps1')
 . (Join-Path $PSScriptRoot 'agy-run\40-health.ps1')

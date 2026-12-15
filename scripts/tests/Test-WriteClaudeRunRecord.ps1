@@ -9,7 +9,7 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $recordScript = Join-Path $scriptsRoot 'Write-ClaudeRunRecord.ps1'
 $costScript = Join-Path $scriptsRoot 'Get-LineCost.ps1'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-. (Join-Path $scriptsRoot 'codex-run\15-liveness.ps1')
+. (Join-Path $scriptsRoot 'run-common\15-liveness.ps1')
 
 function Invoke-Concurrent {
     [CmdletBinding()]
@@ -375,7 +375,7 @@ try {
         $lockPath = Join-Path $root 'held.lock'
         $holder = New-Object System.IO.FileStream -ArgumentList @($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try {
-            $common = Join-Path $scriptsRoot 'codex-run\00-common.ps1'
+            $common = Join-Path $scriptsRoot 'run-common\00-common.ps1'
             # 路徑以參數傳入暫存腳本，不經字串內插，路徑含單引號等字元時也不受影響。
             $probeScript = Join-Path $root 'lock-probe.ps1'
             Write-TestUtf8 -Path $probeScript -Text ("param([string]`$Common, [string]`$LockPath)`n. `$Common`ntry { `$null = Enter-RunFileLock -Path `$LockPath -TimeoutSeconds 1; 'acquired' } catch { `$_.Exception.Data['Code'] + ':' + `$_.Exception.Data['ExitCode'] }`n")
@@ -485,9 +485,10 @@ try {
         $null = New-Item -ItemType Directory -Path (Join-Path $copyScripts 'dispatch') -Force
         Copy-Item -LiteralPath $recordScript -Destination $copyScripts
         Copy-Item -LiteralPath (Join-Path $scriptsRoot 'codex-run') -Destination (Join-Path $copyScripts 'codex-run') -Recurse
+        Copy-Item -LiteralPath (Join-Path $scriptsRoot 'run-common') -Destination (Join-Path $copyScripts 'run-common') -Recurse
         Copy-Item -LiteralPath (Join-Path $scriptsRoot 'lib') -Destination (Join-Path $copyScripts 'lib') -Recurse
         Copy-Item -LiteralPath (Join-Path $scriptsRoot 'dispatch\executor-registry.json') -Destination (Join-Path $copyScripts 'dispatch\executor-registry.json')
-        $copyState = Join-Path $copyScripts 'codex-run\50-source-state.ps1'
+        $copyState = Join-Path $copyScripts 'run-common\50-source-state.ps1'
         $originalState = [IO.File]::ReadAllText($copyState)
         $copyRecordScript = Join-Path $copyScripts 'Write-ClaudeRunRecord.ps1'
         foreach ($variant in @('coded', 'plain')) {

@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # 派工執行紀錄的存活判定與狀態推導。只含唯讀函式，不依賴其他模組，不寫檔、不呼叫網路。
-# Invoke-CodexRun.ps1 依檔名排序載入；Invoke-AgyRun.ps1、Write-ClaudeRunRecord.ps1 與 Get-LineStatus.ps1 明列載入，不單獨執行。
+# Invoke-CodexRun.ps1 與 Invoke-AgyRun.ps1 依檔名排序載入 run-common；Write-ClaudeRunRecord.ps1 與 Get-LineStatus.ps1 明列載入，不單獨執行。
 
 function Get-RunProcessProperty {
     [CmdletBinding()]

@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # agy 入口的流程編排：派遣檔、啟動前檢查、權限前置檢查、單次嘗試、紀錄、成本列、健康記錄與結果文件。
-# 依賴 codex-run 的 00、20、35、50、55、60 模組與 agy-run 的 10 至 50 模組、lib\executor-registry.ps1、lib\agy-health.ps1、lib\agy-settings.ps1，
+# 依賴 run-common 的 00、20、35、50、55、60 模組與 agy-run 的 10 至 50 模組、lib\executor-registry.ps1、lib\agy-health.ps1、lib\agy-settings.ps1，
 # 由 scripts\Invoke-AgyRun.ps1 載入。入口只啟動一次 agy，不自動重試，重跑由協調者依「執行者轉移」計次。
 
 # 全域設定含寫入類 allow 規則時的處置。固定為 enforce：發現即以 AgyPermissionRulesUnsafe 結束碼 3 停止，不啟動 agy（design 7 B3，使用者已拍板）。

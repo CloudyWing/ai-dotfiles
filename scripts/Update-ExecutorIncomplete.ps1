@@ -72,7 +72,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 
-. (Join-Path $PSScriptRoot 'codex-run\00-common.ps1')
+. (Join-Path $PSScriptRoot 'run-common\00-common.ps1')
 . (Join-Path $PSScriptRoot 'lib\executor-registry.ps1')
 
 $slugPattern = '^[a-z0-9]+(?:-[a-z0-9]+)*$'

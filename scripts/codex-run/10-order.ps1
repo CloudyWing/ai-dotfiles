@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# 派遣檔解析與啟動前檢查。依賴 00-common.ps1。
+# 派遣檔解析與啟動前檢查。依賴 run-common\00-common.ps1。
 
 function Get-RunTaskTypeSetting {
     [CmdletBinding()]

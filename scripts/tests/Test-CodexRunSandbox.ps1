@@ -9,8 +9,10 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $moduleRoot = Join-Path $scriptsRoot 'codex-run'
+$commonRoot = Join-Path $scriptsRoot 'run-common'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-foreach ($module in @('00-common.ps1', '20-process.ps1', '25-sandbox.ps1')) { . (Join-Path $moduleRoot $module) }
+foreach ($module in @('00-common.ps1', '20-process.ps1')) { . (Join-Path $commonRoot $module) }
+. (Join-Path $moduleRoot '25-sandbox.ps1')
 
 try {
     $root = New-TestDirectory -Name 'sandbox'

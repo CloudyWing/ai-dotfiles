@@ -68,10 +68,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 
-# 共用 codex-run 的通用函式、行程啟動、審查報告檢查、來源狀態與成本列，不載入 codex-run 的帳號、沙盒與 Codex 派遣檔解析。
-$codexModuleRoot = Join-Path $PSScriptRoot 'codex-run'
-foreach ($name in @('00-common.ps1', '15-liveness.ps1', '20-process.ps1', '35-review-check.ps1', '50-source-state.ps1', '55-mcp-evidence.ps1', '60-ledger.ps1')) {
-    . (Join-Path $codexModuleRoot $name)
+# 共用 run-common 的執行期模組（通用函式、行程啟動、審查報告檢查、來源狀態與成本列），依檔名排序載入；不載入 codex-run。
+$commonModuleRoot = Join-Path $PSScriptRoot 'run-common'
+foreach ($module in (Get-ChildItem -LiteralPath $commonModuleRoot -Filter '*.ps1' | Sort-Object -Property Name)) {
+    . $module.FullName
 }
 . (Join-Path $PSScriptRoot 'lib\executor-registry.ps1')
 . (Join-Path $PSScriptRoot 'lib\codex-account-health.ps1')

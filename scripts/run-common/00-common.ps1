@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# 派工新入口的通用函式與常數。由 scripts\Invoke-CodexRun.ps1 依檔名排序 dot-source，不單獨執行。
+# 派工新入口的通用函式與常數。由 scripts\Invoke-CodexRun.ps1 與 scripts\Invoke-AgyRun.ps1 依檔名排序 dot-source，不單獨執行。
 
 function New-RunError {
     [CmdletBinding()]

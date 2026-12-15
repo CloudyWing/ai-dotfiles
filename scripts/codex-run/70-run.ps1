@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # 一次發動的流程編排：派遣檔、啟動前檢查、MXC 偵測、逐帳號嘗試、紀錄、成本列與結果文件。
-# 依賴 00 至 60 各模組，由 scripts\Invoke-CodexRun.ps1 載入。
+# 依賴 run-common 的 00、15、20、35、50、55、60 模組與 codex-run 的 10 至 45 模組，由 scripts\Invoke-CodexRun.ps1 載入。
 
 function Write-RunDiagnostic {
     param([Parameter(Mandatory)][string]$Message)

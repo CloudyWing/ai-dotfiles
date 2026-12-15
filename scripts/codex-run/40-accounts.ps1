@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# 帳號登記、登入檢查、檔位 model、健康狀態與帳號選擇。依賴 00-common.ps1。
+# 帳號登記、登入檢查、檔位 model、健康狀態與帳號選擇。依賴 run-common\00-common.ps1。
 # machine.json、codex-account-health.json、codex-account.lock 位於主 checkout 的 .local。
 # 帳號清單、檔位 model、健康狀態讀取與可用性判定在 ..\lib\codex-account-health.ps1（唯讀，與選派入口共用同一份），
 # 本檔對它們保留原函式名稱的薄包裝，並負責健康狀態檔的寫入（唯一的寫入點）、鎖與帳號候選排序。

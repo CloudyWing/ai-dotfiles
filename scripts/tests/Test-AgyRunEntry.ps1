@@ -10,8 +10,8 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $entryPath = Join-Path $scriptsRoot 'Invoke-AgyRun.ps1'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 . (Join-Path $PSScriptRoot 'agy-run-fixtures\AgyTestHelpers.ps1')
-. (Join-Path $scriptsRoot 'codex-run\00-common.ps1')
-. (Join-Path $scriptsRoot 'codex-run\15-liveness.ps1')
+. (Join-Path $scriptsRoot 'run-common\00-common.ps1')
+. (Join-Path $scriptsRoot 'run-common\15-liveness.ps1')
 $hostPath = [Environment]::ProcessPath
 $fence = '```'
 

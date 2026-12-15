@@ -18,7 +18,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$moduleRoot = Join-Path $PSScriptRoot 'codex-run'
+$moduleRoot = Join-Path $PSScriptRoot 'run-common'
 . (Join-Path $moduleRoot '00-common.ps1')
 . (Join-Path $moduleRoot '35-review-check.ps1')
 

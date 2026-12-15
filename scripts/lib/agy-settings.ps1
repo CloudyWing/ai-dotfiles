@@ -1,7 +1,7 @@
 ﻿#Requires -Version 7.0
 # agy 全域權限設定的唯讀檢查。入口（Invoke-AgyRun.ps1 的前置檢查）與 Setup 的 -Check（lib\setup-check.ps1）共用本檔，
 # 兩者不各自實作寫入類規則的辨識。
-# 本檔只定義函式，載入時不設定任何變數，不載入其他檔案，也不依賴 codex-run 的任何函式。
+# 本檔只定義函式，載入時不設定任何變數，不載入其他檔案，也不依賴 run-common 或 codex-run 的任何函式。
 # 只讀檔，不寫檔、不刪檔、不啟動外部行程、不呼叫網路、不讀取環境變數。
 
 function Get-AgySettingsPath {

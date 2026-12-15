@@ -7,8 +7,10 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $moduleRoot = Join-Path $scriptsRoot 'codex-run'
+$commonRoot = Join-Path $scriptsRoot 'run-common'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-foreach ($module in @('00-common.ps1', '40-accounts.ps1')) { . (Join-Path $moduleRoot $module) }
+. (Join-Path $commonRoot '00-common.ps1')
+. (Join-Path $moduleRoot '40-accounts.ps1')
 $savedCodexHome = [Environment]::GetEnvironmentVariable('CODEX_HOME')
 
 try {

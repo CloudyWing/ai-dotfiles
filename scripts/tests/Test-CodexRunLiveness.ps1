@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-. (Join-Path $scriptsRoot 'codex-run\15-liveness.ps1')
+. (Join-Path $scriptsRoot 'run-common\15-liveness.ps1')
 
 $started = New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'
 

@@ -81,7 +81,7 @@
 
 ## 執行紀錄的狀態
 
-執行紀錄的 `result` 是唯一持久化的完成標記，非 `null` 即已完成。其餘狀態由讀取端依紀錄的 `processes` 與時限推導，不寫回紀錄檔。外部執行者與 Claude 執行者的紀錄共用同一套狀態值，判讀實作只在 `scripts/codex-run/15-liveness.ps1` 的 `Get-RunRecordState`，`scripts/Get-LineStatus.ps1` 與 `scripts/Write-ClaudeRunRecord.ps1` 都呼叫它。
+執行紀錄的 `result` 是唯一持久化的完成標記，非 `null` 即已完成。其餘狀態由讀取端依紀錄的 `processes` 與時限推導，不寫回紀錄檔。外部執行者與 Claude 執行者的紀錄共用同一套狀態值，判讀實作只在 `scripts/run-common/15-liveness.ps1` 的 `Get-RunRecordState`，`scripts/Get-LineStatus.ps1` 與 `scripts/Write-ClaudeRunRecord.ps1` 都呼叫它。
 
 `processes` 記錄判定存活所需的行程識別，各欄如下。
 

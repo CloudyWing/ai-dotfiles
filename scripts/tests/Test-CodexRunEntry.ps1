@@ -8,10 +8,11 @@ $ErrorActionPreference = 'Stop'
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptsRoot
 $moduleRoot = Join-Path $scriptsRoot 'codex-run'
+$commonRoot = Join-Path $scriptsRoot 'run-common'
 $entryPath = Join-Path $scriptsRoot 'Invoke-CodexRun.ps1'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-. (Join-Path $moduleRoot '00-common.ps1')
-. (Join-Path $moduleRoot '15-liveness.ps1')
+. (Join-Path $commonRoot '00-common.ps1')
+. (Join-Path $commonRoot '15-liveness.ps1')
 $fakeCodexText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'codex-run-fixtures\fake-codex.ps1'))
 $hostPath = [Environment]::ProcessPath
 $savedScenarioDir = [Environment]::GetEnvironmentVariable('FAKE_CODEX_SCENARIO_DIR')
@@ -349,6 +350,7 @@ try {
         $null = New-Item -ItemType Directory -Path $worktreeScripts -Force
         Copy-Item -LiteralPath $entryPath -Destination $worktreeScripts
         Copy-Item -LiteralPath $moduleRoot -Destination (Join-Path $worktreeScripts 'codex-run') -Recurse
+        Copy-Item -LiteralPath $commonRoot -Destination (Join-Path $worktreeScripts 'run-common') -Recurse
         Copy-Item -LiteralPath (Join-Path $scriptsRoot 'lib') -Destination (Join-Path $worktreeScripts 'lib') -Recurse
         $null = New-Item -ItemType Directory -Path (Join-Path $worktreeScripts 'dispatch') -Force
         Copy-Item -LiteralPath (Join-Path $scriptsRoot 'dispatch\executor-registry.json') -Destination (Join-Path $worktreeScripts 'dispatch\executor-registry.json')
@@ -661,7 +663,7 @@ try {
         $wrapper = Join-Path $e19.Base 'Invoke-ShortGrace.ps1'
         $wrapperText = "param([string]`$DispatchFile, [string]`$CodexPath, [string]`$MachineConfigPath, [switch]`$SkipProfileCheck)`n" +
         "Set-StrictMode -Version Latest`n`$ErrorActionPreference = 'Stop'`n" +
-        "foreach (`$module in (Get-ChildItem -LiteralPath '" + $moduleRoot + "' -Filter '*.ps1' | Sort-Object -Property Name)) { . `$module.FullName }`n" +
+        "foreach (`$moduleDirectory in @('" + $commonRoot + "', '" + $moduleRoot + "')) { foreach (`$module in (Get-ChildItem -LiteralPath `$moduleDirectory -Filter '*.ps1' | Sort-Object -Property Name)) { . `$module.FullName } }`n" +
         "`$outcome = Invoke-CodexRunMain -DispatchFile `$DispatchFile -CodexPath `$CodexPath -MachineConfigPath `$MachineConfigPath -TurnEndGraceSeconds 3 -SkipProfileCheck:`$SkipProfileCheck`n" +
         "[Console]::Out.WriteLine((ConvertTo-AsciiJson -InputObject `$outcome.Document -Depth 10 -Compress))`nexit `$outcome.ExitCode`n"
         Write-TestUtf8 -Path $wrapper -Text $wrapperText
@@ -809,7 +811,7 @@ try {
         $wrapper = Join-Path $Environment.Base 'Invoke-LinkShim.ps1'
         $text = "param([string]`$DispatchFile, [string]`$CodexPath, [string]`$MachineConfigPath, [string]`$ProfileSourceRoot, [string]`$NowUtc)`n" +
         "Set-StrictMode -Version Latest`n`$ErrorActionPreference = 'Stop'`n" +
-        "foreach (`$module in (Get-ChildItem -LiteralPath '" + $moduleRoot + "' -Filter '*.ps1' | Sort-Object -Property Name)) { . `$module.FullName }`n" +
+        "foreach (`$moduleDirectory in @('" + $commonRoot + "', '" + $moduleRoot + "')) { foreach (`$module in (Get-ChildItem -LiteralPath `$moduleDirectory -Filter '*.ps1' | Sort-Object -Property Name)) { . `$module.FullName } }`n" +
         "function Get-CodexProfileLinkState { param([string]`$LinkPath, [string]`$TargetPath) return [pscustomobject]@{ state = 'ok'; path = `$LinkPath; expected_target = `$TargetPath; actual_target = `$TargetPath; kind = 'SymbolicLink'; fix_commands = [string[]]@(); fix_note = `$null } }`n" +
         "`$mainArguments = @{ DispatchFile = `$DispatchFile; CodexPath = `$CodexPath; MachineConfigPath = `$MachineConfigPath; ProfileSourceRoot = `$ProfileSourceRoot }`n" +
         "if (`$PSBoundParameters.ContainsKey('NowUtc')) { `$mainArguments['NowUtc'] = `$NowUtc }`n" +

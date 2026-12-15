@@ -11,7 +11,7 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $clearScript = Join-Path $scriptsRoot 'Clear-AgyHealth.ps1'
 $hostPath = [Environment]::ProcessPath
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-. (Join-Path $scriptsRoot 'codex-run\00-common.ps1')
+. (Join-Path $scriptsRoot 'run-common\00-common.ps1')
 . (Join-Path $scriptsRoot 'lib\agy-health.ps1')
 . (Join-Path $scriptsRoot 'agy-run\40-health.ps1')
 

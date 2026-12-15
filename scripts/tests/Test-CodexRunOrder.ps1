@@ -7,8 +7,9 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $moduleRoot = Join-Path $scriptsRoot 'codex-run'
+$commonRoot = Join-Path $scriptsRoot 'run-common'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
-. (Join-Path $moduleRoot '00-common.ps1')
+. (Join-Path $commonRoot '00-common.ps1')
 . (Join-Path $moduleRoot '10-order.ps1')
 . (Join-Path $moduleRoot '45-profile-sync.ps1')
 . (Join-Path $moduleRoot '70-run.ps1')
@@ -289,7 +290,7 @@ try {
         }
     }
     Test-Case 'ORDER-NO-LEGACY-REFERENCE 新模組不引用現行模組' {
-        $hits = @(Get-ChildItem -LiteralPath $moduleRoot -File | Select-String -Pattern 'scripts/dispatch|dispatch-evidence|common-runtime')
+        $hits = @(Get-ChildItem -LiteralPath $moduleRoot, $commonRoot -File | Select-String -Pattern 'scripts/dispatch|dispatch-evidence|common-runtime')
         Assert-Equal 0 ($hits.Count) ('發現引用：' + (@($hits | ForEach-Object { $_.Path + ':' + $_.LineNumber }) -join '; '))
     }
     Test-Case 'COMMON-HELPERS 通用函式行為' {

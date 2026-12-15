@@ -1,7 +1,7 @@
 ﻿#Requires -Version 7.0
 # agy 健康記錄的唯讀判定。讀取 machine.json 同目錄的 agy-health.json，判定「某 antigravity 執行者目前是否被擋」。
 # 選派入口（Select-DispatchExecutor.ps1）與派工入口（agy-run\40-health.ps1）共用本檔，兩者不各自實作到期比較與鍵比對。
-# 本檔只定義函式，載入時不設定任何變數，函式不依賴呼叫端的變數，不載入其他檔案（與 codex-account-health.ps1 互不載入），也不依賴 codex-run 的任何函式。
+# 本檔只定義函式，載入時不設定任何變數，函式不依賴呼叫端的變數，不載入其他檔案（與 codex-account-health.ps1 互不載入），也不依賴 run-common 或 codex-run 的任何函式。
 # 與選派入口相同，只讀檔，不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程（Test-SelectDispatchExecutor.ps1 的 S03、S06 同時檢查本檔）。
 # 健康記錄的寫入只在 agy-run\40-health.ps1。
 # 記錄規則：usage-limit 有效時擋下全部 antigravity 執行者（單一登入，沒有帳號概念）；model-not-supported 有效時擋下 model 相同的執行者。

@@ -10,7 +10,7 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $entryPath = Join-Path $scriptsRoot 'Invoke-AgyRun.ps1'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 . (Join-Path $PSScriptRoot 'agy-run-fixtures\AgyTestHelpers.ps1')
-. (Join-Path $scriptsRoot 'codex-run\00-common.ps1')
+. (Join-Path $scriptsRoot 'run-common\00-common.ps1')
 . (Join-Path $scriptsRoot 'lib\executor-registry.ps1')
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 . (Join-Path $scriptsRoot 'agy-run\50-materialize.ps1')
