@@ -16,7 +16,8 @@ foreach ($module in @('00-common.ps1', '20-process.ps1', '25-sandbox.ps1')) { . 
 
 $hostPath = [Environment]::ProcessPath
 $startedPids = New-Object 'System.Collections.Generic.List[int]'
-$envNames = @('FAKE_API_TOKEN', 'FAKE_SECRET_KEY', 'NUGET_API_KEY', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0')
+$extraDenyNames = @('FIXA_MY_API_KEY', 'FIXA_APIKEY', 'FIXA_PRIVATE_KEY', 'FIXA_GH_PAT', 'FIXA_CONNECTION_STRING', 'FIXA_CONNSTR', 'DATABASE_URL', 'AWS_ACCESS_KEY_ID')
+$envNames = @('FAKE_API_TOKEN', 'FAKE_SECRET_KEY', 'NUGET_API_KEY', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0') + $extraDenyNames
 $savedEnv = @{}
 foreach ($name in $envNames) { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
 
@@ -849,6 +850,17 @@ exit 0
             $envNamesSeen = @((Get-Content -LiteralPath (Join-Path $gitRun.Home 'env.txt') -Raw) -split "`n")
             Assert-True ($envNamesSeen -contains 'GIT_CONFIG_GLOBAL') 'GIT_CONFIG_GLOBAL'
             Assert-True ($envNamesSeen -contains 'GIT_CONFIG_NOSYSTEM') 'GIT_CONFIG_NOSYSTEM'
+        }
+        Test-Case '[FIX-ENV] NEW-PATTERNS 名單新增的 8 個樣式各一個名稱被移除並列入移除清單，PATHEXT、PSModulePath、CODEX_HOME、GIT_CONFIG_COUNT 保留' {
+            Set-FixtureEnvironment
+            foreach ($name in $extraDenyNames) { [Environment]::SetEnvironmentVariable($name, 'fixture-value') }
+            $run = Invoke-FakeRun -Mode 'args-stdin-env' -Name 'env-new-patterns'
+            $names = @((Get-Content -LiteralPath (Join-Path $run.Home 'env.txt') -Raw) -split "`n")
+            foreach ($name in $extraDenyNames) {
+                Assert-True (-not ($names -contains $name)) ($name + ' 仍存在於子行程環境')
+                Assert-True (@($run.Result.RemovedEnvironmentVariable) -contains $name) ($name + ' 應出現在回傳的移除清單')
+            }
+            foreach ($kept in @('PATHEXT', 'PSModulePath', 'CODEX_HOME', 'GIT_CONFIG_COUNT')) { Assert-True ($names -contains $kept) ($kept + ' 不應被移除') }
         }
         Test-Case '[FIX-ENV] ERRORS 名單缺少、無法匯入、結構異常時分別丟對應錯誤' {
             $startInfo = New-RunProcessStartInfo -FileName $fakeCodex -Argument @()

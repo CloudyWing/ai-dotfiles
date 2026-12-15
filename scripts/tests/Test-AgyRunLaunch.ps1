@@ -103,6 +103,24 @@ Test-Case 'L11 機密環境變數在啟動前移除，額外環境變數設到�
     }
     finally { [Environment]::SetEnvironmentVariable('FAKE_API_TOKEN', $saved) }
 }
+Test-Case 'L11b 名單新增的 8 個樣式各一個名稱在啟動前移除，PATHEXT、PSModulePath、GIT_CONFIG_COUNT 保留' {
+    $denyNames = @('FIXA_MY_API_KEY', 'FIXA_APIKEY', 'FIXA_PRIVATE_KEY', 'FIXA_GH_PAT', 'FIXA_CONNECTION_STRING', 'FIXA_CONNSTR', 'DATABASE_URL', 'AWS_ACCESS_KEY_ID')
+    $keepNames = @('GIT_CONFIG_COUNT')
+    $saved = @{}
+    foreach ($name in @($denyNames + $keepNames)) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+    foreach ($name in $denyNames) { [Environment]::SetEnvironmentVariable($name, 'fixture-value') }
+    [Environment]::SetEnvironmentVariable('GIT_CONFIG_COUNT', '1')
+    try {
+        $run = Invoke-FakeAgy -Name 'p11b' -Scenario @{ response = 'x' }
+        $names = @($run.Calls[0].env_names)
+        foreach ($name in $denyNames) {
+            Assert-True ($names -notcontains $name) ($name + ' 不得到達 agy')
+            Assert-True ($run.Process.RemovedEnvironmentVariable -contains $name) ($name + ' 應記錄為被移除')
+        }
+        foreach ($kept in @('PATHEXT', 'PSModulePath', 'GIT_CONFIG_COUNT')) { Assert-True ($names -contains $kept) ($kept + ' 不應被移除') }
+    }
+    finally { foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
+}
 Test-Case 'L12 逾時：終止整棵行程樹，TerminatedBy 為 timeout' {
     $started = [DateTime]::UtcNow
     $run = Invoke-FakeAgy -Name 'p12' -Scenario @{ response = 'x'; hang_seconds = 60 } -TimeoutSeconds 3
