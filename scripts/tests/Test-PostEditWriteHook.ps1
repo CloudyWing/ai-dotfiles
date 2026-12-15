@@ -105,6 +105,30 @@ try {
         Assert-True ($lines[2] -ceq '  written line 1: 這是重點：所有請求都會驗證。') ('候選行不符：' + $lines[2])
     }
 
+    Test-Case 'E04b 行首白名單標籤冒號不遮蔽同行後段的散文冒號，該行列為候選' {
+        $text = "說明：先執行建置：所有請求都會驗證。`n"
+        [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text))
+        Assert-True ($lines.Count -eq 3) ('行數不符：' + ($lines -join ' / '))
+        Assert-True ($lines[1].StartsWith("[post-edit-write hook] REVIEW: $mdPath has candidate prose-colon lines in the text written by this operation", [StringComparison]::Ordinal)) ('REVIEW 行不符：' + $lines[1])
+        Assert-True ($lines[2] -ceq '  written line 1: 說明：先執行建置：所有請求都會驗證。') ('候選行不符：' + $lines[2])
+    }
+
+    Test-Case 'E04c 只有行首白名單標籤冒號的完整句不列候選' {
+        $text = "說明：所有請求都會驗證。`n"
+        [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text))
+        Assert-True ($lines.Count -eq 1 -and $lines[0] -ceq $writtenLine) ('輸出不符：' + ($lines -join ' / '))
+    }
+
+    Test-Case 'E04d 第一個冒號左側非 CJK 不算位置，第二個冒號仍列為候選' {
+        $text = "A：先執行建置：所有請求都會驗證。`n"
+        [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)
+        $lines = @(Invoke-Check (New-Input 'Write' $mdPath -Content $text))
+        Assert-True ($lines.Count -eq 3) ('行數不符：' + ($lines -join ' / '))
+        Assert-True ($lines[2] -ceq '  written line 1: A：先執行建置：所有請求都會驗證。') ('候選行不符：' + $lines[2])
+    }
+
     Test-Case 'E05 破折號與冒號同時出現時先列破折號' {
         $text = "這是重點：所有請求${dash}都會驗證。`n"
         [System.IO.File]::WriteAllText($mdPath, $text, $utf8NoBom)

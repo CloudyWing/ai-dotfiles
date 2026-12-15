@@ -8,7 +8,7 @@ import { WHITE_SPACE_CLASS, extensionOf, field, sameText, splitLines, trimText }
 
 const DASH_PATTERN = '——'
 const FULL_WIDTH_COLON = '：'
-const CJK_COLON_CJK = /[一-鿿]：[一-鿿]/u
+const CJK_COLON_CJK = /(?<=[一-鿿])：(?=[一-鿿])/gu
 const COLON_LEAD_WHITELIST = ['如下', '例', '例如', '注意', '說明', '步驟', '格式', '適用情境', '限制', '用途', '條件', '定義', '原則']
 const ALWAYS_BOM = ['.ps1', '.psm1', '.csv']
 const NEVER_BOM = ['.md', '.json', '.xml', '.yaml', '.yml', '.sh', '.txt', '.ts', '.tsx', '.js', '.vue', '.toml', '.csx']
@@ -51,14 +51,18 @@ function markdownMessages(path: string, lines: readonly string[], startsInFence:
     // 移除行內 code span，避免程式碼內符號誤判。
     const scan = line.replace(/`[^`]*`/gu, '')
     if (scan.includes(DASH_PATTERN)) dashHits.push(`  written line ${index + 1}: ${trimText(line)}`)
-    // 散文式冒號候選：CJK：CJK，冒號後為完整句（以。」結尾），且引言非標籤白名單。
-    if (CJK_COLON_CJK.test(scan)) {
-      const colonIndex = scan.indexOf(FULL_WIDTH_COLON)
-      const lead = trimText(scan.slice(0, colonIndex))
+    // 散文式冒號候選：同一行每個前後都是 CJK 的冒號逐一檢查，任一位置的冒號後為完整句（以。」結尾）且引言非標籤白名單時，該行列為一筆候選。
+    // 引言取自該冒號與前一個全形冒號之間的文字，行首標籤冒號不會遮蔽同行後段的散文冒號。
+    let isColonCandidate = false
+    for (const match of scan.matchAll(CJK_COLON_CJK)) {
+      const colonIndex = match.index ?? 0
+      const previousColon = scan.lastIndexOf(FULL_WIDTH_COLON, colonIndex - 1)
+      const lead = trimText(scan.slice(previousColon + 1, colonIndex))
       const tail = trimText(scan.slice(colonIndex + 1))
       const isLabel = COLON_LEAD_WHITELIST.some(word => lead.endsWith(word))
-      if (!isLabel && tail !== '' && SENTENCE_END.test(tail)) colonHits.push(`  written line ${index + 1}: ${trimText(line)}`)
+      if (!isLabel && tail !== '' && SENTENCE_END.test(tail)) { isColonCandidate = true; break }
     }
+    if (isColonCandidate) colonHits.push(`  written line ${index + 1}: ${trimText(line)}`)
   })
   const dash: string[] = []
   const colon: string[] = []
