@@ -211,7 +211,7 @@ applyTo: "**/*"
 - **Single Rule Policy**：規則依 branch test 判定歸屬。所有 Agent 與語言都會走到的常駐規則留在本檔；只有 Claude 端會走到的常駐規則寫入 `rules/claude/`；只有特定檔案類型、技術棧或工作內容會走到的規則下放至對應 Skill；只在維護本規範來源 repo 時才需要的規則依 §0 寫入該 repo 的 `AGENTS.md`。觸發對照表維持在 §1.5，避免規則下放後失去載入依據。
 - **規則與工具內建行為**：執行環境內建的任務清單、收尾摘要、子代理、多 Session 與訊息傳遞負責呈現與機制，依工具提供的方式使用，本檔不另定格式。本檔與 `rules/claude/` 負責判定誰執行、哪些動作需要授權、哪些結果須落檔與驗證。兩者對同一事項規定不同時，授權、驗證與落檔依本檔與 `rules/claude/`；同一份內容兩者都要求輸出時，寫在工具提供的位置一次，不在同一回合重複輸出兩套格式。執行環境的安全限制高於本檔。
 - **Encoding Strategy**: 除非檔案有特殊相容性需求，否則**預設皆須使用 UTF-8 (無 BOM)**。例外情境（必須強制使用 UTF-8 with BOM）：
-  - **PowerShell 腳本 (`*.ps1`)**: 確保向下相容 Windows PowerShell 5.1（5.1 會把無 BOM 的 UTF-8 誤判為 ANSI）。此為 ps1 編碼的唯一權威來源，其他章節提及 ps1 編碼一律回指本條。
+  - **PowerShell 腳本與模組 (`*.ps1`、`*.psm1`)**: 確保向下相容 Windows PowerShell 5.1（5.1 會把無 BOM 的 UTF-8 誤判為 ANSI）。此為 ps1 與 psm1 編碼的唯一權威來源，其他章節提及兩者的編碼一律回指本條。
   - **CSV 檔案 (`*.csv`)**: 確保 Windows 上的 Excel 雙擊開啟時能正確解析中文。
   - **Legacy .NET Framework 專案檔案 (`*.cs`, `*.vb`, `*.aspx`, `*.master`)**: 若為舊版 .NET Framework 或需要相容舊版 Visual Studio，則保留 BOM。其中 `*.aspx` 為 ASP.NET Web Forms 頁面，`*.master` 為 Web Forms Master Pages，兩者皆僅存在於 .NET Framework 專案。
   - **Razor 檢視 (`*.cshtml`)**: 視框架版本而定。讀取 `.csproj` 的 `<TargetFramework>` 欄位：`net4x` 為 ASP.NET MVC (.NET Framework)，視同 Legacy .NET Framework 處理；`net5+` 或 `netcoreapp` 為 ASP.NET Core，維持 UTF-8 無 BOM。

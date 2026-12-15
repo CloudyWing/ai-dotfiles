@@ -118,8 +118,8 @@ try {
         Assert-True ($lines.Count -eq 2 -and $lines[1] -ceq "[post-edit-write hook] WARNING: $mdPath has unexpected UTF-8 BOM. '.md' files should not have BOM. Please rewrite the file as UTF-8 without BOM.") ('輸出不符：' + ($lines -join ' / '))
     }
 
-    Test-Case 'E07 .ps1 與 .csv 缺 BOM 時提示，帶 BOM 時不輸出' {
-        foreach ($extension in @('.ps1', '.csv')) {
+    Test-Case 'E07 .ps1、.psm1 與 .csv 缺 BOM 時提示，帶 BOM 時不輸出' {
+        foreach ($extension in @('.ps1', '.psm1', '.csv')) {
             $path = Join-Path $root ('a' + $extension)
             [System.IO.File]::WriteAllText($path, "x`n", $utf8NoBom)
             $lines = @(Invoke-Check (New-Input 'Write' $path))
@@ -131,7 +131,7 @@ try {
     }
 
     Test-Case 'E08 不應有 BOM 的副檔名帶 BOM 時提示，副檔名不分大小寫' {
-        foreach ($extension in @('.json', '.xml', '.yaml', '.yml', '.sh', '.TXT')) {
+        foreach ($extension in @('.json', '.xml', '.yaml', '.yml', '.sh', '.TXT', '.ts', '.tsx', '.js', '.vue', '.toml', '.csx')) {
             $path = Join-Path $root ('b' + $extension)
             [System.IO.File]::WriteAllText($path, "x`n", $utf8Bom)
             $lines = @(Invoke-Check (New-Input 'Write' $path))
@@ -151,6 +151,18 @@ try {
         $path = Join-Path $root 'missing.md'
         $lines = @(Invoke-Check (New-Input 'Write' $path))
         Assert-True ($lines.Count -eq 1 -and $lines[0] -ceq "[post-edit-write hook] $path was written. Please run check-markdown skill to verify Markdown formatting.") ('輸出不符：' + ($lines -join ' / '))
+    }
+
+    Test-Case 'E10b 規則與 hook 的須帶 BOM 清單一致：instructions.md Encoding Strategy 的 PowerShell 條與 CSV 條，等於 post-edit-write.ts 的 ALWAYS_BOM' {
+        $hookText = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'claude-plugins\ai-agents-hooks\hooks\core\post-edit-write.ts'), $utf8NoBom)
+        $hookMatch = [regex]::Match($hookText, "const ALWAYS_BOM = \[(?<items>[^\]]*)\]")
+        Assert-True $hookMatch.Success 'post-edit-write.ts 找不到 ALWAYS_BOM 陣列'
+        $hookSet = @([regex]::Matches($hookMatch.Groups['items'].Value, "'\.(?<ext>[A-Za-z0-9]+)'") | ForEach-Object { $_.Groups['ext'].Value.ToLowerInvariant() } | Sort-Object -Unique)
+        $ruleLines = @([System.IO.File]::ReadAllLines((Join-Path $repoRoot 'instructions.md'), $utf8NoBom) | Where-Object { $_.StartsWith('  - **PowerShell', [StringComparison]::Ordinal) -or $_.StartsWith('  - **CSV', [StringComparison]::Ordinal) })
+        Assert-True ($ruleLines.Count -eq 2) ('instructions.md 應恰有兩行以「  - **PowerShell」與「  - **CSV」開頭，實際 ' + $ruleLines.Count)
+        $ruleSet = @($ruleLines | ForEach-Object { [regex]::Matches($_, '`\*\.(?<ext>[A-Za-z0-9]+)`') } | ForEach-Object { $_.Groups['ext'].Value.ToLowerInvariant() } | Sort-Object -Unique)
+        Assert-True ($ruleSet.Count -gt 0 -and $hookSet.Count -gt 0) '兩側都應取得至少一個副檔名'
+        Assert-True (($ruleSet -join ',') -ceq ($hookSet -join ',')) ('清單不一致：規則 [' + ($ruleSet -join ',') + '] hook [' + ($hookSet -join ',') + ']')
     }
 
     Test-Case 'E11 非 Edit 或 Write、缺 file_path 與非 JSON 的輸入不輸出' {

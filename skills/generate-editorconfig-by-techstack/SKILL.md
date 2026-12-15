@@ -79,7 +79,7 @@ policy.allow_implicit_invocation: true
 
 讀取步驟 2 選定的範本，解析三類段落：
 
-- **通用段落**：未標記的 `[*]`、`[*.md]`、`[*.{json,...}]`、`[*.py]`、`[*.ps1]`、`[*.{csv,bat,cmd}]`、`[*.{cs,vb}]`、`[*.cs]`（不含 `# @profile` 標記）
+- **通用段落**：未標記的 `[*]`、`[*.md]`、`[*.{json,...}]`、`[*.py]`、`[*.{ps1,psm1}]`、`[*.{csv,bat,cmd}]`、`[*.{cs,vb}]`、`[*.cs]`（不含 `# @profile` 標記）
 - **`csharp-modern` 段落**：標記 `# @profile: csharp-modern` 之後到下一個 `# @profile` 或檔尾之間的所有段落
 - **`dotnet-framework` 段落**：標記 `# @profile: dotnet-framework` 之後到下一個 `# @profile` 或檔尾之間的所有段落
 
@@ -95,7 +95,7 @@ policy.allow_implicit_invocation: true
 | 非 .NET 技術棧 | 通用段落，但**移除** `[*.{cs,vb}]` 與 `[*.cs]`（純 C# 設定對非 .NET 專案無用） |
 | 混合 .NET + 其他 | 通用段落 + 對應 .NET profile |
 
-非 .NET 通用段落（`[*.py]`、`[*.ps1]` 等）即使該專案無此檔案類型也保留，因為 glob filter 不會誤套用，且未來新增該類型檔案時可直接生效。
+非 .NET 通用段落（`[*.py]`、`[*.{ps1,psm1}]` 等）即使該專案無此檔案類型也保留，因為 glob filter 不會誤套用，且未來新增該類型檔案時可直接生效。
 
 ### 5. 讀取既有 .editorconfig
 
