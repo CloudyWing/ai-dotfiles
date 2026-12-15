@@ -9,6 +9,7 @@ $registryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\dispatch\executor-reg
 $libraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\executor-registry.ps1')).Path
 $healthLibraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\codex-account-health.ps1')).Path
 $agyHealthLibraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\agy-health.ps1')).Path
+$asciiJsonLibraryPath = (Resolve-Path (Join-Path $PSScriptRoot '..\lib\ascii-json.ps1')).Path
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('select-executor-' + [guid]::NewGuid().ToString('N'))
 # 預設不讀真實帳號健康狀態檔：未指定 -MachineConfigPath 時一律指向不存在的 machine.json。
 $noMachinePath = Join-Path $tempRoot 'no-machine\machine.json'
@@ -181,6 +182,7 @@ try {
     $libraryText = [IO.File]::ReadAllText($libraryPath)
     $healthLibraryText = [IO.File]::ReadAllText($healthLibraryPath)
     $agyHealthLibraryText = [IO.File]::ReadAllText($agyHealthLibraryPath)
+    $asciiJsonLibraryText = [IO.File]::ReadAllText($asciiJsonLibraryPath)
     Test-Case S01 {
         $bytes = [IO.File]::ReadAllBytes($scriptPath)
         $tokens = $null; $errors = $null
@@ -189,13 +191,13 @@ try {
     }
     Test-Case S02 { $text -match '(?m)^#Requires -Version 7\.0' -and $text -match '(?m)^Set-StrictMode -Version Latest' }
     Test-Case S03 {
-        # 選派入口與其載入的三個共用函式檔都不寫檔、不呼叫網路、不讀取環境變數。
+        # 選派入口與其載入的四個共用函式檔都不寫檔、不呼叫網路、不讀取環境變數。
         $forbidden = 'Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|Tee-Object|Export-|Invoke-WebRequest|Invoke-RestMethod|\$env:|GetEnvironmentVariable|WriteAllText|>>'
-        $text -notmatch $forbidden -and $libraryText -notmatch $forbidden -and $healthLibraryText -notmatch $forbidden -and $agyHealthLibraryText -notmatch $forbidden
+        $text -notmatch $forbidden -and $libraryText -notmatch $forbidden -and $healthLibraryText -notmatch $forbidden -and $agyHealthLibraryText -notmatch $forbidden -and $asciiJsonLibraryText -notmatch $forbidden
     }
     Test-Case S06 {
-        # 選派入口只 dot-source 三個檔：以 $PSScriptRoot 為基準的 lib\executor-registry.ps1、lib\codex-account-health.ps1 與 lib\agy-health.ps1；
-        # 三個共用函式檔本身不 dot-source 任何檔，也不含頂層陳述（只定義函式）。選派入口不內嵌到期判定與共用函式的定義。
+        # 選派入口只 dot-source 四個檔：以 $PSScriptRoot 為基準的 lib\executor-registry.ps1、lib\codex-account-health.ps1、lib\agy-health.ps1 與 lib\ascii-json.ps1；
+        # 四個共用函式檔本身不 dot-source 任何檔，也不含頂層陳述（只定義函式）。選派入口不內嵌到期判定與共用函式的定義。
         $dotSourceFilter = { param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot }
         $selectorAst = [Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$null, [ref]$null)
         $dotSources = @($selectorAst.FindAll($dotSourceFilter, $true))
@@ -210,11 +212,18 @@ try {
         $agyDotSources = @($agyAst.FindAll($dotSourceFilter, $true))
         $agyTopLevel = @($agyAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
         $agyFunctionNames = @($agyAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+        $asciiAst = [Management.Automation.Language.Parser]::ParseFile($asciiJsonLibraryPath, [ref]$null, [ref]$null)
+        $asciiDotSources = @($asciiAst.FindAll($dotSourceFilter, $true))
+        $asciiTopLevel = @($asciiAst.EndBlock.Statements | Where-Object { $_ -isnot [Management.Automation.Language.FunctionDefinitionAst] })
+        $asciiFunctionNames = @($asciiAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
         $selectorFunctionNames = @($selectorAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
-        $dotSources.Count -eq 3 -and $dotSources[0].Extent.Text -ceq '. $script:RegistryLibraryPath' -and $dotSources[1].Extent.Text -ceq '. $script:HealthLibraryPath' -and $dotSources[2].Extent.Text -ceq '. $script:AgyHealthLibraryPath' -and
+        $dotSources.Count -eq 4 -and $dotSources[0].Extent.Text -ceq '. $script:RegistryLibraryPath' -and $dotSources[1].Extent.Text -ceq '. $script:HealthLibraryPath' -and $dotSources[2].Extent.Text -ceq '. $script:AgyHealthLibraryPath' -and $dotSources[3].Extent.Text -ceq '. $script:AsciiJsonLibraryPath' -and
         $text -match [regex]::Escape("`$script:RegistryLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\executor-registry.ps1'") -and
         $text -match [regex]::Escape("`$script:HealthLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\codex-account-health.ps1'") -and
         $text -match [regex]::Escape("`$script:AgyHealthLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\agy-health.ps1'") -and
+        $text -match [regex]::Escape("`$script:AsciiJsonLibraryPath = Join-Path -Path `$PSScriptRoot -ChildPath 'lib\ascii-json.ps1'") -and
+        $asciiDotSources.Count -eq 0 -and $asciiTopLevel.Count -eq 0 -and $asciiFunctionNames.Count -gt 0 -and $asciiFunctionNames -contains 'ConvertTo-AsciiJson' -and
+        @($selectorFunctionNames | Where-Object { $asciiFunctionNames -contains $_ }).Count -eq 0 -and
         $agyDotSources.Count -eq 0 -and $agyTopLevel.Count -eq 0 -and $agyFunctionNames.Count -gt 0 -and
         @($selectorFunctionNames | Where-Object { $agyFunctionNames -contains $_ }).Count -eq 0 -and @($healthFunctionNames | Where-Object { $agyFunctionNames -contains $_ }).Count -eq 0 -and
         $text -notmatch '(?im)^\s*(Import-Module|using\s+module)' -and $libraryDotSources.Count -eq 0 -and $libraryTopLevel.Count -eq 0 -and
@@ -246,6 +255,11 @@ try {
             Set-Content -LiteralPath (Join-Path $isolated 'lib\agy-health.ps1') -Value 'function Get-AgyHealthContext { ' -Encoding utf8
             $agyBroken = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
             Copy-Item -LiteralPath $agyHealthLibraryPath -Destination (Join-Path $isolated 'lib\agy-health.ps1') -Force
+            # JSON 跳脫共用函式檔不存在或有語法錯誤時，以 SelectorAsciiJsonLibraryUnavailable 結束碼 1 明確失敗，stdout 為空。
+            $asciiMissing = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
+            Set-Content -LiteralPath (Join-Path $isolated 'lib\ascii-json.ps1') -Value 'function ConvertTo-AsciiJson { ' -Encoding utf8
+            $asciiBroken = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath
+            Copy-Item -LiteralPath $asciiJsonLibraryPath -Destination (Join-Path $isolated 'lib\ascii-json.ps1') -Force
             $otherDirectory = Join-Path $tempRoot 'other-cwd'
             $null = New-Item -ItemType Directory -Path $otherDirectory -Force
             $loaded = Invoke-Selector -Arguments (Split-Args '-Type survey') -Registry $registryPath -WorkingDirectory $otherDirectory
@@ -257,6 +271,8 @@ try {
         $healthBroken.ExitCode -eq 1 -and $healthBroken.StdErr.StartsWith('SelectorHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($healthBroken.StdOut) -and
         $agyMissing.ExitCode -eq 1 -and $agyMissing.StdErr.StartsWith('SelectorAgyHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($agyMissing.StdOut) -and
         $agyBroken.ExitCode -eq 1 -and $agyBroken.StdErr.StartsWith('SelectorAgyHealthLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($agyBroken.StdOut) -and
+        $asciiMissing.ExitCode -eq 1 -and $asciiMissing.StdErr.StartsWith('SelectorAsciiJsonLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($asciiMissing.StdOut) -and
+        $asciiBroken.ExitCode -eq 1 -and $asciiBroken.StdErr.StartsWith('SelectorAsciiJsonLibraryUnavailable') -and [string]::IsNullOrWhiteSpace($asciiBroken.StdOut) -and
         $loaded.ExitCode -eq 0 -and $loaded.Json.executor.id -ceq 'sonnet'
     }
     Test-Case S04 {
@@ -1328,6 +1344,7 @@ try {
             Copy-Item -LiteralPath $libraryPath -Destination (Join-Path $Directory 'scripts\lib\executor-registry.ps1')
             Copy-Item -LiteralPath $healthLibraryPath -Destination (Join-Path $Directory 'scripts\lib\codex-account-health.ps1')
             Copy-Item -LiteralPath $agyHealthLibraryPath -Destination (Join-Path $Directory 'scripts\lib\agy-health.ps1')
+            Copy-Item -LiteralPath $asciiJsonLibraryPath -Destination (Join-Path $Directory 'scripts\lib\ascii-json.ps1')
             return (Join-Path $Directory 'scripts\Select-DispatchExecutor.ps1')
         }
         $main = Join-Path $tempRoot 'default-main'

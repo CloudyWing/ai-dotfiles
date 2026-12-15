@@ -22,13 +22,15 @@ agy 健康記錄有效期間內被擋下的 antigravity 執行者（reason 為 a
 解出主 checkout 的 machine.json，解不出時視為沒有記錄。
 agy 健康記錄（usage-limit 擋下全部 antigravity 執行者，model-not-supported 擋下 model 相同者，到期自動恢復）的唯讀判定載入同目錄
 lib\agy-health.ps1，健康狀態檔取 machine.json 同目錄的 agy-health.json，與 Codex 的判定互不載入。
-腳本與這三個檔都不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程，輸出由輸入、登錄表、讀到的檔案與現在時間決定。
+輸出 JSON 的非 ASCII 字元跳脫載入同目錄 lib\ascii-json.ps1（與 Get-LineStatus.ps1 共用）。
+腳本與這四個檔都不寫檔、不呼叫網路、不讀取環境變數、不啟動外部行程，輸出由輸入、登錄表、讀到的檔案與現在時間決定。
 
 結束碼：0 為 selected；10 為 needs-user-decision；21 為 omitted（類型宣告 skippable，或任務標籤命中類型的 skippableWhenTags，且沒有可選候選，含候選因未完成次數達上限而用盡）；22 為 stopped；
 2 為標註無效；3 為登錄表不存在或無效；
 1 為內部錯誤，或 lib\executor-registry.ps1 不存在或無法載入（SelectorRegistryLibraryUnavailable），
 或 lib\codex-account-health.ps1 不存在或無法載入（SelectorHealthLibraryUnavailable），
-或 lib\agy-health.ps1 不存在或無法載入（SelectorAgyHealthLibraryUnavailable）。
+或 lib\agy-health.ps1 不存在或無法載入（SelectorAgyHealthLibraryUnavailable），
+或 lib\ascii-json.ps1 不存在或無法載入（SelectorAsciiJsonLibraryUnavailable）。
 標註無效與登錄表無效時，stderr 首段格式為「Code：訊息」。-NowUtc 無法解析為 SelectorNowInvalid，結束碼 2。
 結束碼 2 的錯誤碼含 SelectorParameterBinding：多值參數以空白分隔時，多餘的值會成為位置參數，
 腳本以此錯誤碼回報；-Tags、-Prefer、-Offline 與 -Incomplete 的多個值請以逗號連接且不含空白。
@@ -123,10 +125,11 @@ $script:HealthKindPhrases = @{ 'usage-limit' = '帳號額度用完'; 'model-not-
 $script:AgyHealthReasonCode = 'agy-health'
 $script:AgyHealthKindPhrases = @{ 'usage-limit' = 'Antigravity 額度用完'; 'model-not-supported' = 'Antigravity 不支援該 model'; both = 'Antigravity 額度用完或不支援該 model' }
 
-# 本腳本只載入三個共用函式檔，皆以本腳本所在位置為基準，不受呼叫端工作目錄影響：
+# 本腳本只載入四個共用函式檔，皆以本腳本所在位置為基準，不受呼叫端工作目錄影響：
 # 登錄表的讀取與結構驗證在 lib\executor-registry.ps1，檔案不存在或無法解析時以 SelectorRegistryLibraryUnavailable 結束碼 1 結束；
 # 帳號健康記錄的唯讀判定在 lib\codex-account-health.ps1，檔案不存在或無法載入時以 SelectorHealthLibraryUnavailable 結束碼 1 結束；
-# agy 健康記錄的唯讀判定在 lib\agy-health.ps1，檔案不存在或無法載入時以 SelectorAgyHealthLibraryUnavailable 結束碼 1 結束。
+# agy 健康記錄的唯讀判定在 lib\agy-health.ps1，檔案不存在或無法載入時以 SelectorAgyHealthLibraryUnavailable 結束碼 1 結束；
+# JSON 非 ASCII 字元的跳脫在 lib\ascii-json.ps1（與 Get-LineStatus.ps1 共用），檔案不存在或無法載入時以 SelectorAsciiJsonLibraryUnavailable 結束碼 1 結束。
 $script:RegistryLibraryPath = Join-Path -Path $PSScriptRoot -ChildPath 'lib\executor-registry.ps1'
 try {
     if (-not (Test-Path -LiteralPath $script:RegistryLibraryPath -PathType Leaf)) { throw ('檔案不存在：{0}' -f $script:RegistryLibraryPath) }
@@ -156,6 +159,17 @@ try {
 }
 catch {
     $loadMessage = 'SelectorAgyHealthLibraryUnavailable：無法載入 agy 健康記錄共用函式檔 {0}：{1}' -f $script:AgyHealthLibraryPath, $_.Exception.Message
+    if ($MyInvocation.InvocationName -eq '.') { throw $loadMessage }
+    [Console]::Error.WriteLine($loadMessage)
+    exit 1
+}
+$script:AsciiJsonLibraryPath = Join-Path -Path $PSScriptRoot -ChildPath 'lib\ascii-json.ps1'
+try {
+    if (-not (Test-Path -LiteralPath $script:AsciiJsonLibraryPath -PathType Leaf)) { throw ('檔案不存在：{0}' -f $script:AsciiJsonLibraryPath) }
+    . $script:AsciiJsonLibraryPath
+}
+catch {
+    $loadMessage = 'SelectorAsciiJsonLibraryUnavailable：無法載入 JSON 跳脫共用函式檔 {0}：{1}' -f $script:AsciiJsonLibraryPath, $_.Exception.Message
     if ($MyInvocation.InvocationName -eq '.') { throw $loadMessage }
     [Console]::Error.WriteLine($loadMessage)
     exit 1
@@ -190,12 +204,6 @@ function Split-ListArgument {
         }
     }
     return , $result.ToArray()
-}
-
-function ConvertTo-AsciiJson {
-    param([string]$Json)
-
-    return [regex]::Replace($Json, '[^\u0000-\u007F]', [System.Text.RegularExpressions.MatchEvaluator] { param($match) '\u{0:x4}' -f [int][char]$match.Value[0] })
 }
 
 function ConvertTo-FlagValue {
