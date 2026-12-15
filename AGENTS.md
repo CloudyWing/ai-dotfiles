@@ -53,10 +53,9 @@
 
 ## 7. PowerShell 版本
 
-- 派工腳本（`scripts\Invoke-CodexRun.ps1` 與 `scripts\codex-run\`、`scripts\Invoke-AgyRun.ps1` 與 `scripts\agy-run\`、`scripts\dispatch\`）、`scripts\lib\agy-health.ps1`、`scripts\lib\agy-settings.ps1`、`scripts\Register-McpServer.ps1`、`scripts\lib\claude-user-config.ps1`、`scripts\lib\mcp-registration.ps1` 與 `scripts\lib\setup-check.ps1`、`bin\wing-ai.ps1`、`scripts\entry\`、`.githooks\Show-SetupReminder.ps1`、`scripts\` 下其他由 Claude 端呼叫的腳本、`claude-plugins\ai-agents-hooks\hooks\lib\` 的 PowerShell 函式庫與派工測試只支援 pwsh 7，檔首宣告 `#Requires -Version 7.0`。
+- 派工腳本（`scripts\Invoke-CodexRun.ps1` 與 `scripts\codex-run\`、`scripts\Invoke-AgyRun.ps1` 與 `scripts\agy-run\`、`scripts\dispatch\`）、`.githooks\Update-Docs.ps1`、`scripts\lib\agy-health.ps1`、`scripts\lib\agy-settings.ps1`、`scripts\Register-McpServer.ps1`、`scripts\lib\claude-user-config.ps1`、`scripts\lib\mcp-registration.ps1` 與 `scripts\lib\setup-check.ps1`、`bin\wing-ai.ps1`、`scripts\entry\`、`.githooks\Show-SetupReminder.ps1`、`scripts\` 下其他由 Claude 端呼叫的腳本、`claude-plugins\ai-agents-hooks\hooks\lib\` 的 PowerShell 函式庫與派工測試只支援 pwsh 7，檔首宣告 `#Requires -Version 7.0`。
 - `scripts\Setup-AIGlobalConfig.ps1` 同樣只支援 pwsh 7，但檔首維持 `#Requires -Version 5.1`，本體語法維持 5.1 可解析。它在 Windows PowerShell 5.1 啟動時印出 `winget install Microsoft.PowerShell` 安裝指引後以非零結束碼結束，判斷通過後才 dot-source 宣告 `#Requires -Version 7.0` 的模組。寫法見 `powershell` skill「編碼與版本目標」。
 - repo 根目錄的 `install.ps1` 由新電腦以 `irm ... | iex` 在 Windows PowerShell 5.1 執行，檔首為 `#Requires -Version 5.1`，本體須維持 5.1 可解析，且不使用 `exit`（`Invoke-Expression` 執行時會關閉使用者的視窗），停止一律 `return`。
-- `.githooks\Update-Docs.ps1` 由 pre-commit 以 `powershell.exe` 執行，檔首為 `#Requires -Version 5.1`，本體須維持 5.1 可解析。
 
 ## 8. 主 checkout 即執行環境
 

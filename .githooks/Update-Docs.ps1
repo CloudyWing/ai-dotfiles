@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+﻿#Requires -Version 7.0
 
 # ----------------------------------------------------------------
 # Update-Docs.ps1 - 自動產生 docs/*.md 索引表格

@@ -13,7 +13,7 @@ policy.allow_implicit_invocation: true
 - 新腳本預設以 **PowerShell 7+ (pwsh)** 為目標版本。
 - 只支援 pwsh 7 的腳本在檔首宣告 `#Requires -Version 7.0`。
 - 只支援 pwsh 7、但需要在 Windows PowerShell 5.1 啟動時印出安裝指引的入口腳本，檔首維持 `#Requires -Version 5.1`，本體語法維持 5.1 可解析。開頭以 `$PSVersionTable.PSVersion.Major` 判斷版本，在 5.1 印出安裝指引後以非零結束碼結束；宣告 `#Requires -Version 7.0` 的模組在判斷通過後才 dot-source。
-- 腳本需在 Windows PowerShell 5.1 執行時（如 `.githooks`、其他專案明確要求 5.1、散佈到未安裝 pwsh 的機器、被 Windows 工作排程器以 `powershell.exe` 呼叫），必須遵守 5.1 語法邊界，並在腳本開頭以 `#Requires -Version 5.1` 標明。
+- 腳本需在 Windows PowerShell 5.1 執行時（如被 Git hook 或安裝腳本以 `powershell.exe` 呼叫的腳本、其他專案明確要求 5.1、散佈到未安裝 pwsh 的機器、被 Windows 工作排程器以 `powershell.exe` 呼叫），必須遵守 5.1 語法邊界，並在腳本開頭以 `#Requires -Version 5.1` 標明。
 
 ## 5.1 相容語法邊界
 
