@@ -332,7 +332,26 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 
 **生成檔。** `docs/agents.md`、`docs/skills.md` 與 `scripts/codex-profiles/*.config.toml` 由上述 Hook 產生，不要手動編輯。
 
-**測試。** 測試位於 `scripts/tests/`，以 pwsh 逐支執行，hook 的測試需要 PATH 上有 Node.js 22.18 以上；plugin 的測試以 `claude plugin test <plugin 目錄>` 執行。`Invoke-CodexRunLive.ps1` 與 `Invoke-AgyRunLive.ps1` 會呼叫服務端並消耗額度，加上 `-DryRun` 只列出將執行的內容。
+**測試。** 測試位於 `scripts/tests/`，以單一入口一次執行全部非 live 測試。
+
+```powershell
+pwsh -NoProfile -File scripts\tests\Invoke-TestSuite.ps1
+```
+
+入口會逐檔循序執行，每檔輸出一行 `PASS`、`FAIL` 或 `TIMEOUT`，全部通過時最後一行為 `ALL PASSED` 且結束碼為 0，其餘結束碼為 1。`-Filter` 只執行檔名符合樣式的測試（例如 `-Filter 'Test-CodexRun*.ps1'`），`-Exclude` 排除指定檔名，`-TimeLimitSeconds` 設定總時限，預設 3600 秒。
+
+執行前需要具備下列環境。缺少時對應的測試檔會判為 `FAIL`，可用 `-Exclude` 排除該檔。
+
+- PATH 上有 Node.js 22.18 以上與 git。
+- 本機已安裝 codex，使用者目錄下有 `.ai-agents`，且 codex sandbox 的 MXC 可用，`Test-CodexRunSandbox.ps1` 需要。
+- Windows PowerShell 5.1，`Test-QuickInstall.ps1` 需要。
+
+下列環境缺少時，測試檔內相關的案例會標示 `SKIP`，該檔仍可通過。
+
+- 建立 Symbolic Link 的權限。
+- 已啟用 Windows 長路徑，`Test-SetupCheck.ps1` 的部分案例需要。
+
+plugin 的測試不在入口內，以 `claude plugin test <plugin 目錄>` 另外執行。`Invoke-CodexRunLive.ps1` 與 `Invoke-AgyRunLive.ps1` 會呼叫服務端並消耗額度，不屬於上述入口，加上 `-DryRun` 只列出將執行的內容。
 
 ---
 

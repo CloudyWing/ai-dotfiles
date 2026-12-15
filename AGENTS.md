@@ -62,3 +62,4 @@
 - 本 repo 的主 checkout 是各工具全域設定 symlink 的目標，其他專案也直接執行這裡的派工腳本與 hook。改動落地到 `main` 即對所有專案與 Session 生效，不需等 push。
 - 需要使用者重跑 `scripts/Setup-AIGlobalConfig.ps1`、改連結或實測後才能運作的改動不落地，留在線分支，並在回報列出落地前使用者須完成的操作。這是 `rules/claude/20-coordination.md`「授權分類」落地條件第 3 項（落地後整合分支的狀態不會壞掉）在本 repo 的判定方式。
 - Setup 的 8d、8e 只補缺少的項目，在已設定好的電腦重跑不會變動。`-Check` 讀取的範本與模組落地後立即生效。這類改動落地前，建議在主 checkout 以系統管理員 pwsh 執行一次 `Setup-AIGlobalConfig.ps1 -WhatIf` 確認輸出；不要從線工作樹執行，否則 marketplace 會指向工作樹。
+- 本 repo 的測試以 `pwsh -NoProfile -File scripts\tests\Invoke-TestSuite.ps1` 一次執行 `scripts/tests/` 的全部非 live 測試，落地前的測試以此入口執行；plugin 的測試另以 `claude plugin test <plugin 目錄>` 執行。
