@@ -2,6 +2,7 @@
 name: elasticsearch
 description: 'Elasticsearch 開發規範：明確 mapping 與 dynamic 設定、Query DSL 與 Query String 查詢的語意陷阱（term 與分詞、minimum_should_match、日期範圍、exists、wildcard 與 regexp、nested）。當設計 index mapping、撰寫或審查 Elasticsearch 查詢時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

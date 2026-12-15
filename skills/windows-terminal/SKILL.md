@@ -2,6 +2,7 @@
 name: windows-terminal
 description: 'Use when 在 Windows 執行終端機命令，需要處理輸出編碼、中文亂碼或輸出截斷時。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

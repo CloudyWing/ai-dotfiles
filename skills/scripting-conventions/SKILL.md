@@ -2,6 +2,7 @@
 name: scripting-conventions
 description: 'Use when 選擇或撰寫 PowerShell、Shell 或 C# Script，需判斷執行平台、編碼與相依工具時。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

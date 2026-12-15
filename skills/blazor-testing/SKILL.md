@@ -2,6 +2,7 @@
 name: blazor-testing
 description: 'Use when 撰寫或修改 Blazor 的 bUnit 元件測試（搭配 NUnit、MudBlazor），或 Blazor Hybrid（WPF 與 WinForms 的 BlazorWebView）與 Blazor Web App 的可重跑 e2e 測試（FlaUI、Playwright）時。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

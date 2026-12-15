@@ -2,6 +2,7 @@
 name: csharp-validation
 description: 'C# 輸入驗證規範：DataAnnotations、FluentValidation 選型、驗證層級劃分、必填欄位與繫結來源，以及 ASP.NET Core 整合策略。當撰寫 Request 驗證或設計輸入檢核時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

@@ -2,6 +2,7 @@
 name: agy-dispatch
 description: 'Antigravity 派工機制：依派工類型建立派遣檔、以 Invoke-AgyRun.ps1 啟動 agy -p、等待並回收結果。Use when 選派入口選出 platform 為 antigravity 的執行者，需要發動 agy、撰寫派遣檔、處理 agy 健康記錄或執行派遣回收判定時。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

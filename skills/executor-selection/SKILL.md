@@ -2,6 +2,7 @@
 name: executor-selection
 description: '派工執行者選派：替任務標註類型、旗標與標籤，呼叫 Select-DispatchExecutor.ps1 依執行者登錄表選出執行者，並處理離線改派、執行者轉移與交接單。Use when 需要判定派工執行者、標註任務、發動選派入口、處理外部執行者離線或執行者轉移時。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

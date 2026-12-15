@@ -2,6 +2,7 @@
 name: doc-editing
 description: 'Use when 修改技術筆記、規格文件或 Markdown 文件，需要保留內容、查閱事實與維持文件結構時。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

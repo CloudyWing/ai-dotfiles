@@ -2,6 +2,7 @@
 name: codex-dispatch
 description: 'Codex 派工機制：依派工類型建立派遣檔、以 Invoke-CodexRun.ps1 啟動 codex exec、等待並回收結果。當需要發動 codex、撰寫派遣檔或執行派遣回收判定時使用。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

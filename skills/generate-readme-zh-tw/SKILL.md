@@ -45,7 +45,7 @@ policy.allow_implicit_invocation: false
 
 依專案類型組合適當的章節，使用以下結構為基礎：
 
-```markdown
+````markdown
 # 專案名稱
 
 > 一句話描述專案的核心功能與適用對象。
@@ -114,7 +114,7 @@ policy.allow_implicit_invocation: false
 ## 授權條款
 
 [授權名稱與 LICENSE 連結，若 LICENSE 檔案存在]
-```
+````
 
 **章節選用原則：**
 

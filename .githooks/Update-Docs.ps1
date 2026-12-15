@@ -349,6 +349,36 @@ function Assert-AgentAudience {
     return $Value
 }
 
+function Remove-CodeFenceLine {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [AllowEmptyString()]
+        [string[]]$Content
+    )
+
+    # 移除 code fence 圍起的區塊（含 fence 行）。開頭 fence 為三個以上的 ` 或 ~，以同字元且長度不短於開頭的 fence 行關閉；未關閉時移除到檔尾。
+    # 以 ` 開頭而其後仍含 ` 的行依 CommonMark 不是 fence，視為一般內容。
+    $fenceChar = $null
+    $fenceLength = 0
+    foreach ($line in $Content) {
+        if ($null -eq $fenceChar) {
+            if (($line -match '^ {0,3}(?<fence>`{3,}|~{3,})(?<info>.*)$') -and -not (($Matches['fence'][0] -eq '`') -and $Matches['info'].Contains('`'))) {
+                $fenceChar = $Matches['fence'][0]
+                $fenceLength = $Matches['fence'].Length
+                continue
+            }
+
+            $line
+        }
+        elseif ($line -match '^ {0,3}(?<fence>`{3,}|~{3,})\s*$' -and $Matches['fence'][0] -eq $fenceChar -and $Matches['fence'].Length -ge $fenceLength) {
+            $fenceChar = $null
+            $fenceLength = 0
+        }
+    }
+}
+
 function Get-SkillMetadata {
     [CmdletBinding()]
     param (
@@ -381,16 +411,18 @@ function Get-SkillMetadata {
         throw "Skill audience 必須為 agent 或 human：$skillFile"
     }
 
-    if ($audience -eq "human") {
-        $allowedDispatchValues = @("delegate", "inline", "split", "either")
-        if ([string]::IsNullOrWhiteSpace($dispatch) -or ($allowedDispatchValues -notcontains $dispatch)) {
-            throw "human-facing Skill 必須設定有效的 dispatch 欄位（delegate、inline、split 或 either）：$skillFile"
-        }
+    $allowedDispatchValues = @("delegate", "inline", "split", "either")
+    if ([string]::IsNullOrWhiteSpace($dispatch) -or ($allowedDispatchValues -notcontains $dispatch)) {
+        throw "Skill 必須設定有效的 dispatch 欄位（delegate、inline、split 或 either）：$skillFile"
+    }
 
-        $hasDispatchBoundary = (($content -join "`n") -match "(?m)^## 派遣分界\s*$")
-        if (($dispatch -eq "split") -and (-not $hasDispatchBoundary)) {
-            throw "dispatch: split 的 Skill 必須包含 ## 派遣分界：$skillFile"
-        }
+    $contentText = (@(Remove-CodeFenceLine -Content $content) -join "`n")
+    if (($dispatch -eq "delegate") -and ($contentText -notmatch "(?m)^## 任務標註\s*$")) {
+        throw "dispatch: delegate 的 Skill 必須包含 ## 任務標註：$skillFile"
+    }
+
+    if (($dispatch -eq "split") -and ($contentText -notmatch "(?m)^## 派遣分界\s*$")) {
+        throw "dispatch: split 的 Skill 必須包含 ## 派遣分界：$skillFile"
     }
 
     [pscustomobject]@{

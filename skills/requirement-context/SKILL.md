@@ -2,6 +2,7 @@
 name: requirement-context
 description: 當使用者明確要求盤點需求上下文，或要求從專案文件、程式碼與資料庫查找需求相關背景資訊時使用。
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

@@ -28,7 +28,7 @@ policy.allow_implicit_invocation: true
 | `name` | 必填。與目錄名相同（慣例，目前沒有機械檢查） |
 | `description` | 必填。慣例以單引號包住（腳本不檢查引號），寫成 `Use when ...` 或情境句，skill 是否被載入取決於這句 |
 | `audience` | 必填，值為 `agent` 或 `human` |
-| `dispatch` | `audience: human` 時必填，值為 `delegate`、`inline`、`split` 或 `either`；`split` 另須有 `## 派遣分界` 章節 |
+| `dispatch` | 必填，值為 `delegate`、`inline`、`split` 或 `either`；`delegate` 另須有 `## 任務標註` 章節，`split` 另須有 `## 派遣分界` 章節。各值的派工語意見 `rules/claude/30-dispatch.md`「派工判準」 |
 | `disable-model-invocation` 與 `policy.allow_implicit_invocation` | 兩者必須相反（預設分別為 `false` 與 `true`），不一致即失敗 |
 
 `.claude/skills/` 不在掃描範圍，專屬 skill 不受上表檢查，也不出現在 `docs/skills.md`，寫完需自行對照。

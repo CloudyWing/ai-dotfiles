@@ -2,6 +2,7 @@
 name: writing-for-agents
 description: 'Use when 撰寫或修改全域 Agent 規範、Skill 文件或交接文件，需要控制資訊密度與驗收條件時。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

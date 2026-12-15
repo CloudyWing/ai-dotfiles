@@ -2,6 +2,7 @@
 name: ai-tool-discovery
 description: 'Use when the agent is about to explore a project or generate AI support artifacts and needs the local tool inventory or the state and rebuild path of existing .local/ai-context artifacts.'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

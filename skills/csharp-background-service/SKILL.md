@@ -2,6 +2,7 @@
 name: csharp-background-service
 description: 'Background Service 開發規範：IHostedService 預熱的有界條件、Channel Queue 模式、Timer 重疊與回收陷阱、多 instance 排程。當撰寫或審查 .NET 背景工作、排程任務或佇列處理邏輯時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

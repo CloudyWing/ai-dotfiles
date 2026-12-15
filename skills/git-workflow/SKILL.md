@@ -2,6 +2,7 @@
 name: git-workflow
 description: 'Git 分支策略與協作規範：依專案 AGENTS.local.md 的 git-workflow 註記載入 trunk 或 release-flow 模式，涵蓋分支命名、線分支 worktree、commit 整理、合併與標籤、改寫與 force push 邊界、PR 模板與 Git Hooks 慣例。討論或執行分支管理、commit 整理、合併、push 與版本發布時套用。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

@@ -2,6 +2,7 @@
 name: csharp-docs
 description: 'C# 文件與 XML 註解標準：強制使用標準標籤與用詞規範產生類別與方法的說明。Use when writing, reviewing, or generating XML documentation comments (///) in C# files, or when the user asks to add, fix, or supplement XML docs.'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

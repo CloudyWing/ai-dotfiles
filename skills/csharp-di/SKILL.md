@@ -2,6 +2,7 @@
 name: csharp-di
 description: '.NET 相依性注入規範：Generic Host 的容器建立、服務註冊與自動註冊、生命週期組合（Captive Dependency、根容器解析、範圍驗證、Options 介面選用）、Scope 的建立、內建容器不支援的注入方式與循環依賴、Keyed Services 與 Service Locator 禁令。當註冊服務並選擇生命週期、在註冊 Factory 或背景工作中解析服務、處理循環依賴，或撰寫涉及 DI 容器配置的程式碼時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

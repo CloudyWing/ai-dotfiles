@@ -2,6 +2,7 @@
 name: database-schema-context
 description: 'Use when the user asks to export or inspect database schema context, use an existing offline schema snapshot, or check database schema changes with SchemaExporter, or when the agent itself needs table structure (columns, types, indexes, relationships, descriptions) while writing or reviewing SQL, ORM mappings or data-access code.'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

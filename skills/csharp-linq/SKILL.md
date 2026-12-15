@@ -2,6 +2,7 @@
 name: csharp-linq
 description: 'LINQ 查詢規範：回傳型別、語法選用與鏈式排版的專案慣例。當撰寫 In-Memory 集合操作或 LINQ to Objects 時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

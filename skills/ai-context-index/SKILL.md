@@ -2,6 +2,7 @@
 name: ai-context-index
 description: 'Use when an agent needs to create or update a project AI context index from the tools declared in AGENTS.md.'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

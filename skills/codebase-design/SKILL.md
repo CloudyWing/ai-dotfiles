@@ -2,6 +2,7 @@
 name: codebase-design
 description: 'Use when 設計或審查模組邊界、Interface、Adapter、依賴方向與可測試性時。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

@@ -2,6 +2,7 @@
 name: vue3
 description: 'Vue 3 開發規範：Composition API、<script setup>、Composable 設計、元件結構、目錄結構與 Vite 的 proxy 及路徑別名設定。當偵測到 Vue 3 專案時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

@@ -2,6 +2,7 @@
 name: adr
 description: 'Use when 要向使用者提出 ADR 候選，或要撰寫、修改 docs/adr/ 下的 Architecture Decision Record 時；依寫入門檻檢核候選、管理序號、狀態與被推翻的決策。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

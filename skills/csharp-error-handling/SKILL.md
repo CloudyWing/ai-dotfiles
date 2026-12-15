@@ -2,6 +2,7 @@
 name: csharp-error-handling
 description: 'C# 例外處理規範：業務錯誤的表達方式、Guard Clause 寫法、IExceptionHandler 全域錯誤處理與 ProblemDetails 回應標準化。當設計例外、撰寫 try-catch 或全域錯誤處理時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

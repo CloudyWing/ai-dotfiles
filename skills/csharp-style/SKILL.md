@@ -2,6 +2,7 @@
 name: csharp-style
 description: C# 程式碼風格規範：依專案 AGENTS.local.md 的 code-style.csharp 註記載入 personal、standard 或 project 風格，並收錄縮寫大小寫、泛型型別參數、成員排序、空行、換行、三元運算子等 .editorconfig 無法約束的共用細則。撰寫或修改 C# 程式碼時套用。
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

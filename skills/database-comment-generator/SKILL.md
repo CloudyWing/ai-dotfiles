@@ -2,6 +2,7 @@
 name: database-comment-generator
 description: 'Use when the user asks to build or update a source-backed database comment vocabulary, or to generate reviewable table and column comment SQL from approved terms and a SchemaExporter snapshot.'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

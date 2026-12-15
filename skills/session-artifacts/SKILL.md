@@ -2,6 +2,7 @@
 name: session-artifacts
 description: 'Use when 建立、讀取、回收、保存或清理 .local/ai-sessions/ 下的交接檔、派遣單、報告或其他工作產物，需要確定分類與落點時；或用腳本改寫既有檔案前需建立、比對、還原或清理還原檢查點時。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 

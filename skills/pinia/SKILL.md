@@ -2,6 +2,7 @@
 name: pinia
 description: 'Pinia 狀態管理規範：Setup Store 寫法、命名與職責劃分、跨 Store 互動、$reset、非同步 Action 狀態與持久化策略。當撰寫或修改 Pinia Store 及其元件整合時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

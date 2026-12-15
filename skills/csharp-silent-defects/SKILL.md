@@ -2,6 +2,7 @@
 name: csharp-silent-defects
 description: 'Use when 讀取或修改 C# 程式碼，需要檢查合法且不易在開發環境顯現的執行期、時序、文化、數值、集合順序或資源陷阱時。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

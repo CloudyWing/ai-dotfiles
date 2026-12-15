@@ -2,6 +2,7 @@
 name: csharp-language-features
 description: 'Use when 讀取或修改 C# 專案設定、TargetFramework 或 C# 程式碼，需判斷語言特性、非同步、型別選用，或依 project-kind 判斷 ConfigureAwait 與公開 API 相容性時。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

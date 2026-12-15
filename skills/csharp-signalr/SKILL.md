@@ -2,6 +2,7 @@
 name: csharp-signalr
 description: 'SignalR Hub 開發規範：方法與事件命名、強型別 Hub、群組命名、JWT Query String 的路徑判斷、路由慣例與 Redis Backplane 的 ChannelPrefix。當撰寫或修改 SignalR Hub 與即時推播功能時自動套用。'
 audience: agent
+dispatch: either
 policy.allow_implicit_invocation: true
 ---
 

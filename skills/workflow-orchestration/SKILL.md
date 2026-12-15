@@ -2,6 +2,7 @@
 name: workflow-orchestration
 description: 'Use when 執行或回收 Clarify => Design => Implement => Review => Accept Workflow（含 workflow-depth 為 light 的線）、判定其共同收斂循環、發動審查（含 Workflow 以外的審查）、在提出 push 或發佈授權請求前判定外部審查、執行結案前文件同步（含 bug 線），或規劃 Workflow 驗證與交付時。'
 audience: agent
+dispatch: inline
 policy.allow_implicit_invocation: true
 ---
 
