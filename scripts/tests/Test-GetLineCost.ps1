@@ -4,7 +4,9 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script = Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-LineCost.ps1'
-$root = Join-Path $env:TEMP ('line-cost-test-' + [guid]::NewGuid().ToString('N'))
+$tempRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+if (-not [IO.Directory]::Exists($tempRoot)) { $tempRoot = [IO.Path]::GetTempPath().TrimEnd('\', '/') }
+$root = Join-Path $tempRoot ('line-cost-test-' + [guid]::NewGuid().ToString('N'))
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8
 

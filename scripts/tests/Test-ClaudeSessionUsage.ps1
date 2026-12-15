@@ -3,7 +3,9 @@
 param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:TEMP ('claude-usage-test-' + [guid]::NewGuid().ToString('N'))
+$tempRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+if (-not [IO.Directory]::Exists($tempRoot)) { $tempRoot = [IO.Path]::GetTempPath().TrimEnd('\', '/') }
+$root = Join-Path $tempRoot ('claude-usage-test-' + [guid]::NewGuid().ToString('N'))
 $script = Join-Path (Split-Path -Parent $PSScriptRoot) 'Get-ClaudeSessionUsage.ps1'
 function Assert-Equal($Actual, $Expected, [string]$Name) { if ($Actual -ne $Expected) { throw "$Name expected [$Expected], got [$Actual]" } }
 function Invoke-Usage([string[]]$Arguments) {
