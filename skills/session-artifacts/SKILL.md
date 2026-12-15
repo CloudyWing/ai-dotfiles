@@ -1,6 +1,6 @@
 ---
 name: session-artifacts
-description: 'Use when 建立、讀取、回收、保存或清理 .local/ai-sessions/ 下的交接檔、派遣單、報告或其他工作產物，需要確定分類與落點時。'
+description: 'Use when 建立、讀取、回收、保存或清理 .local/ai-sessions/ 下的交接檔、派遣單、報告或其他工作產物，需要確定分類與落點時；或用腳本改寫既有檔案前需建立、比對、還原或清理還原檢查點時。'
 audience: agent
 policy.allow_implicit_invocation: true
 ---
@@ -168,6 +168,22 @@ UI 線別為「先做 Demo」時另寫 `## Demo 版本` 節，其他線別不寫
 4. 確認備份檔存在後，才寫入新內容。
 
 經 Codex 執行端執行的備份另依 `codex-dispatch` skill `references/collect.md`「覆寫前備份」。
+
+## 還原檢查點
+
+本節的還原檢查點是 `instructions.md` §1.4「腳本改寫安全」在 Git 工作樹內建立的還原點，存在 `refs/ai-checkpoints/` 下；與本 skill 其他節的交接檢查點 `handoff-checkpoint.md` 是不同產物。何時必須建立、何時清理依該條規定，本節只收命令。命令在 repo 根目錄執行，以 `-RepoRoot` 指定其他 repo。
+
+| 用途 | 命令 | 結果 |
+| --- | --- | --- |
+| 建立 | `~/.ai-agents/scripts/Invoke-AICheckpoint.ps1 -Action New -LineSlug <lineSlug> -Path <目標>` | 輸出 ref `refs/ai-checkpoints/<lineSlug>/<n>`，在回報記下這個 ref |
+| 比對 | `-Action Compare -Ref <ref>`，加 `-ShowDiff` 時附 diff | 逐檔狀態為 `same`、`modified`、`missing` 或 `created` |
+| 還原 | `-Action Restore -Ref <ref>`，給 `-Path` 時只還原列出的路徑 | 寫回前先為將被改動的檔案另建一個檢查點，使還原本身可以復原 |
+| 線落地後清理 | `-Action Remove -LineSlug <lineSlug> -RecoverableOnly -IntegrationRef <整合分支>` | 只刪除內容可由整合分支歷史取回者，其餘列在輸出的 `kept` 並附原因 |
+| 列出舊檢查點 | `-Action List -OlderThanDays 30` | 只讀，列出該 repo 建立超過 30 天的檢查點 |
+
+- 檢查點逐位元組保存檔案，不經行尾轉換與 filter，也不在任何分支新增 commit。
+- ref 為 repo 共用，移除線工作樹後仍可取用，歸還本機資料時不需複製。
+- `kept` 列出的檢查點與 `-OlderThanDays 30` 列出的檢查點列入結案報告第 7 區的保留產物，刪除與否由使用者決定。
 
 ## 需求級成本累計
 

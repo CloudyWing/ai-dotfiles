@@ -105,9 +105,9 @@ applyTo: "**/*"
 
   還原點依目標檔案的位置選擇方式。一次改寫的目標分屬兩種位置時，兩種都建立。
 
-  - **Git 工作樹內**（含未追蹤與被 Git 忽略的檔案）：以 `~/.ai-agents/scripts/Invoke-AICheckpoint.ps1 -Action New -LineSlug <lineSlug> -Path <目標>` 建立檢查點 `refs/ai-checkpoints/<lineSlug>/<n>`，在回報記下輸出的 ref。檢查點逐位元組保存檔案，不經行尾轉換與 filter，也不在任何分支新增 commit；ref 為 repo 共用，移除線工作樹後仍可取用。比對用 `-Action Compare`，還原用 `-Action Restore`，還原前腳本會先為將被改動的檔案另建一個檢查點。沒有 `lineSlug` 的一次性改寫，先登記 `kind` 為 `adhoc` 的線。
+  - **Git 工作樹內**（含未追蹤與被 Git 忽略的檔案）：以 `~/.ai-agents/scripts/Invoke-AICheckpoint.ps1` 建立還原檢查點，在回報記下輸出的 ref，命令與參數見 `session-artifacts` skill「還原檢查點」。沒有 `lineSlug` 的一次性改寫，先登記 `kind` 為 `adhoc` 的線。
   - **Git 工作樹外**（非 Git 專案、repo 以外的路徑，例如網路磁碟上的手冊）：將受影響的檔案複製到 `<work-root>/.local/ai-sessions/backups/<時間戳>/`（保留原始相對路徑），並附一行 `manifest.txt` 記錄該次操作。
-  - **檢查點清理**：線落地後，主 Agent 在環境清理時執行 `-Action Remove -LineSlug <lineSlug> -RecoverableOnly -IntegrationRef <整合分支>`，只刪除內容可由整合分支歷史取回的檢查點。輸出列在 `kept` 的檢查點，以及 `-Action List -OlderThanDays 30` 列出的該 repo 舊檢查點，列入結案報告第 7 區的保留產物，刪除與否由使用者決定。目的是避免 ref 無限累積，同時不刪除只存在於檢查點的內容。
+  - **檢查點清理**：線落地後，主 Agent 在環境清理時只刪除內容可由整合分支歷史取回的檢查點，是否可取回由 `session-artifacts` skill「還原檢查點」表中「線落地後清理」的命令判定，不由 Agent 自行判斷，也不刪除該線的全部檢查點。保留下來的檢查點，以及該 repo 超過 30 天的舊檢查點，列入結案報告第 7 區的保留產物，刪除與否由使用者決定。目的是避免 ref 無限累積，同時不刪除只存在於檢查點的內容。
 - **背景進程清理（Background Process Cleanup）**：本流程自行啟動的背景進程（無頭瀏覽器、dev server、背景 worker、驗證用容器等），同一用途重用單一實例，不重複 spawn；預設於任務結束時關閉。刻意保留的進程（如 dev server 供使用者繼續開發），必須在結案報告中註明仍在執行，並附 port 或 PID。
   - 清理對象僅限本流程自行啟動的進程。資料庫、MCP server、既有服務，以及非本流程建立的連線一律不碰。
   - 此規範僅涉及進程關閉，不涉及任何資料異動。破壞性或不可逆的資料操作另依驗證流程的資料異動安全規範處理。
@@ -175,6 +175,7 @@ applyTo: "**/*"
 | 向使用者提出 ADR 候選，或撰寫、修改 `docs/adr/` 下的檔案 | `adr` |
 | 撰寫或修改 `instructions.md`、`rules/claude/` 下的規則檔與任何 `SKILL.md` | `writing-for-agents` |
 | 建立、讀取、回收、保存或清理 `.local/ai-sessions/` 交接物與報告 | `session-artifacts` |
+| 依 §1.4「腳本改寫安全」須建立、比對、還原或清理還原檢查點 | `session-artifacts` |
 | 讀取、詢問或寫入專案 `AGENTS.local.md` 的 `AI-PROFILE` 鍵，或建立派遣前檢查該區塊 | `ai-profile` |
 
 - 專案根目錄存在 `AGENTS.md` 的 `AI-DECLARATIONS` 宣告區塊時，先依宣告的 `context-index-query` 查詢索引，再定位 glossary、ADR 與其他專案脈絡；只有宣告不存在或格式無效時才使用 raw grep 作為 fallback。`ai-context-index` skill 只維護宣告格式與索引產物，不內建工具清單。
