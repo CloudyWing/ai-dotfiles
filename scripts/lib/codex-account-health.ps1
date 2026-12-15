@@ -230,6 +230,37 @@ function Read-CodexHealthState {
     return [pscustomobject]@{ path = $path; entries = @($active.ToArray()); state_file_invalid = $invalid; file_exists = $exists }
 }
 
+function Get-CodexHealthDisplayEntry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow
+    )
+
+    # 面板顯示用，缺欄位的項目只略過該筆；派工判定一律用 Read-CodexHealthState，該函式遇到缺欄位的項目時整份視為無效。
+    # 兩者的嚴格度刻意不同，不要合併成同一種。本函式不檢查 account_name、codex_home、profile、reason_code 與 recorded_at_utc，account_name 的空值過濾由呼叫端套用。
+    # 回傳 { entry = 原始項目物件; expires_at = DateTimeOffset } 的陣列，只含 expires_at_utc 能解析且嚴格大於 NowUtc 的項目（剛好等於 NowUtc 視為已過期）。
+    # 檔案不存在、或沒有 entries 屬性時為空陣列；檔案無法解析或 schema 不符時擲出例外，由呼叫端轉成警告。
+    $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    if (-not [IO.File]::Exists($Path)) { return @() }
+    $document = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false))))
+    $schemaProperty = if ($document -is [pscustomobject]) { $document.PSObject.Properties['schema'] } else { $null }
+    if ($null -eq $schemaProperty -or [string]$schemaProperty.Value -cne 'ai-agents.codex-account-health.v1') { throw 'schema 不符' }
+    $entriesProperty = $document.PSObject.Properties['entries']
+    $result = New-Object 'System.Collections.Generic.List[object]'
+    if ($null -eq $entriesProperty) { return $result.ToArray() }
+    foreach ($entry in @($entriesProperty.Value)) {
+        if ($entry -isnot [pscustomobject]) { continue }
+        $expiresProperty = $entry.PSObject.Properties['expires_at_utc']
+        $expires = if ($null -eq $expiresProperty) { $null } else { ConvertTo-CodexHealthTime -Value $expiresProperty.Value }
+        if ($null -eq $expires -or $expires -le $NowUtc) { continue }
+        $result.Add([pscustomobject]@{ entry = $entry; expires_at = $expires })
+    }
+    return $result.ToArray()
+}
+
 function Test-CodexHealthKeyMatch {
     [CmdletBinding()]
     param(

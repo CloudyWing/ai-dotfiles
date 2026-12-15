@@ -383,6 +383,71 @@ try {
         Assert-Equal 1 $calls.Count
         Assert-True (-not [regex]::IsMatch($body, '-ieq|TrimEnd|OrdinalIgnoreCase')) '包裝函式不應自帶比對邏輯'
     }
+    # Get-CodexHealthDisplayEntry：面板顯示用的寬鬆讀取，與 Read-CodexHealthState 的嚴格判定分開。
+    $displayRoot = New-TestDirectory -Name 'health-display'
+    function Write-DisplayFile {
+        param([string]$Name, [string]$Text)
+
+        $path = Join-Path $displayRoot $Name
+        [IO.File]::WriteAllText($path, $Text, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
+        return $path
+    }
+    Test-Case 'DISPLAY-MISSING-FILE 檔案不存在時回傳空陣列' {
+        $result = @(Get-CodexHealthDisplayEntry -Path (Join-Path $displayRoot 'not-created.json') -NowUtc $now)
+        Assert-Equal 0 $result.Count
+    }
+    Test-Case 'DISPLAY-RELATIVE-PATH 相對路徑依 PowerShell 目前位置解析，不依行程目前目錄' {
+        $relativeRoot = New-TestDirectory -Name 'health-display-relative'
+        [IO.File]::WriteAllText((Join-Path $relativeRoot 'relative.json'), '{"schema":"ai-agents.codex-account-health.v1","entries":[{"account_name":"acct-rel","expires_at_utc":"2026-12-04T02:00:00Z"}]}', (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
+        Push-Location -LiteralPath $relativeRoot
+        try {
+            $result = @(Get-CodexHealthDisplayEntry -Path 'relative.json' -NowUtc $now)
+        }
+        finally {
+            Pop-Location
+        }
+        Assert-Equal 1 $result.Count
+        Assert-Equal 'acct-rel' $result[0].entry.account_name
+    }
+    Test-Case 'DISPLAY-SCHEMA-MISMATCH schema 不符或無法解析時擲出例外' {
+        $wrongSchema = Write-DisplayFile -Name 'wrong-schema.json' -Text '{"schema":"ai-agents.codex-account-health.v0","entries":[]}'
+        $null = Assert-Throws -Script { $null = Get-CodexHealthDisplayEntry -Path $wrongSchema -NowUtc $now } -MessageContains 'schema 不符'
+        $noSchema = Write-DisplayFile -Name 'no-schema.json' -Text '{"entries":[]}'
+        $null = Assert-Throws -Script { $null = Get-CodexHealthDisplayEntry -Path $noSchema -NowUtc $now } -MessageContains 'schema 不符'
+        $broken = Write-DisplayFile -Name 'broken.json' -Text '{"schema":'
+        $null = Assert-Throws -Script { $null = Get-CodexHealthDisplayEntry -Path $broken -NowUtc $now }
+    }
+    Test-Case 'DISPLAY-NO-ENTRIES 缺 entries 屬性時回傳空陣列，不擲出例外' {
+        $path = Write-DisplayFile -Name 'no-entries.json' -Text '{"schema":"ai-agents.codex-account-health.v1"}'
+        $result = @(Get-CodexHealthDisplayEntry -Path $path -NowUtc $now)
+        Assert-Equal 0 $result.Count
+    }
+    Test-Case 'DISPLAY-LENIENT 缺 account_name 的項目仍回傳，由呼叫端略過；非物件項目略過' {
+        $path = Write-DisplayFile -Name 'lenient.json' -Text '{"schema":"ai-agents.codex-account-health.v1","entries":[{"profile":"review","expires_at_utc":"2026-12-04T01:00:00Z"},"text",null,{"account_name":"acct-a","expires_at_utc":"2026-12-04T02:00:00Z"}]}'
+        $result = @(Get-CodexHealthDisplayEntry -Path $path -NowUtc $now)
+        Assert-Equal 2 $result.Count
+        Assert-True ($null -eq $result[0].entry.PSObject.Properties['account_name']) '第一筆應是缺 account_name 的項目'
+        Assert-Equal 'acct-a' $result[1].entry.account_name
+        Assert-True ($result[1].expires_at -is [DateTimeOffset]) 'expires_at 應為 DateTimeOffset'
+        Assert-Equal '2026-12-04T02:00:00Z' $result[1].expires_at.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+    }
+    Test-Case 'DISPLAY-STRICT-DIFFERS 同一份缺欄位的檔案，嚴格讀取整份無效而顯示讀取只略過該筆' {
+        $strictRoot = New-TestDirectory -Name 'health-display-strict'
+        $text = '{"schema":"ai-agents.codex-account-health.v1","entries":[{"account_name":"acct-a","expires_at_utc":"2026-12-04T02:00:00Z"}]}'
+        $healthPath = Join-Path $strictRoot 'codex-account-health.json'
+        [IO.File]::WriteAllText($healthPath, $text, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
+        $strict = Read-CodexHealthState -MachineConfigPath (Join-Path $strictRoot 'machine.json') -NowUtc $now
+        Assert-True $strict.file_exists '狀態檔應存在'
+        Assert-True $strict.state_file_invalid '嚴格讀取應判定缺欄位的檔案無效'
+        $display = @(Get-CodexHealthDisplayEntry -Path $healthPath -NowUtc $now)
+        Assert-Equal 1 $display.Count
+    }
+    Test-Case 'DISPLAY-EXPIRY 到期時間無法解析的項目略過，等於 NowUtc 視為已過期，大於 NowUtc 才回傳' {
+        $path = Write-DisplayFile -Name 'expiry.json' -Text '{"schema":"ai-agents.codex-account-health.v1","entries":[{"account_name":"unparsable","expires_at_utc":"not-a-time"},{"account_name":"missing"},{"account_name":"equal","expires_at_utc":"2026-12-04T00:00:00Z"},{"account_name":"past","expires_at_utc":"2026-12-03T00:00:00Z"},{"account_name":"future","expires_at_utc":"2026-12-04T00:00:01Z"}]}'
+        $result = @(Get-CodexHealthDisplayEntry -Path $path -NowUtc $now)
+        Assert-Equal 1 $result.Count
+        Assert-Equal 'future' $result[0].entry.account_name
+    }
 }
 finally {
     $exitCode = Complete-TestRun

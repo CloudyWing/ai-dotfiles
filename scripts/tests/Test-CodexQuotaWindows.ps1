@@ -189,6 +189,21 @@ function Assert-PrimaryUnavailable {
     Assert-True ($Result.StdErr.Contains('Get-CodexQuota.ps1 失敗')) ('stderr 缺少失敗訊息：' + $Result.StdErr)
 }
 
+function Copy-LineStatusBundle {
+    # 將 Get-LineStatus.ps1 與它必要的檔案（line-status\、lib\ascii-json.ps1、lib\codex-account-health.ps1）複製到隔離目錄，回傳複製後的腳本路徑。
+    param([Parameter(Mandatory)][string]$Destination)
+
+    $scriptsDirectory = Split-Path -Parent $lineStatusPath
+    $null = New-Item -ItemType Directory -Path $Destination, (Join-Path $Destination 'lib') -Force
+    $copiedScript = Join-Path $Destination 'Get-LineStatus.ps1'
+    Copy-Item -LiteralPath $lineStatusPath -Destination $copiedScript
+    Copy-Item -LiteralPath (Join-Path $scriptsDirectory 'line-status') -Destination (Join-Path $Destination 'line-status') -Recurse
+    foreach ($library in @('ascii-json.ps1', 'codex-account-health.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $scriptsDirectory ('lib\' + $library)) -Destination (Join-Path $Destination ('lib\' + $library))
+    }
+    return $copiedScript
+}
+
 function New-FakeQuotaScript {
     param(
         [string]$Path,
@@ -365,8 +380,8 @@ try {
     Test-Case L05 {
         $bundle = Join-Path $tempRoot 'bundle'
         $emptyRoot = Join-Path $tempRoot 'empty-root'
-        New-Item -ItemType Directory -Path $bundle, $emptyRoot -Force | Out-Null
-        Copy-Item -LiteralPath $lineStatusPath -Destination (Join-Path $bundle 'Get-LineStatus.ps1')
+        New-Item -ItemType Directory -Path $emptyRoot -Force | Out-Null
+        $null = Copy-LineStatusBundle -Destination $bundle
         $null = New-FakeQuotaScript -Path (Join-Path $bundle 'Get-CodexQuota.ps1') -Body $noWeeklyBody
         $machine = [ordered]@{ codex_accounts = @([ordered]@{ name = 'degraded'; codex_home = $fakeCodexHome }) } | ConvertTo-Json -Depth 4
         $machinePath = Join-Path $bundle 'machine.json'

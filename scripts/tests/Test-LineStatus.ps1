@@ -22,6 +22,21 @@ function Test-Case {
     }
 }
 
+function Copy-LineStatusBundle {
+    # 將 Get-LineStatus.ps1 與它必要的檔案（line-status\、lib\ascii-json.ps1、lib\codex-account-health.ps1）複製到隔離目錄，回傳複製後的腳本路徑。
+    param([Parameter(Mandatory)][string]$Destination)
+
+    $scriptsDirectory = Split-Path -Parent $scriptPath
+    $null = New-Item -ItemType Directory -Path $Destination, (Join-Path $Destination 'lib') -Force
+    $copiedScript = Join-Path $Destination 'Get-LineStatus.ps1'
+    Copy-Item -LiteralPath $scriptPath -Destination $copiedScript
+    Copy-Item -LiteralPath (Join-Path $scriptsDirectory 'line-status') -Destination (Join-Path $Destination 'line-status') -Recurse
+    foreach ($library in @('ascii-json.ps1', 'codex-account-health.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $scriptsDirectory ('lib\' + $library)) -Destination (Join-Path $Destination ('lib\' + $library))
+    }
+    return $copiedScript
+}
+
 function New-FakeQuotaScript {
     param(
         [string]$Path,
@@ -92,12 +107,18 @@ function Invoke-HostWithAgyEnvironment {
 
 try {
     New-Item -ItemType Directory -Path $tempRoot | Out-Null
-    $text = [IO.File]::ReadAllText((Resolve-Path $scriptPath).Path)
+    # 靜態檢查讀主檔加上 line-status 下全部函式檔的合併文字。
+    $lineStatusFiles = @((Resolve-Path $scriptPath).Path) + @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent (Resolve-Path $scriptPath).Path) 'line-status') -Filter '*.ps1' | Sort-Object -Property Name | ForEach-Object { $_.FullName })
+    $text = (@($lineStatusFiles | ForEach-Object { [IO.File]::ReadAllText($_) })) -join "`n"
     Test-Case C01 {
-        $bytes = [IO.File]::ReadAllBytes((Resolve-Path $scriptPath).Path)
-        $tokens = $null; $errors = $null
-        $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath).Path, [ref]$tokens, [ref]$errors)
-        $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191 -and $errors.Count -eq 0
+        $ok = $lineStatusFiles.Count -eq 8
+        foreach ($file in $lineStatusFiles) {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $tokens = $null; $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
+            if (-not ($bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191 -and $errors.Count -eq 0)) { $ok = $false; Write-Output ('  C01 不合格：' + $file) }
+        }
+        $ok
     }
     Test-Case C02 { $text -notmatch 'Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|Set-ItemProperty|Tee-Object|Export-|\[IO\.File\]::(?:Write|Append|Create|Delete|Move|Copy)|WriteAllText|>>' }
     Test-Case C03 { ([regex]::Matches($text, "'git'")).Count -eq 1 -and $text -match '(?s)function Invoke-Git.*?--no-optional-locks.*?Invoke-ExternalCommand -FilePath ''git''' }
@@ -507,9 +528,8 @@ exit 0
     Test-Case C30 {
         $bundle = Join-Path $tempRoot 'bundle'
         $emptyRoot = Join-Path $tempRoot 'empty-root'
-        New-Item -ItemType Directory -Path $bundle, $emptyRoot | Out-Null
-        $copiedScript = Join-Path $bundle 'Get-LineStatus.ps1'
-        Copy-Item -LiteralPath $scriptPath -Destination $copiedScript
+        New-Item -ItemType Directory -Path $emptyRoot | Out-Null
+        $copiedScript = Copy-LineStatusBundle -Destination $bundle
         $null = New-FakeQuotaScript -Path (Join-Path $bundle 'Get-CodexQuota.ps1') -Body "[Console]::Error.WriteLine('Get-CodexQuota.ps1 失敗：QuotaApiFailure; category=HttpFailure; status=401'); exit 1"
         $machinePath = Join-Path $bundle 'machine.json'
         $machine = @{ codex_accounts = @(@{ name = 'a'; codex_home = $fakeCodexHome }, @{ name = 'b'; codex_home = $fakeCodexHome }) } | ConvertTo-Json -Depth 4
@@ -521,13 +541,33 @@ exit 0
         $keys = 'Name,CodexHome,State,PrimaryRemaining,PrimaryResetsAtLocal,PrimaryWindowMinutes,SecondaryRemaining,SecondaryResetsAtLocal,Error,ErrorKind,ErrorReason'
         $code -eq 0 -and @($quotaJson.quota).Count -eq 2 -and ($raw -join '') -notmatch '[^\u0000-\u007f]' -and @($quotaJson.quota | Where-Object { ($_.PSObject.Properties.Name -join ',') -eq $keys -and $_.ErrorKind -eq 'auth-expired' -and $_.Error -match '失敗：' }).Count -eq 2
     }
+    # 隔離目錄缺少 line-status\ 時，必要檔載入失敗：結束碼 1、stderr 以 LineStatusModuleUnavailable 開頭、stdout 為空。
+    Test-Case C30c {
+        $bundle = Join-Path $tempRoot 'bundle-missing-modules'
+        $emptyRoot = Join-Path $tempRoot 'empty-root-missing-modules'
+        New-Item -ItemType Directory -Path $emptyRoot | Out-Null
+        $copiedScript = Copy-LineStatusBundle -Destination $bundle
+        Remove-Item -LiteralPath (Join-Path $bundle 'line-status') -Recurse -Force
+        $info = New-Object Diagnostics.ProcessStartInfo
+        $info.FileName = $hostPath
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.UseShellExecute = $false
+        foreach ($argument in @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copiedScript, '-WorkRoot', $emptyRoot, '-SkipQuota', '-AsJson')) { $info.ArgumentList.Add($argument) }
+        $process = [Diagnostics.Process]::Start($info)
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        $process.ExitCode -eq 1 -and $stderr.StartsWith('LineStatusModuleUnavailable') -and [string]::IsNullOrWhiteSpace($stdout)
+    }
     # 單獨複製的腳本在已安裝 agy 的環境下載入不到 lib\agy-settings.ps1：權限狀態降級為 null 並加註，其餘輸出與結束碼不變。
     Test-Case C30b {
         $bundle = Join-Path $tempRoot 'bundle-agy'
         $emptyRoot = Join-Path $tempRoot 'empty-root-agy'
-        New-Item -ItemType Directory -Path $bundle, $emptyRoot | Out-Null
-        $copiedScript = Join-Path $bundle 'Get-LineStatus.ps1'
-        Copy-Item -LiteralPath $scriptPath -Destination $copiedScript
+        New-Item -ItemType Directory -Path $emptyRoot | Out-Null
+        $copiedScript = Copy-LineStatusBundle -Destination $bundle
         $null = New-FakeQuotaScript -Path (Join-Path $bundle 'Get-CodexQuota.ps1') -Body "[Console]::Error.WriteLine('Get-CodexQuota.ps1 失敗：QuotaApiFailure; category=HttpFailure; status=401'); exit 1"
         $machinePath = Join-Path $bundle 'machine.json'
         $machine = @{ codex_accounts = @(@{ name = 'a'; codex_home = $fakeCodexHome }, @{ name = 'b'; codex_home = $fakeCodexHome }) } | ConvertTo-Json -Depth 4
