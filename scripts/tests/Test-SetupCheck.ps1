@@ -8,7 +8,7 @@ param()
 # 以真實 Symbolic Link 驗證「全部符合且結束碼 0」的案例（C01b）以 SKIP 標示並寫明未涵蓋的部分。
 # C01c 不需要 Symbolic Link 權限：連結一律以 Junction（目錄）與 mount point 型態的重分析點（檔案）建立，不登記派工帳號，涵蓋 -Check 對連結類全部符合與結束碼 0 的路徑。
 # 以系統管理員 pwsh 執行可涵蓋全部案例。
-# 入口命令 PATH 的檢查（entry-path）讀取使用者 PATH：每個夾具建立 HKCU:\Software\ai-agents-tests\<guid> 暫存機碼（預設含該夾具的入口目錄），
+# 入口命令 PATH 的檢查（entry-path）讀取使用者 PATH：每個夾具建立 HKCU:\Software\ai-agents-tests\<PID>-<啟動時間>-<guid> 暫存機碼（預設含該夾具的入口目錄），
 # 並以環境變數 AI_AGENTS_USER_ENVIRONMENT_KEY 指向它，不讀寫真實的 HKCU:\Environment；測試結束刪除本檔建立的機碼。
 
 Set-StrictMode -Version Latest
@@ -26,6 +26,26 @@ $skipped = 0
 $testKeyParent = 'HKCU:\Software\ai-agents-tests'
 $createdKeys = New-Object System.Collections.Generic.List[string]
 
+# 測試行程被強制終止（例如套件逾時）時 finally 不會執行，殘留的暫存機碼由下一次執行回收。
+# 子機碼名稱為 <PID>-<行程啟動時間的 FileTimeUtc>-<guid>。建立者已結束（PID 不存在或啟動時間不符）或名稱不符此格式者視為殘留；
+# 建立者仍在執行時保留，讓同時執行的其他測試不受影響。
+function Get-TestRegistryKeyPath {
+    $current = [Diagnostics.Process]::GetCurrentProcess()
+    return ('{0}\{1}-{2}-{3}' -f $testKeyParent, $current.Id, $current.StartTime.ToFileTimeUtc(), [guid]::NewGuid().ToString('N'))
+}
+
+function Remove-StaleTestRegistryKey {
+    if (-not (Test-Path -LiteralPath $testKeyParent)) { return }
+    foreach ($key in @(Get-ChildItem -LiteralPath $testKeyParent -ErrorAction SilentlyContinue)) {
+        $ownerAlive = $false
+        if ($key.PSChildName -match '^(?<owner>\d+)-(?<start>\d+)-[0-9a-f]{32}$') {
+            $owner = Get-Process -Id ([int]$Matches['owner']) -ErrorAction SilentlyContinue
+            # 讀不到啟動時間（其他使用者的行程）時視為仍在執行，不刪除。
+            try { $ownerAlive = ($null -ne $owner) -and ($owner.StartTime.ToFileTimeUtc() -eq [long]$Matches['start']) } catch { $ownerAlive = $true }
+        }
+        if (-not $ownerAlive) { Remove-Item -LiteralPath $key.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
 function Test-Case {
     param([string]$Id, [scriptblock]$Check)
     try {
@@ -230,7 +250,7 @@ function New-Fixture {
     ) -join "`r`n"
     [IO.File]::WriteAllText((Join-Path $binDirectory 'claude.cmd'), $cmd + "`r`n", (New-Object Text.UTF8Encoding($false)))
 
-    $envKey = $testKeyParent + '\' + [guid]::NewGuid().ToString('N')
+    $envKey = Get-TestRegistryKeyPath
     $null = New-Item -Path $envKey -Force
     $createdKeys.Add($envKey)
     $pathValue = if ($WithoutEntryPath) { 'C:\other-tools' } else { 'C:\other-tools;' + (Join-Path $configRoot 'bin') }
@@ -278,6 +298,7 @@ function Assert-OthersOk {
 }
 
 try {
+    Remove-StaleTestRegistryKey
     $null = New-Item -ItemType Directory -Path $tempBase -Force
     $canLink = $true
     try {

@@ -3,7 +3,7 @@
 param()
 
 # 入口命令共用函式的單元測試：scripts\entry\00-common.ps1、10-path.ps1、20-setup-run.ps1、25-elevate.ps1 與 Invoke-SetupRunner.ps1。
-# 使用者 PATH 的讀寫一律導向 HKCU:\Software\ai-agents-tests\<guid> 暫存機碼（環境變數 AI_AGENTS_USER_ENVIRONMENT_KEY 的測試接縫），不碰真實的 HKCU:\Environment。
+# 使用者 PATH 的讀寫一律導向 HKCU:\Software\ai-agents-tests\<PID>-<啟動時間>-<guid> 暫存機碼（環境變數 AI_AGENTS_USER_ENVIRONMENT_KEY 的測試接縫），不碰真實的 HKCU:\Environment。
 # 不執行真實 Setup；Invoke-EntrySetupCheck 與 Invoke-SetupRunner.ps1 都在暫存 repo 複本內，搭配輸出固定結果的假 Setup。
 # 暫存根目錄使用 $env:LOCALAPPDATA\Temp，避免 8.3 短檔名造成路徑比對失敗。
 
@@ -27,6 +27,26 @@ $failed = 0
 $passed = 0
 $createdKeys = New-Object System.Collections.Generic.List[string]
 
+# 測試行程被強制終止（例如套件逾時）時 finally 不會執行，殘留的暫存機碼由下一次執行回收。
+# 子機碼名稱為 <PID>-<行程啟動時間的 FileTimeUtc>-<guid>。建立者已結束（PID 不存在或啟動時間不符）或名稱不符此格式者視為殘留；
+# 建立者仍在執行時保留，讓同時執行的其他測試不受影響。
+function Get-TestRegistryKeyPath {
+    $current = [Diagnostics.Process]::GetCurrentProcess()
+    return ('{0}\{1}-{2}-{3}' -f $testKeyParent, $current.Id, $current.StartTime.ToFileTimeUtc(), [guid]::NewGuid().ToString('N'))
+}
+
+function Remove-StaleTestRegistryKey {
+    if (-not (Test-Path -LiteralPath $testKeyParent)) { return }
+    foreach ($key in @(Get-ChildItem -LiteralPath $testKeyParent -ErrorAction SilentlyContinue)) {
+        $ownerAlive = $false
+        if ($key.PSChildName -match '^(?<owner>\d+)-(?<start>\d+)-[0-9a-f]{32}$') {
+            $owner = Get-Process -Id ([int]$Matches['owner']) -ErrorAction SilentlyContinue
+            # 讀不到啟動時間（其他使用者的行程）時視為仍在執行，不刪除。
+            try { $ownerAlive = ($null -ne $owner) -and ($owner.StartTime.ToFileTimeUtc() -eq [long]$Matches['start']) } catch { $ownerAlive = $true }
+        }
+        if (-not $ownerAlive) { Remove-Item -LiteralPath $key.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
 function Test-Case {
     param([string]$Id, [scriptblock]$Check)
     try {
@@ -60,7 +80,7 @@ function New-TestDirectory {
 }
 
 function New-TestRegistryKey {
-    $path = $testKeyParent + '\' + [guid]::NewGuid().ToString('N')
+    $path = Get-TestRegistryKeyPath
     $null = New-Item -Path $path -Force
     $script:createdKeys.Add($path)
     return $path
@@ -115,6 +135,7 @@ function New-FakeSetupRepo {
 }
 
 try {
+    Remove-StaleTestRegistryKey
     $null = New-Item -ItemType Directory -Path $tempBase -Force
     $user = [System.Environment]::GetFolderPath('UserProfile')
     $entryDirectory = Join-Path $user '.ai-agents\bin'
