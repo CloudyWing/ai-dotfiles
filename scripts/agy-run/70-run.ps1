@@ -12,7 +12,8 @@ $script:AgyDenySettingsJson = '{"permissions":{"deny":["write_file(*)","command(
 function New-AgySettingsJson {
     param([AllowNull()][AllowEmptyCollection()][string[]]$AllowRule = @())
 
-    # 每次執行注入的設定檔內容。沒有 allow 規則時為固定的 deny-only 文字；test 在同樣的 deny 之外加入 mcp(aia-<名稱>/<工具>) allow（design 2.4）。deny 規則不因 allow 改變。
+    # 每次執行注入的設定檔內容。沒有 allow 規則時為固定的 deny-only 文字；test 在同樣的 deny 之外加入 mcp(aia-<名稱>/<工具>) allow（design 2.4），
+    # 讀取主工作樹本機設定檔時另加單檔 read_file allow。deny 規則不因 allow 改變。
     # 呼叫端以子運算式取得空集合時會是 $null 或含 $null 的陣列，先濾掉 $null 與空白項目再計數，避免輸出 "allow":[null]（agy 把它視同沒有 allow）。
     $rules = [string[]]@(@($AllowRule) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
     if ($rules.Count -eq 0) { return $script:AgyDenySettingsJson }
@@ -37,6 +38,38 @@ function Get-AgyErrorExcerpt {
 
     $trimmed = ([string]$Text).Trim()
     return $trimmed.Substring(0, [Math]::Min(300, $trimmed.Length))
+}
+
+function Get-AgyMainWorktreeReadRule {
+    param([Parameter(Mandatory)][string]$ExecutionRoot)
+
+    # 在連結 worktree 執行時，執行端依 instructions.md §2 Config Hierarchy 讀主工作樹根目錄的 AGENTS.local.md，該檔不在 cwd 與 --add-dir 內而被 agy 拒絕。
+    # 只對主工作樹根目錄下確實存在的 AGENTS.local.md 與 .local\ai-context\csharp-style-project.md 各回傳一條單檔 read_file(<絕對路徑>) allow 規則，
+    # 不放行目錄、不用萬用字元、不加 --add-dir。連結 worktree 以 git-dir 與 git-common-dir 不同判定；非 git 目錄、git 失敗、不是連結 worktree、
+    # common-dir 不是 <主工作樹>\.git 或檔案不存在時回傳空陣列，不拋例外。
+    $separators = [char[]]@('\', '/')
+    try {
+        $output = @(& git -C $ExecutionRoot rev-parse --path-format=absolute --git-dir --git-common-dir 2>$null)
+        if ($LASTEXITCODE -ne 0) { return [string[]]@() }
+        $paths = @($output | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($paths.Count -ne 2) { return [string[]]@() }
+        foreach ($path in $paths) { if (-not [IO.Path]::IsPathFullyQualified($path)) { return [string[]]@() } }
+        $gitDirectory = [IO.Path]::GetFullPath($paths[0]).TrimEnd($separators)
+        $commonDirectory = [IO.Path]::GetFullPath($paths[1]).TrimEnd($separators)
+        if ([string]::Equals($gitDirectory, $commonDirectory, [StringComparison]::OrdinalIgnoreCase)) { return [string[]]@() }
+        if (-not [string]::Equals([IO.Path]::GetFileName($commonDirectory), '.git', [StringComparison]::OrdinalIgnoreCase)) { return [string[]]@() }
+        $mainRoot = [IO.Path]::GetDirectoryName($commonDirectory)
+        if ([string]::IsNullOrEmpty($mainRoot)) { return [string[]]@() }
+        $rules = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($relative in @('AGENTS.local.md', '.local\ai-context\csharp-style-project.md')) {
+            $candidate = [IO.Path]::GetFullPath((Join-Path $mainRoot $relative))
+            if ([IO.File]::Exists($candidate)) { $rules.Add('read_file(' + $candidate + ')') }
+        }
+        return [string[]]@($rules.ToArray())
+    }
+    catch {
+        return [string[]]@()
+    }
 }
 
 function Invoke-AgyAttempt {
@@ -88,9 +121,13 @@ function Invoke-AgyAttempt {
         $strayBefore = Get-RunDirectoryFileState -Path $strayMcpOutput
         foreach ($item in @($mcpWorkspace.unavailable)) { Write-AgyDiagnostic ('[agy-run] MCP 伺服器 ' + $item.server + ' 無法啟用（' + $item.reason + '），取證者會回報 blocked: tool-unavailable。') }
     }
-    # allow 規則由 List 累積後以 ToArray 傳入，不經子運算式（空集合經子運算式會變成 $null）。
+    # allow 規則由 List 累積後以 ToArray 傳入，不經子運算式（空集合經子運算式會變成 $null）。read_allow_rules 另記在執行紀錄。
     $allowRules = New-Object 'System.Collections.Generic.List[string]'
+    $readAllowRules = New-Object 'System.Collections.Generic.List[string]'
     if ($null -ne $mcpWorkspace) { foreach ($rule in @($mcpWorkspace.allow_rules)) { $allowRules.Add([string]$rule) } }
+    if ($Order.task_setting.read_instructions) {
+        foreach ($rule in @(Get-AgyMainWorktreeReadRule -ExecutionRoot ([string]$Order.execution_root))) { $readAllowRules.Add([string]$rule); $allowRules.Add([string]$rule) }
+    }
     $settingsJson = New-AgySettingsJson -AllowRule $allowRules.ToArray()
     [IO.File]::WriteAllText($settingsFile, $settingsJson, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
     # design：結構化輸出的 schema 檔與 Demo 目的地。目的地由 report_line_root 與 dispatch_slug 決定，啟動前檢查已驗證格式。
@@ -155,6 +192,7 @@ function Invoke-AgyAttempt {
         sandbox = 'not-used'
         permission_preflight = $PermissionPreflight
         permission_skip_signal = $null
+        read_allow_rules = [string[]]@($readAllowRules.ToArray())
         execution_root = $Order.execution_root
         output_dir = $outputDirectory
         report_path = $reportPath

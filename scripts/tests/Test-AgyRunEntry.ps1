@@ -125,9 +125,12 @@ try {
         $settings = ConvertFrom-Json -InputObject $call.settings_content
         Assert-Equal @('write_file(*)', 'command(*)') @($settings.permissions.deny)
     }
-    Test-Case 'AE03b 非 test 且不在連結 worktree：注入的設定檔就是固定的 deny-only 文字（沒有 allow 項目，更不是 allow:[null]）' {
+    Test-Case 'AE03b 非 test 且不在連結 worktree：注入的設定檔就是固定的 deny-only 文字（沒有 allow 項目，更不是 allow:[null]），紀錄的 read_allow_rules 為空陣列' {
         $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
         Assert-Equal '{"permissions":{"deny":["write_file(*)","command(*)"]}}' ([string]$call.settings_content)
+        $record = Get-Record -Path $run1.Document.attempt.record_path
+        Assert-True ($null -ne $record.PSObject.Properties['read_allow_rules']) '紀錄應有 read_allow_rules'
+        Assert-Equal 0 @($record.read_allow_rules).Count
     }
     Test-Case 'AE04 prompt 經 stdin 到達：含 LineContext、輸出目錄、報告檔、盤點檔、審查者行與角色檔' {
         $stdin = ConvertFrom-Json -InputObject (@(Get-AgyCall -Directory $e1.Scenarios)[0].stdin_text)
@@ -223,6 +226,34 @@ try {
         Assert-Equal 1 $run6.ExitCode
         Assert-Equal 'nonzero-exit' $run6.Document.attempt.failure_reason
         Assert-Equal 7 ([int](Get-Record -Path $run6.Document.attempt.record_path).exit_code)
+    }
+    # 連結 worktree：審查者依 Config Hierarchy 讀主工作樹根目錄的本機設定檔，注入的設定檔放行這兩個檔案的單檔 read_file。
+    $e6b = New-EntryEnvironment -Name 'linked-worktree'
+    $gitRoot = New-TestDirectory -Name 'agy-entry-linked-git'
+    $repo = New-TestGitRepository -Directory $gitRoot -WithWorktree
+    $mainAgentsLocal = Join-Path $repo.Root 'AGENTS.local.md'
+    $mainStyle = Join-Path $repo.Root '.local\ai-context\csharp-style-project.md'
+    Write-TestUtf8 -Path $mainAgentsLocal -Text '# local'
+    Write-TestUtf8 -Path $mainStyle -Text '# style'
+    Write-TestUtf8 -Path (Join-Path $repo.Worktree 'src\a.txt') -Text "alpha`n"
+    Write-TestUtf8 -Path (Join-Path $repo.Worktree 'role.md') -Text '# role'
+    Write-TestUtf8 -Path (Join-Path $repo.Worktree 'design.md') -Text '# design'
+    $e6b.Exec = $repo.Worktree
+    $e6b.ReportRoot = Join-Path $repo.Worktree '.local\ai-sessions\report\line-a'
+    $null = [IO.Directory]::CreateDirectory($e6b.ReportRoot)
+    Set-Scenario -Environment $e6b -Scenario @{ response = (New-ReviewReportText) }
+    $run6b = Invoke-Entry -Environment $e6b -OrderPath (New-OrderFile -Environment $e6b)
+    Test-Case 'AE13b 在連結 worktree 執行：注入的設定檔 allow 只含主工作樹根目錄兩個本機設定檔的單檔 read_file，deny 不變，紀錄 read_allow_rules 與之相同' {
+        Assert-Json $run6b
+        Assert-Equal 'success' $run6b.Document.status
+        $expectedRules = @(('read_file(' + $mainAgentsLocal + ')'), ('read_file(' + $mainStyle + ')'))
+        $call = @(Get-AgyCall -Directory $e6b.Scenarios)[0]
+        $settings = ConvertFrom-Json -InputObject ([string]$call.settings_content)
+        Assert-Equal @('write_file(*)', 'command(*)') @($settings.permissions.deny)
+        Assert-Equal $expectedRules @($settings.permissions.allow)
+        Assert-Equal $expectedRules @((Get-Record -Path $run6b.Document.attempt.record_path).read_allow_rules)
+        $argument = @($call.args)
+        Assert-True (-not (@($argument | Where-Object { $_ -ceq $repo.Root }).Count -gt 0)) '不得把主工作樹根目錄加入 --add-dir'
     }
     $e7 = New-EntryEnvironment -Name 'srcchange'
     Set-Scenario -Environment $e7 -Scenario @{ response = (New-ReviewReportText); modify_target = (Join-Path $e7.Exec 'src\a.txt') }

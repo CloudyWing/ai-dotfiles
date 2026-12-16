@@ -264,7 +264,7 @@ Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖
     Assert-True ($prompt.Contains('沒有可用的 MCP 伺服器') -and $prompt.Contains('blocked: tool-unavailable')) 'New-AgyPrompt 以 if 運算式的空結果（$null）傳入時要求回報 tool-unavailable'
 }
 
-# ---------- 注入設定檔的 allow 規則 ----------
+# ---------- 注入設定檔的 allow 規則與主工作樹讀取規則 ----------
 Test-Case 'MT13 注入設定檔：子運算式取得的空集合、$null、空白與含 $null 的陣列都輸出固定的 deny-only 文字，有效規則保留順序並濾掉無效項目' {
     $denyOnly = $script:AgyDenySettingsJson
     $fromSubexpression = New-AgySettingsJson -AllowRule $(if ($false) { @('x') } else { @() })
@@ -280,6 +280,30 @@ Test-Case 'MT13 注入設定檔：子運算式取得的空集合、$null、空�
     Assert-Equal @('read_file(C:\a.md)', 'mcp(aia-x/y)') @($settings.permissions.allow)
     $single = ConvertFrom-Json -InputObject (New-AgySettingsJson -AllowRule @('read_file(C:\a.md)'))
     Assert-Equal 1 @($single.permissions.allow).Count
+}
+Test-Case 'MT14 主工作樹讀取規則：連結 worktree 對主工作樹根目錄下存在的 AGENTS.local.md 與 csharp-style-project.md 各回傳單檔 read_file 規則，其餘情況回傳空陣列' {
+    $gitRoot = New-TestDirectory -Name 'agy-read-rule-git'
+    $repo = New-TestGitRepository -Directory $gitRoot -WithWorktree
+    $agentsLocal = Join-Path $repo.Root 'AGENTS.local.md'
+    $styleFile = Join-Path $repo.Root '.local\ai-context\csharp-style-project.md'
+    # 沒有任何檔案：空陣列
+    Assert-Equal 0 @(Get-AgyMainWorktreeReadRule -ExecutionRoot $repo.Worktree).Count
+    # 只有 AGENTS.local.md
+    Write-TestUtf8 -Path $agentsLocal -Text '# local'
+    Assert-Equal @('read_file(' + $agentsLocal + ')') @(Get-AgyMainWorktreeReadRule -ExecutionRoot $repo.Worktree)
+    # 兩個檔案都有，順序固定；從連結 worktree 的子目錄執行結果相同
+    Write-TestUtf8 -Path $styleFile -Text '# style'
+    $expected = @(('read_file(' + $agentsLocal + ')'), ('read_file(' + $styleFile + ')'))
+    Assert-Equal $expected @(Get-AgyMainWorktreeReadRule -ExecutionRoot $repo.Worktree)
+    $subDirectory = Join-Path $repo.Worktree 'sub'
+    $null = [IO.Directory]::CreateDirectory($subDirectory)
+    Assert-Equal $expected @(Get-AgyMainWorktreeReadRule -ExecutionRoot $subDirectory)
+    foreach ($rule in $expected) { Assert-True (-not $rule.Contains('*') -and $rule -cmatch '^read_file\([A-Za-z]:\\.+\.md\)$') ('只能是單檔絕對路徑：' + $rule) }
+    # 主工作樹本身、非 git 目錄、不存在的目錄：空陣列，不拋例外
+    Assert-Equal 0 @(Get-AgyMainWorktreeReadRule -ExecutionRoot $repo.Root).Count
+    $plain = New-TestDirectory -Name 'agy-read-rule-plain'
+    Assert-Equal 0 @(Get-AgyMainWorktreeReadRule -ExecutionRoot $plain).Count
+    Assert-Equal 0 @(Get-AgyMainWorktreeReadRule -ExecutionRoot (Join-Path $plain 'missing')).Count
 }
 
 # ---------- 入口端對端（假 agy） ----------
