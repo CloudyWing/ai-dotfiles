@@ -135,17 +135,32 @@ function Test-AgyPermissionSkipped {
         [string]$StderrText
     )
 
-    # 權限被拒的四種訊號（design 2.3 結果判定表順序 4）。回傳 { skipped; signals }，signals 為命中的訊號代碼：
+    # 權限被拒的四種訊號（design 2.3 結果判定表順序 4）。回傳 { skipped; signals; denied_targets }，signals 為命中的訊號代碼，denied_targets 為被拒的目標：
     # denied_actions（result.denied_actions 非空）、tool-step-error（工具步驟 ERROR 且訊息含 permission check failed 或 Permission denied）、
     # jetski-no-output（stderr 含 jetski: no output produced）、deny-rule-in-response（response 含 Matches user-configured deny rule）。
     $signals = New-Object 'System.Collections.Generic.List[string]'
+    $targets = New-Object 'System.Collections.Generic.List[string]'
     $denied = Get-RunJsonProperty -Object $Result -Name 'denied_actions'
     if ($null -ne $denied -and @($denied).Count -gt 0) { $signals.Add('denied_actions') }
-    if (@($ToolError | Where-Object { [string]$_.message -match 'permission check failed|Permission denied' }).Count -gt 0) { $signals.Add('tool-step-error') }
+    $permissionErrors = @($ToolError | Where-Object { [string]$_.message -match 'permission check failed|Permission denied' })
+    if ($permissionErrors.Count -gt 0) {
+        $signals.Add('tool-step-error')
+        # 目標格式為 <tool>(<target>)。agy 的訊息第一行為 permission check failed for <tool> "<跳脫後的目標>": user denied permission for <tool>(<目標>)，
+        # 引號內是 Go %q 跳脫的字串（反斜線加倍），後段的目標沒有跳脫，優先取後段（取到該行最後一個右括號，路徑可含括號與空白）；
+        # 另一版本為 Permission denied for <tool>(<目標>)。兩者都取不到時退回引號內的字串，仍取不到時以訊息第一行代替。
+        foreach ($permissionError in $permissionErrors) {
+            $message = [string]$permissionError.message
+            $firstLine = (($message -split '\r?\n')[0]).Trim()
+            $match = [regex]::Match($firstLine, '(?i)(?:denied permission|permission denied) for (?<tool>[^\s(]+)\((?<target>.+)\)[^)]*$')
+            if (-not $match.Success) { $match = [regex]::Match($firstLine, 'permission check failed for (?<tool>\S+) "(?<target>.*?)": ') }
+            $entry = if ($match.Success) { $match.Groups['tool'].Value + '(' + $match.Groups['target'].Value + ')' } else { $firstLine }
+            if (-not [string]::IsNullOrEmpty($entry) -and -not $targets.Contains($entry)) { $targets.Add($entry) }
+        }
+    }
     if (-not [string]::IsNullOrEmpty($StderrText) -and $StderrText.Contains('jetski: no output produced')) { $signals.Add('jetski-no-output') }
     $response = [string](Get-RunJsonProperty -Object $Result -Name 'response')
     if ($response.Contains('Matches user-configured deny rule')) { $signals.Add('deny-rule-in-response') }
-    return [pscustomobject]@{ skipped = ($signals.Count -gt 0); signals = [string[]]@($signals.ToArray()) }
+    return [pscustomobject]@{ skipped = ($signals.Count -gt 0); signals = [string[]]@($signals.ToArray()); denied_targets = [string[]]@($targets.ToArray()) }
 }
 
 function Get-AgyRunResult {
@@ -168,17 +183,18 @@ function Get-AgyRunResult {
         [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow
     )
 
-    # 結果判定表（design 2.3），依序命中即停止。回傳 { result; failure_reason; rejection_kind; permission_skip_signal; usage; response; limit_reset_utc; error_text }。
+    # 結果判定表（design 2.3），依序命中即停止。回傳 { result; failure_reason; rejection_kind; permission_skip_signal; permission_denied_targets; usage; response; limit_reset_utc; error_text }。
     $result = $Output.result
     $usage = Get-AgyUsageSummary -Result $result
     $response = [string](Get-RunJsonProperty -Object $result -Name 'response')
     $finish = {
-        param([string]$Verdict, [string]$Reason, [string]$Kind, [string]$Signal, [string]$ErrorText, $Reset)
+        param([string]$Verdict, [string]$Reason, [string]$Kind, [string]$Signal, [string]$ErrorText, $Reset, [string[]]$DeniedTarget = @())
         return [pscustomobject]@{
             result = $Verdict
             failure_reason = $(if ([string]::IsNullOrEmpty($Reason)) { $null } else { $Reason })
             rejection_kind = $(if ([string]::IsNullOrEmpty($Kind)) { $null } else { $Kind })
             permission_skip_signal = $(if ([string]::IsNullOrEmpty($Signal)) { $null } else { $Signal })
+            permission_denied_targets = [string[]]@($DeniedTarget)
             usage = $usage
             response = $response
             limit_reset_utc = $Reset
@@ -211,7 +227,7 @@ function Get-AgyRunResult {
     }
     # 4. 權限被拒的任一訊號。
     $permission = Test-AgyPermissionSkipped -Result $result -ToolError @($Output.tool_errors) -StderrText ([string]$Output.stderr_text)
-    if ($permission.skipped) { return (& $finish 'failed' 'permission-skipped' $null ($permission.signals -join ';') $null $null) }
+    if ($permission.skipped) { return (& $finish 'failed' 'permission-skipped' $null ($permission.signals -join ';') $null $null @($permission.denied_targets)) }
     # 5. 結束碼非零。
     if ($ExitCode -ne 0) { return (& $finish 'failed' 'nonzero-exit' $null $null $null $null) }
     # 6. response 空白，或 design 的 files 為空。

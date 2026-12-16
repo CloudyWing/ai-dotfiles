@@ -211,6 +211,22 @@ try {
         Assert-Equal 'permission-skipped' (Get-Record -Path $run4.Document.attempt.record_path).failure_reason
         Assert-True (-not (Test-Path -LiteralPath $e4.Health)) '權限被拒不寫健康記錄'
     }
+    $e4b = New-EntryEnvironment -Name 'denied-target'
+    $deniedPath = Join-Path $e4b.Base 'main\AGENTS.local.md'
+    # agy 的真實格式：引號內是 Go %q 跳脫的字串（反斜線加倍），後段的目標沒有跳脫。
+    $deniedMessage = 'permission check failed for read_file "' + $deniedPath.Replace('\', '\\') + '": user denied permission for read_file(' + $deniedPath + ')' + "`nDo not attempt to circumvent this denial by rephrasing the command."
+    Set-Scenario -Environment $e4b -Scenario @{ response = '被擋'; tool_errors = @(@{ tool_name = 'read_file'; message = $deniedMessage }) }
+    $run4b = Invoke-Entry -Environment $e4b -OrderPath (New-OrderFile -Environment $e4b)
+    Test-Case 'AE11b 權限被拒的目標：結果文件與執行紀錄的 permission_denied_targets 含 <tool>(<target>)，stderr 逐一列出被拒目標' {
+        Assert-Json $run4b
+        Assert-Equal 'permission-skipped' $run4b.Document.attempt.failure_reason
+        $expectedTarget = 'read_file(' + $deniedPath + ')'
+        Assert-Equal @($expectedTarget) @($run4b.Document.attempt.permission_denied_targets)
+        Assert-Equal @($expectedTarget) @((Get-Record -Path $run4b.Document.attempt.record_path).permission_denied_targets)
+        Assert-True $run4b.Stderr.Contains('[agy-run] 權限被拒：' + $expectedTarget) ('stderr 應列出被拒目標：' + $run4b.Stderr)
+        Assert-Equal 0 @($run4.Document.attempt.permission_denied_targets).Count
+        Assert-Equal 0 @((Get-Record -Path $run4.Document.attempt.record_path).permission_denied_targets).Count
+    }
     $e5 = New-EntryEnvironment -Name 'empty'
     Set-Scenario -Environment $e5 -Scenario @{ response = '' }
     $run5 = Invoke-Entry -Environment $e5 -OrderPath (New-OrderFile -Environment $e5)

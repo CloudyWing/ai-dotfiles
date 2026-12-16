@@ -188,5 +188,46 @@ Test-Case 'J25 拒絕樣式優先序：同時含額度與 model 字樣時為 usa
     Assert-True ($null -eq (Get-AgyRejectionKind -Text 'ordinary failure')) '一般失敗不得命中'
     Assert-True ($null -eq (Get-AgyRejectionKind -Text $null)) 'null 不得命中'
 }
+function New-AgyDeniedMessage {
+    param([string]$Tool, [string]$Path)
+    # agy 的真實格式：引號內是 Go %q 跳脫的字串（反斜線加倍），後段 user denied permission for <tool>(<path>) 沒有跳脫。
+    return ('permission check failed for ' + $Tool + ' "' + $Path.Replace('\', '\\') + '": user denied permission for ' + $Tool + '(' + $Path + ')' + "`nDo not attempt to circumvent this denial by rephrasing the command.")
+}
+Test-Case 'J26 權限被拒的目標：tool_errors 的 permission check failed 訊息解析為 <tool>(<target>)（目標取自未跳脫的後段，單一反斜線），重複者只列一次，解析不出目標時以訊息第一行代替，其餘判定無目標' {
+    $deniedMessage = New-AgyDeniedMessage -Tool 'read_file' -Path 'D:\x\AGENTS.local.md'
+    Assert-True $deniedMessage.Contains('"D:\\x\\AGENTS.local.md"') '測試資料的引號內反斜線應加倍'
+    $base = @{ status = 'SUCCESS'; response = 'x' }
+    $toolErrors = @(
+        @{ tool_name = 'read_file'; message = $deniedMessage }
+        @{ tool_name = 'read_file'; message = $deniedMessage }
+        @{ tool_name = 'write_file'; message = (New-AgyDeniedMessage -Tool 'write_file' -Path 'D:\x\out file.md') }
+        @{ tool_name = 'run_command'; message = "Permission denied: no rule matched`nsecond line" }
+        @{ tool_name = 'read_file'; message = 'file not found' }
+    )
+    $verdict = Get-AgyRunResult -Output (New-SyntheticOutput -Result $base -ToolError $toolErrors) -ExitCode 0 -NowUtc $now
+    Assert-Equal 'permission-skipped' $verdict.failure_reason
+    Assert-Equal @('read_file(D:\x\AGENTS.local.md)', 'write_file(D:\x\out file.md)', 'Permission denied: no rule matched') @($verdict.permission_denied_targets)
+    $direct = Test-AgyPermissionSkipped -Result ([pscustomobject]@{ status = 'SUCCESS' }) -ToolError @([pscustomobject]@{ tool_name = 'read_file'; message = $deniedMessage }) -StderrText ''
+    Assert-Equal @('read_file(D:\x\AGENTS.local.md)') @($direct.denied_targets)
+    $viaDeniedActions = Get-AgyRunResult -Output (New-SyntheticOutput -Result ($base + @{ denied_actions = @(@{ action = 'write_file' }) })) -ExitCode 0 -NowUtc $now
+    Assert-Equal 0 @($viaDeniedActions.permission_denied_targets).Count
+    $success = Get-AgyRunResult -Output (New-SyntheticOutput -Result $okResult) -ExitCode 0 -NowUtc $now
+    Assert-Equal 0 @($success.permission_denied_targets).Count
+    Assert-True ($null -ne $success.PSObject.Properties['permission_denied_targets']) '所有判定都要有 permission_denied_targets 欄位'
+    $timeout = Get-AgyRunResult -Output (New-SyntheticOutput -Result $okResult) -ExitCode -1 -TimedOut -NowUtc $now
+    Assert-True ($null -ne $timeout.PSObject.Properties['permission_denied_targets']) 'timeout 判定也要有 permission_denied_targets 欄位'
+}
+Test-Case 'J27 權限被拒的目標：路徑含括號、方括號與空白時完整保留；Permission denied for 版本與大小寫不拘；兩種格式都取不到時退回引號內字串' {
+    $base = @{ status = 'SUCCESS'; response = 'x' }
+    $path = 'C:\Users\x\proj (copy) [v2]\a (1) b.txt'
+    $output = New-SyntheticOutput -Result $base -ToolError @(@{ tool_name = 'read_file'; message = (New-AgyDeniedMessage -Tool 'read_file' -Path $path) })
+    Assert-Equal @('read_file(' + $path + ')') @((Test-AgyPermissionSkipped -Result $output.result -ToolError @($output.tool_errors) -StderrText '').denied_targets)
+    $variant = [pscustomobject]@{ tool_name = 'read_file'; message = ('Permission denied for read_file(' + $path + ')' + "`nDo not attempt.") }
+    Assert-Equal @('read_file(' + $path + ')') @((Test-AgyPermissionSkipped -Result $output.result -ToolError @($variant) -StderrText '').denied_targets)
+    $upper = [pscustomobject]@{ tool_name = 'read_file'; message = ('PERMISSION DENIED FOR view_file(C:\a\b.md)') }
+    Assert-Equal @('view_file(C:\a\b.md)') @((Test-AgyPermissionSkipped -Result $output.result -ToolError @($upper) -StderrText '').denied_targets)
+    $quotedOnly = [pscustomobject]@{ tool_name = 'read_file'; message = 'permission check failed for read_file "C:\\a\\b.md": other wording' }
+    Assert-Equal @('read_file(C:\\a\\b.md)') @((Test-AgyPermissionSkipped -Result $output.result -ToolError @($quotedOnly) -StderrText '').denied_targets)
+}
 
 exit (Complete-TestRun)

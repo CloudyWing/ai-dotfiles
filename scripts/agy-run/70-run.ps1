@@ -192,6 +192,7 @@ function Invoke-AgyAttempt {
         sandbox = 'not-used'
         permission_preflight = $PermissionPreflight
         permission_skip_signal = $null
+        permission_denied_targets = $null
         read_allow_rules = [string[]]@($readAllowRules.ToArray())
         execution_root = $Order.execution_root
         output_dir = $outputDirectory
@@ -319,7 +320,7 @@ function Invoke-AgyAttempt {
         }
     }
     if ($launchFailed) {
-        $judge = [pscustomobject]@{ result = 'failed'; failure_reason = 'launch-failed'; rejection_kind = $null; permission_skip_signal = $null; usage = (Get-AgyUsageSummary -Result $null); response = ''; limit_reset_utc = $null; error_text = $null }
+        $judge = [pscustomobject]@{ result = 'failed'; failure_reason = 'launch-failed'; rejection_kind = $null; permission_skip_signal = $null; permission_denied_targets = [string[]]@(); usage = (Get-AgyUsageSummary -Result $null); response = ''; limit_reset_utc = $null; error_text = $null }
     }
     else {
         # design：結構化輸出的 files 筆數交給判定表第 6 步，files 為空判為 demo-empty。
@@ -360,7 +361,7 @@ function Invoke-AgyAttempt {
                 $record['images'] = [ordered]@{ count = @($copied).Count; files = @($copied); skipped = $(if ($null -ne $found) { @($found.skipped) } else { @() }); failure = $imageFailure }
                 if ($null -ne $imageFailure) {
                     Write-AgyDiagnostic ('[agy-run] 沒有可用的影像（' + $imageFailure + '）；agy 的回答見報告 ' + $reportPath)
-                    $judge = [pscustomobject]@{ result = 'failed'; failure_reason = $imageFailure; rejection_kind = $null; permission_skip_signal = $null; usage = $judge.usage; response = $judge.response; limit_reset_utc = $null; error_text = $null }
+                    $judge = [pscustomobject]@{ result = 'failed'; failure_reason = $imageFailure; rejection_kind = $null; permission_skip_signal = $null; permission_denied_targets = [string[]]@(); usage = $judge.usage; response = $judge.response; limit_reset_utc = $null; error_text = $null }
                 }
             }
             if ($structured -and $judge.result -ceq 'success') {
@@ -369,7 +370,7 @@ function Invoke-AgyAttempt {
                 $record['demo'] = [ordered]@{ destination = $demoDestination.destination; written = $demoResult.written; reason = $demoResult.reason; problems = @($demoResult.problems); files = @($demoResult.files); backup_path = $demoResult.backup_path }
                 if (-not $demoResult.written) {
                     foreach ($problemLine in @($demoResult.problems)) { Write-AgyDiagnostic ('[agy-run] Demo 檔未寫入（' + $demoResult.reason + '）：' + $problemLine) }
-                    $judge = [pscustomobject]@{ result = 'failed'; failure_reason = [string]$demoResult.reason; rejection_kind = $null; permission_skip_signal = $null; usage = $judge.usage; response = $judge.response; limit_reset_utc = $null; error_text = $null }
+                    $judge = [pscustomobject]@{ result = 'failed'; failure_reason = [string]$demoResult.reason; rejection_kind = $null; permission_skip_signal = $null; permission_denied_targets = [string[]]@(); usage = $judge.usage; response = $judge.response; limit_reset_utc = $null; error_text = $null }
                 }
             }
         }
@@ -414,6 +415,9 @@ function Invoke-AgyAttempt {
     if ($failureReason -ceq 'unauthorized') {
         Write-AgyDiagnostic '[agy-run] agy 登入已失效。請在互動終端機執行 agy 並完成登入後重跑（agy 沒有獨立的登入命令）。'
     }
+    if ($failureReason -ceq 'permission-skipped') {
+        foreach ($deniedTarget in @($judge.permission_denied_targets)) { Write-AgyDiagnostic ('[agy-run] 權限被拒：' + $deniedTarget) }
+    }
 
     $reportInfo = New-Object System.IO.FileInfo -ArgumentList @($reportPath)
     $record['ended_utc'] = ConvertTo-AgyIsoTime -Value $endedAt
@@ -430,6 +434,7 @@ function Invoke-AgyAttempt {
     $record['terminated_by_entry'] = $terminatedBy
     $record['rejection_kind'] = $judge.rejection_kind
     $record['permission_skip_signal'] = $judge.permission_skip_signal
+    $record['permission_denied_targets'] = [string[]]@($judge.permission_denied_targets)
     $record['usage'] = $judge.usage
     $record['report'] = [ordered]@{ exists = $reportInfo.Exists; bytes = if ($reportInfo.Exists) { $reportInfo.Length } else { 0 } }
     $record['review_report_check'] = $reviewCheck
@@ -460,6 +465,7 @@ function Invoke-AgyAttempt {
         failure_reason = $failureReason
         rejection_kind = $judge.rejection_kind
         permission_skip_signal = $judge.permission_skip_signal
+        permission_denied_targets = [string[]]@($judge.permission_denied_targets)
         record_path = $recordPath
         report_path = $reportPath
         output_path = $outputPath

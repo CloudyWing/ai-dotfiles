@@ -45,7 +45,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 ## 結果
 
-入口在 stdout 輸出一份 JSON（schema `ai-agents.agy-run-result.v1`），並以結束碼表示結果，診斷訊息在 stderr。`attempt` 是本次執行的內容，含 `report_path`、`record_path`、`stderr_path`、`output_path`、`model`、`effort`、`result`、`failure_reason`、`source_changed` 與 `review_report_check`，依類型另含 `demo` 或 `images`。
+入口在 stdout 輸出一份 JSON（schema `ai-agents.agy-run-result.v1`），並以結束碼表示結果，診斷訊息在 stderr。`attempt` 是本次執行的內容，含 `report_path`、`record_path`、`stderr_path`、`output_path`、`model`、`effort`、`result`、`failure_reason`、`permission_skip_signal`、`permission_denied_targets`、`source_changed` 與 `review_report_check`，依類型另含 `demo` 或 `images`。
 
 | 結束碼 | `status` | 意義 | 處置 |
 | --- | --- | --- | --- |
@@ -60,16 +60,16 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 | --- | --- | --- |
 | `timeout` | 超過總時限，入口已終止行程樹；或 agy 自身的 `--print-timeout` 到期（`finished_reason` 為 `print_timeout`） | 直接重跑，或加大 `-TimeoutSeconds` |
 | `launch-failed` | 入口無法啟動 agy 行程 | 讀 `<runKey>.stderr.txt`，排除原因後重跑 |
-| `agent-error` | agy 回報的 `status` 不是成功，且錯誤不屬服務端拒絕或未登入 | 讀 `<runKey>.stderr.txt` 與輸出目錄的 agy 原始輸出，排除原因後重跑 |
+| `agent-error` | agy 回報的 `status` 不是成功，且錯誤不屬服務端拒絕或未登入 | 讀 `<runKey>.stderr.txt` 與 agy 原始輸出 `<runKey>.output.json`，排除原因後重跑 |
 | `nonzero-exit` | agy 以非零結束碼結束，且沒有命中前列各項 | 同 `agent-error` |
-| `permission-skipped` | agy 嘗試的動作被權限規則拒絕而沒有完成（結束碼為 0 也判為失敗），訊號在 `attempt.permission_skip_signal` | 確認派遣檔沒有要求寫檔、執行命令，或呼叫 `test` 放行清單以外的 MCP 工具，修正 `## 任務` 後重跑 |
+| `permission-skipped` | agy 嘗試的動作被權限規則拒絕而沒有完成（結束碼為 0 也判為失敗），訊號在 `attempt.permission_skip_signal`，被拒的目標在 `attempt.permission_denied_targets`（格式 `<工具>(<目標>)`，stderr 也逐行列出；目標取自工具步驟的錯誤訊息，只命中其他訊號時為空陣列，改讀 `<runKey>.output.json`） | 依被拒的工具處置後重跑。寫檔、執行命令，或 `test` 放行清單以外的 MCP 工具：修正 `## 任務`，不要求這些動作。`read_file`：目標在 cwd 與 `--add-dir` 以外，把執行端需要的內容改放進 `required_reads` 可讀到的位置，或在 `## 任務` 寫明不讀該檔 |
 | `response-empty`、`output-invalid` | 沒有可用的回答或結構化輸出 | 重跑 |
 | `unauthorized` | agy 未登入或登入失效 | 把 `attempt.relogin_hint` 轉給使用者，登入後重跑 |
 | `source-changed` | 執行期間目標物件被改動 | 處置同 Codex 派工，見 `codex-dispatch` skill `references/run.md` |
 | `demo-empty`、`demo-path-invalid`、`demo-locked` | `design` 沒有 Demo 檔、路徑或大小不合格，或目的地正被另一次執行寫入 | 前兩者修正 `## 任務` 後重跑；`demo-locked` 等另一次執行結束後重跑 |
 | `image-missing`、`image-copy-failed` | `generate` 沒有取得影像，常見於影像模型暫時沒有容量 | 重跑；連續發生時依「健康記錄與改派」改派 |
 
-每次執行的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`（含報告、`agy-settings.json` 與 agy 的原始輸出）、`<runKey>.record.json`、`<runKey>.stderr.txt`。執行紀錄沿用 schema `ai-agents.codex-run-record.v1`，`executor_platform` 為 `antigravity`。紀錄的 `processes` 以入口本身為 `owner`、agy 行程為 `child`，狀態值、取得狀態的命令與 `pending`（待判定）的處置同 Codex，見 `codex-dispatch` skill `references/run.md`「執行紀錄的狀態」。
+每次執行的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`（含報告與 `agy-settings.json`）、agy 的原始輸出 `<runKey>.output.json`（stream-json，每行一個事件，工具步驟的參數與錯誤訊息都在其中）、`<runKey>.record.json`、`<runKey>.stderr.txt`。執行紀錄沿用 schema `ai-agents.codex-run-record.v1`，`executor_platform` 為 `antigravity`。紀錄的 `processes` 以入口本身為 `owner`、agy 行程為 `child`，狀態值、取得狀態的命令與 `pending`（待判定）的處置同 Codex，見 `codex-dispatch` skill `references/run.md`「執行紀錄的狀態」。
 
 ## 回收
 
