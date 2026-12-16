@@ -125,6 +125,10 @@ try {
         $settings = ConvertFrom-Json -InputObject $call.settings_content
         Assert-Equal @('write_file(*)', 'command(*)') @($settings.permissions.deny)
     }
+    Test-Case 'AE03b 非 test 且不在連結 worktree：注入的設定檔就是固定的 deny-only 文字（沒有 allow 項目，更不是 allow:[null]）' {
+        $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
+        Assert-Equal '{"permissions":{"deny":["write_file(*)","command(*)"]}}' ([string]$call.settings_content)
+    }
     Test-Case 'AE04 prompt 經 stdin 到達：含 LineContext、輸出目錄、報告檔、盤點檔、審查者行與角色檔' {
         $stdin = ConvertFrom-Json -InputObject (@(Get-AgyCall -Directory $e1.Scenarios)[0].stdin_text)
         Assert-Equal 'user' $stdin.event

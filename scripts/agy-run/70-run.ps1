@@ -10,12 +10,14 @@ $script:AgyPermissionPreflightMode = 'enforce'
 $script:AgyDenySettingsJson = '{"permissions":{"deny":["write_file(*)","command(*)"]}}'
 
 function New-AgySettingsJson {
-    param([AllowEmptyCollection()][string[]]$AllowRule = @())
+    param([AllowNull()][AllowEmptyCollection()][string[]]$AllowRule = @())
 
     # 每次執行注入的設定檔內容。沒有 allow 規則時為固定的 deny-only 文字；test 在同樣的 deny 之外加入 mcp(aia-<名稱>/<工具>) allow（design 2.4）。deny 規則不因 allow 改變。
-    if (@($AllowRule).Count -eq 0) { return $script:AgyDenySettingsJson }
+    # 呼叫端以子運算式取得空集合時會是 $null 或含 $null 的陣列，先濾掉 $null 與空白項目再計數，避免輸出 "allow":[null]（agy 把它視同沒有 allow）。
+    $rules = [string[]]@(@($AllowRule) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    if ($rules.Count -eq 0) { return $script:AgyDenySettingsJson }
     $base = ConvertFrom-Json -InputObject $script:AgyDenySettingsJson -Depth 5
-    return (ConvertTo-Json -InputObject ([ordered]@{ permissions = [ordered]@{ deny = @($base.permissions.deny); allow = @($AllowRule) } }) -Depth 5 -Compress)
+    return (ConvertTo-Json -InputObject ([ordered]@{ permissions = [ordered]@{ deny = @($base.permissions.deny); allow = $rules } }) -Depth 5 -Compress)
 }
 
 function Write-AgyDiagnostic {
@@ -86,7 +88,10 @@ function Invoke-AgyAttempt {
         $strayBefore = Get-RunDirectoryFileState -Path $strayMcpOutput
         foreach ($item in @($mcpWorkspace.unavailable)) { Write-AgyDiagnostic ('[agy-run] MCP 伺服器 ' + $item.server + ' 無法啟用（' + $item.reason + '），取證者會回報 blocked: tool-unavailable。') }
     }
-    $settingsJson = New-AgySettingsJson -AllowRule $(if ($null -ne $mcpWorkspace) { @($mcpWorkspace.allow_rules) } else { @() })
+    # allow 規則由 List 累積後以 ToArray 傳入，不經子運算式（空集合經子運算式會變成 $null）。
+    $allowRules = New-Object 'System.Collections.Generic.List[string]'
+    if ($null -ne $mcpWorkspace) { foreach ($rule in @($mcpWorkspace.allow_rules)) { $allowRules.Add([string]$rule) } }
+    $settingsJson = New-AgySettingsJson -AllowRule $allowRules.ToArray()
     [IO.File]::WriteAllText($settingsFile, $settingsJson, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
     # design：結構化輸出的 schema 檔與 Demo 目的地。目的地由 report_line_root 與 dispatch_slug 決定，啟動前檢查已驗證格式。
     $schemaFile = $null

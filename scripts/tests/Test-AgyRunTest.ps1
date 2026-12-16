@@ -16,6 +16,7 @@ $entryPath = Join-Path $scriptsRoot 'Invoke-AgyRun.ps1'
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 . (Join-Path $scriptsRoot 'agy-run\20-launch.ps1')
 . (Join-Path $scriptsRoot 'agy-run\60-mcp.ps1')
+. (Join-Path $scriptsRoot 'agy-run\70-run.ps1')
 $hostPath = [Environment]::ProcessPath
 $fence = '```'
 $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
@@ -261,6 +262,24 @@ Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖
     $promptUnavailable = if ($false) { @($unavailable) } else { @() }
     $prompt = New-AgyPrompt -Order $order -OutputDirectory (Join-Path $base 'out-prompt') -ReportPath (Join-Path $base 'out-prompt\report.md') -ExecutorLine 'x' -McpServer $promptServers -McpUnavailable $promptUnavailable
     Assert-True ($prompt.Contains('沒有可用的 MCP 伺服器') -and $prompt.Contains('blocked: tool-unavailable')) 'New-AgyPrompt 以 if 運算式的空結果（$null）傳入時要求回報 tool-unavailable'
+}
+
+# ---------- 注入設定檔的 allow 規則 ----------
+Test-Case 'MT13 注入設定檔：子運算式取得的空集合、$null、空白與含 $null 的陣列都輸出固定的 deny-only 文字，有效規則保留順序並濾掉無效項目' {
+    $denyOnly = $script:AgyDenySettingsJson
+    $fromSubexpression = New-AgySettingsJson -AllowRule $(if ($false) { @('x') } else { @() })
+    Assert-Equal $denyOnly $fromSubexpression
+    Assert-Equal $denyOnly (New-AgySettingsJson -AllowRule $null)
+    Assert-Equal $denyOnly (New-AgySettingsJson -AllowRule @())
+    Assert-Equal $denyOnly (New-AgySettingsJson)
+    Assert-Equal $denyOnly (New-AgySettingsJson -AllowRule @($null, '', '   '))
+    $json = New-AgySettingsJson -AllowRule @('read_file(C:\a.md)', $null, ' ', 'mcp(aia-x/y)')
+    Assert-True (-not $json.Contains('null')) ('不得含 null：' + $json)
+    $settings = ConvertFrom-Json -InputObject $json
+    Assert-Equal @('write_file(*)', 'command(*)') @($settings.permissions.deny)
+    Assert-Equal @('read_file(C:\a.md)', 'mcp(aia-x/y)') @($settings.permissions.allow)
+    $single = ConvertFrom-Json -InputObject (New-AgySettingsJson -AllowRule @('read_file(C:\a.md)'))
+    Assert-Equal 1 @($single.permissions.allow).Count
 }
 
 # ---------- 入口端對端（假 agy） ----------
