@@ -8,11 +8,11 @@
 
 | 作法 | 對使用者的干擾 | 使用者對測試的干擾 | 歸類 | 來源 |
 | --- | --- | --- | --- | --- |
-| UIA pattern（Invoke、ExpandCollapse） | 不移動游標、不送按鍵、不改前景 | 使用者在受測視窗內操作會改變頁面狀態；使用者結束受測程式會使測試失敗 | 預設 | 〔SE〕〔AAM〕 |
+| UIA pattern（Invoke、ExpandCollapse） | 不移動游標、不送按鍵、不改前景 | 使用者在受測視窗內操作會改變頁面狀態；使用者結束受測程式會使測試失敗 | 預設 | 〔實測〕 |
 | CDP 操作與斷言（Playwright） | 不經作業系統輸入佇列 | 同上 | 預設 | 〔推論〕〔待探針〕 |
-| `PrintWindow` 截圖 | 不需前景，不受使用者視窗遮擋 | 視窗最小化時無法取得內容；使用者鎖定螢幕或切換工作階段時可能失敗 | 預設 | 〔AAM〕〔推論〕 |
-| 啟動受測程式 | 視窗顯示，測試模式下不主動搶前景 | 使用者已開啟同名的單一執行個體程式時，測試略過 | 預設 | 〔AAM〕〔官方〕 |
-| 前景加真實輸入（`RealInput`） | 搶前景、移動游標、送出按鍵 | 使用者切換視窗或輸入會中斷測試，`EnsureForeground` 偵測後中止 | 必要例外 | 〔SE〕〔AAM〕 |
+| `PrintWindow` 截圖 | 不需前景，不受使用者視窗遮擋 | 視窗最小化時無法取得內容；使用者鎖定螢幕或切換工作階段時可能失敗 | 預設 | 〔實測〕〔推論〕 |
+| 啟動受測程式 | 視窗顯示，測試模式下不主動搶前景 | 使用者已開啟同名的單一執行個體程式時，測試略過 | 預設 | 〔實測〕〔官方〕 |
+| 前景加真實輸入（`RealInput`） | 搶前景、移動游標、送出按鍵 | 使用者切換視窗或輸入會中斷測試，`EnsureForeground` 偵測後中止 | 必要例外 | 〔實測〕 |
 | 最小化受測視窗 | 不影響使用者 | composition 版 WebView2 最小化後可能停止繪製，截圖與像素判定失效 | 不採用 | 〔官方〕〔待探針〕 |
 | Windows Sandbox 或 VM | 完全隔離，雙向皆不干擾 | 需準備環境，composition 版 WebView2 行為待確認 | 選項 | 〔官方〕〔待探針〕 |
 
@@ -20,7 +20,7 @@
 
 操作一個元素時依下列階梯選用，前一階可行即停止。
 
-1. 使用 UIA pattern（Invoke、ExpandCollapse、Toggle、SelectionItem、Value），元素本身不支援時找其父元素或子元素〔SE〕〔AAM〕。
+1. 使用 UIA pattern（Invoke、ExpandCollapse、Toggle、SelectionItem、Value），元素本身不支援時找其父元素或子元素〔實測〕。
 2. 改用 CDP，條件為需求屬 `hybrid-playwright.md` 的 `## Blazor Hybrid e2e（Playwright）` 適用範圍且不需操作原生外殼〔推論〕。
 3. 前兩階皆不可行，或被測行為本身是真實輸入時，才進入 `## 必要例外：RealInput`。
 
@@ -36,7 +36,7 @@
 | 項目 | 契約 | 標籤 |
 | --- | --- | --- |
 | 啟用 | 測試專用啟動引數存在時生效。範例 `DesktopAppSession.cs` 沿用就緒 marker 引數；專案也可另設專用引數，此時 `Launch()` 多加一個引數。正式啟動路徑沒有此行為 | 〔建議〕 |
-| 不搶前景 | 主視窗顯示前設定 WPF `ShowActivated=false`，或在 WinForms 覆寫 `ShowWithoutActivation` 回傳 `true`。啟動、就緒與導覽流程不呼叫 app 自己把視窗帶到前景的程式碼（AAM 的 `WindowForeground` 會還原最小化並呼叫 `SetForegroundWindow`）。實際啟動後是否仍搶前景需探針確認 | 〔官方〕〔AAM〕〔待探針〕 |
+| 不搶前景 | 主視窗顯示前設定 WPF `ShowActivated=false`，或在 WinForms 覆寫 `ShowWithoutActivation` 回傳 `true`。啟動、就緒與導覽流程不呼叫 app 自己把視窗帶到前景的程式碼（例如會還原最小化並呼叫 `SetForegroundWindow` 的前景輔助方法）。實際啟動後是否仍搶前景需探針確認 | 〔官方〕〔實測〕〔待探針〕 |
 | 不最小化 | 不以最小化狀態啟動，測試也不最小化視窗。官方建議應用程式在視窗最小化時把 WebView2 的 `IsVisible` 設為 false；WPF BlazorWebView 的 composition 版在最小化時是否停止繪製未確認 | 〔官方〕〔待探針〕 |
 | 未啟用時可讀取 | 視窗從未被啟用（`ShowActivated=false`）時，WebView2 內容的 UIA 樹是否可讀 | 〔待探針〕 |
 
@@ -62,7 +62,7 @@
   - 進入範圍時記下前一個前景視窗，呼叫 `SetForegroundWindow`，再輪詢確認受測視窗已成為前景，逾時就拋例外、不送出輸入。Windows 拒絕切換前景時會改為閃爍工作列〔官方〕，因此以輪詢實際前景視窗為準〔推論〕。
   - 每次輸入前再確認一次前景，使用者已切換視窗時中止。
   - 離開範圍時，受測視窗仍是前景才把前景還給原本的視窗；使用者已切換到其他視窗時不再搶回。還原屬盡力而為，失敗只寫入 `TestContext.Out`，是否成功標〔待探針〕。
-- AAM 的 `Activate` 在沒有 Invoke 時退回 `Click()`，屬此例外〔AAM〕。本 skill 的 `Activate` 不退回，需要時由測試明確進入範圍後呼叫 `scope.Click`。
+- 在沒有 Invoke 時退回 `Click()` 的 `Activate` 寫法屬此例外〔實測〕。本 skill 的 `Activate` 不退回，需要時由測試明確進入範圍後呼叫 `scope.Click`。
 
 來源：<https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow>、<https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow>。
 
@@ -160,9 +160,9 @@ public sealed class RealInputScope : IDisposable {
 
 ## 截圖：PrintWindow
 
-- 以 `PrintWindow` 直接向視窗取得內容，不需前景，也不受使用者視窗遮擋〔AAM〕。
-- nFlags 使用 2：AAM 回報可擷取 .NET 10 composition 版 WebView2 的內容〔AAM〕；官方頁面的 nFlags 只列 `PW_CLIENTONLY`，未載明 2 的語意〔官方〕，語意與穩定性〔待探針〕。
-- 處理 DPI：`GetWindowRect` 在 DPI unaware 的程序會回傳虛擬化座標〔官方〕，AAM 先呼叫 `SetProcessDPIAware`〔AAM〕。官方建議以 manifest 設定 DPI 感知，以 API 呼叫可能造成非預期行為〔官方〕；以 `SetThreadDpiAwarenessContext` 只設定單一執行緒是官方載明的另一作法〔官方〕，未經來源專案驗證〔待探針〕。
+- 以 `PrintWindow` 直接向視窗取得內容，不需前景，也不受使用者視窗遮擋〔實測〕。
+- nFlags 使用 2：實測可擷取 .NET 10 composition 版 WebView2 的內容〔實測〕；官方頁面的 nFlags 只列 `PW_CLIENTONLY`，未載明 2 的語意〔官方〕，語意與穩定性〔待探針〕。
+- 處理 DPI：`GetWindowRect` 在 DPI unaware 的程序會回傳虛擬化座標〔官方〕，實測先呼叫 `SetProcessDPIAware`〔實測〕。官方建議以 manifest 設定 DPI 感知，以 API 呼叫可能造成非預期行為〔官方〕；以 `SetThreadDpiAwarenessContext` 只設定單一執行緒是官方載明的另一作法〔官方〕，未經實測〔待探針〕。
 - 跳過最小化的視窗，最小化時沒有可擷取的內容。
 - 在 UI 執行緒以外呼叫，`PrintWindow` 為同步阻塞呼叫〔官方〕。
 - 參考 `System.Drawing.Common` 套件〔建議〕。

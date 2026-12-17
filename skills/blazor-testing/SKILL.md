@@ -27,7 +27,7 @@ policy.allow_implicit_invocation: true
 - MAUI Blazor Hybrid。
 - BlazorWebView 重建、釋放卡住、`TryDispatchAsync` 等待上限等應用程式本身的實作。
 
-來源專案的外殼皆為 WPF，WinForms 外殼的 UIA 行為未經來源驗證〔推論〕。
+實測環境的外殼皆為 WPF，WinForms 外殼的 UIA 行為未經實測〔推論〕。
 
 ## 來源標注
 
@@ -36,11 +36,22 @@ policy.allow_implicit_invocation: true
 | 標籤 | 意義 |
 | --- | --- |
 | 〔官方〕 | 官方文件載明，附近附該頁 URL |
-| 〔SE〕 | SchemaExporter 專案實作所得（WPF 加 BlazorWebView 加 MudBlazor，.NET 10，bunit 2.13.3、NUnit 4.5.1、FlaUI.UIA3 5.0.0） |
-| 〔AAM〕 | AiAccountManager 專案實作所得（WPF 加 Microsoft.AspNetCore.Components.WebView.Wpf 10.0.110 加 Microsoft.Web.WebView2 1.0.4258.31 加 MudBlazor 9.11.0，bunit 2.13.3、NUnit 5.0.0、FlaUI 5.0.0，TFM `net10.0-windows10.0.19041.0`） |
+| 〔實測〕 | 在實際專案以測試或實機執行驗證所得，實測環境見下方清單 |
 | 〔推論〕 | 由上述來源推得，尚未以探針或測試證實 |
 | 〔待探針〕 | 需先以探針在目標專案確認後才可依賴 |
 | 〔建議〕 | 本 skill 依來源歸納的作法建議，非來源原文 |
+
+〔實測〕的驗證環境為 WPF 外殼加 BlazorWebView、.NET 10，實測過的版本如下。
+
+- Microsoft.AspNetCore.Components.WebView.Wpf 10.0.110
+- Microsoft.Web.WebView2 1.0.4258.31
+- MudBlazor 9.11.0
+- bunit 2.13.3
+- NUnit 4.5.1、5.0.0
+- FlaUI 5.0.0（UIA3）
+- TFM `net10.0-windows10.0.19041.0`
+
+新增〔實測〕內容時，取用目前專案的套件版本。版本不在上列清單時補進清單；結論只在特定版本成立，或不同版本結果不同時，把版本寫在該句內。
 
 ## bUnit 元件測試
 
@@ -60,10 +71,10 @@ policy.allow_implicit_invocation: true
 
 | 陷阱 | 症狀 | 判斷方式 | 來源 |
 | --- | --- | --- | --- |
-| WPF BlazorWebView 的 TFM 缺 Windows SDK 版本 | 建置與 bUnit 皆通過，程式啟動時因 `FileNotFoundException` 崩潰 | 只有真正啟動 exe 的測試抓得到。.NET 10 的 WPF BlazorWebView 內部改用 `WebView2CompositionControl`，TFM 要帶 Windows SDK 版本（`net10.0-windows10.0.17763.0` 以上），測試專案 TFM 與 exe 路徑中的 TFM 資料夾要跟著改 | 〔官方〕〔SE〕 |
-| bUnit 不經過 WebView2 | 元件測試全過，Hybrid 畫面卻不正常 | 元件測試不代表外殼正常，至少保留一個啟動 exe 並導覽一頁的 FlaUI 測試 | 〔AAM〕 |
-| UIA 找得到元素不代表畫面有畫出來 | composition 版白屏時，程序與 DOM 都還在 | 擷取主視窗影像並取樣多個像素點，顏色種類低於專案設定的門檻（例如全為同一底色）判為未繪製；或以 app 內事件記錄判定。不以 UIA 查得到元素作為畫面已繪製的證據 | 〔AAM〕 |
-| 含逾時與重試的流程難以測試 | 單元測試需要等待真實時間 | 把時間抽成可注入的 `TimeProvider`，測試以可手動推進的替身驅動（SE 自行實作 `ManualTimeProvider`）。新增接縫前先依 `csharp-nunit`「測試接縫需先議定」 | 〔SE〕 |
+| WPF BlazorWebView 的 TFM 缺 Windows SDK 版本 | 建置與 bUnit 皆通過，程式啟動時因 `FileNotFoundException` 崩潰 | 只有真正啟動 exe 的測試抓得到。.NET 10 的 WPF BlazorWebView 內部改用 `WebView2CompositionControl`，TFM 要帶 Windows SDK 版本（`net10.0-windows10.0.17763.0` 以上），測試專案 TFM 與 exe 路徑中的 TFM 資料夾要跟著改 | 〔官方〕〔實測〕 |
+| bUnit 不經過 WebView2 | 元件測試全過，Hybrid 畫面卻不正常 | 元件測試不代表外殼正常，至少保留一個啟動 exe 並導覽一頁的 FlaUI 測試 | 〔實測〕 |
+| UIA 找得到元素不代表畫面有畫出來 | composition 版白屏時，程序與 DOM 都還在 | 擷取主視窗影像並取樣多個像素點，顏色種類低於專案設定的門檻（例如全為同一底色）判為未繪製；或以 app 內事件記錄判定。不以 UIA 查得到元素作為畫面已繪製的證據 | 〔實測〕 |
+| 含逾時與重試的流程難以測試 | 單元測試需要等待真實時間 | 把時間抽成可注入的 `TimeProvider`，測試以可手動推進的替身驅動（實測時自行實作 `ManualTimeProvider`）。新增接縫前先依 `csharp-nunit`「測試接縫需先議定」 | 〔實測〕 |
 
 TFM 的官方依據：<https://learn.microsoft.com/aspnet/core/blazor/hybrid/tutorials/wpf?view=aspnetcore-10.0>。
 
@@ -77,13 +88,13 @@ TFM 的官方依據：<https://learn.microsoft.com/aspnet/core/blazor/hybrid/tut
 
 操作一個元素時依下列階梯選用，前一階可行即停止。
 
-1. 使用 UIA pattern（Invoke、ExpandCollapse、Toggle、SelectionItem、Value），元素本身不支援時找其父元素或子元素〔SE〕〔AAM〕。
+1. 使用 UIA pattern（Invoke、ExpandCollapse、Toggle、SelectionItem、Value），元素本身不支援時找其父元素或子元素〔實測〕。
 2. 改用 CDP，條件為需求屬 `## Blazor Hybrid e2e（Playwright）` 的適用範圍且不需操作原生外殼〔推論〕。
 3. 前兩階皆不可行，或被測行為本身是真實輸入時，才進入 `references/no-interference.md` 的 `## 必要例外：RealInput`。
 
 ## 環境限制
 
-- Blazor Hybrid 的 e2e 需要互動桌面 session 與 WebView2 Runtime，無頭環境與 Codex AppContainer 沙箱跑不起來〔SE〕。
+- Blazor Hybrid 的 e2e 需要互動桌面 session 與 WebView2 Runtime，無頭環境與 Codex AppContainer 沙箱跑不起來〔實測〕。
 - bUnit 不受此限制，可在一般 `dotnet test` 執行。
 
 ## 待確認項目

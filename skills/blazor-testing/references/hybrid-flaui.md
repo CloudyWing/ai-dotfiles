@@ -2,22 +2,22 @@
 
 本檔收錄以 FlaUI 測試 WPF 或 WinForms BlazorWebView 外殼的寫法，含測試專案結構、受測程式的啟動與就緒、UIA 查詢與操作、關閉與清理，以及 `DesktopAppSession` 工作階段範例。撰寫或修改 Blazor Hybrid 的 FlaUI e2e 測試時讀。
 
-FlaUI 透過 UI Automation（UIA3）操作外殼與 WebView2 內容。正常狀態下 WebView2 內的 Blazor 元素會出現在 UIA 樹，以 Name 加 ControlType 可找到 MudBlazor 的 Button、Hyperlink、MenuItem，`ControlType.Document` 的 Name 為頁面標題〔AAM〕〔SE〕。
+FlaUI 透過 UI Automation（UIA3）操作外殼與 WebView2 內容。正常狀態下 WebView2 內的 Blazor 元素會出現在 UIA 樹，以 Name 加 ControlType 可找到 MudBlazor 的 Button、Hyperlink、MenuItem，`ControlType.Document` 的 Name 為頁面標題〔實測〕。
 
 ## 測試專案結構
 
-- 建立獨立的 UI 測試專案，與 bUnit 專案分開〔SE〕〔AAM〕。SE 命名為 `<專案>.Desktop.UITests`，AAM 命名為 `<專案>.UiTests`。
-- 標註測試類別：`[Category]`（以常數類別集中名稱）、`[NonParallelizable]`、`[Platform(Include = "Win")]`〔SE〕〔AAM〕。
+- 建立獨立的 UI 測試專案，與 bUnit 專案分開〔實測〕。實測採用過的名稱有 `<專案>.Desktop.UITests` 與 `<專案>.UiTests`。
+- 標註測試類別：`[Category]`（以常數類別集中名稱）、`[NonParallelizable]`、`[Platform(Include = "Win")]`〔實測〕。
 - 決定是否加 `[Explicit]`，兩種作法並列如下。
 
 | 作法 | 一般 `dotnet test` | 指定或排除 | 來源 |
 | --- | --- | --- | --- |
-| 加 `[Explicit]` | 不執行 | `--filter "TestCategory=<名稱>"` 指定執行 | 〔SE〕 |
-| 不加 `[Explicit]` | 執行；缺受測 exe 或已有執行中的實例時以 `Assert.Ignore` 略過 | `--filter "TestCategory!=<名稱>"` 排除 | 〔AAM〕 |
+| 加 `[Explicit]` | 不執行 | `--filter "TestCategory=<名稱>"` 指定執行 | 〔實測〕 |
+| 不加 `[Explicit]` | 執行；缺受測 exe 或已有執行中的實例時以 `Assert.Ignore` 略過 | `--filter "TestCategory!=<名稱>"` 排除 | 〔實測〕 |
 
 無互動桌面的 CI 要預設排除時，兩種作法皆可。`Assert.Ignore` 讓環境不具備時略過而非失敗，CI 若需強制執行，要另外檢查略過數〔建議〕。
 
-csproj 片段：以 `AssemblyMetadata` 傳入受測 exe 路徑，測試可再用環境變數覆寫；`ProjectReference` 加 `ReferenceOutputAssembly="false"`，確保受測專案先建置但不載入其組件〔AAM〕〔SE〕。路徑中的 RID 資料夾依受測專案實際輸出調整。
+csproj 片段：以 `AssemblyMetadata` 傳入受測 exe 路徑，測試可再用環境變數覆寫；`ProjectReference` 加 `ReferenceOutputAssembly="false"`，確保受測專案先建置但不載入其組件〔實測〕。路徑中的 RID 資料夾依受測專案實際輸出調整。
 
 ```xml
 <PropertyGroup>
@@ -42,20 +42,20 @@ UI 測試專案啟用 ImplicitUsings，套件為 `FlaUI.Core`、`FlaUI.UIA3`、`
 
 ## 受測程式的啟動與就緒
 
-- 隔離資料：以啟動引數把資料目錄導向暫存目錄（引數名稱由受測程式自訂，AAM 為 `--data-root`）〔AAM〕，或把 `LOCALAPPDATA` 環境變數改成暫存目錄〔SE〕，避免動到使用者的真實設定。
-- 設定 `WorkingDirectory`：AAM 設為 exe 所在目錄〔AAM〕，SE 設為暫存目錄〔SE〕，兩者的測試皆通過。取捨條件列於 `pending-probes.md`。
-- 檢查單一執行個體：受測程式只允許單一實例時，測試前以 `Process.GetProcessesByName` 檢查同名程序，存在時略過並提示，否則新程序只會喚醒舊視窗後結束〔AAM〕。
-- 等待就緒訊號。視窗出現早於 Blazor 渲染，只等主視窗會在空白頁上操作。就緒訊號分兩層〔AAM〕：
-  - 受測程式提供 marker 契約：接受一個 marker 路徑引數（AAM 為 `--startup-render-probe`），只在該引數存在時，於根元件首次 `OnAfterRenderAsync(firstRender: true)` 後寫出 marker 檔，寫入方式為先寫暫存檔再移動。正式啟動不帶此引數，沒有這個行為。測試側等 marker 檔出現，或程序提前結束時判定失敗。
+- 隔離資料：以啟動引數把資料目錄導向暫存目錄（引數名稱由受測程式自訂，例如 `--data-root`）〔實測〕，或把 `LOCALAPPDATA` 環境變數改成暫存目錄〔實測〕，避免動到使用者的真實設定。
+- 設定 `WorkingDirectory`：設為 exe 所在目錄或暫存目錄，兩者的測試皆通過〔實測〕。取捨條件列於 `pending-probes.md`。
+- 檢查單一執行個體：受測程式只允許單一實例時，測試前以 `Process.GetProcessesByName` 檢查同名程序，存在時略過並提示，否則新程序只會喚醒舊視窗後結束〔實測〕。
+- 等待就緒訊號。視窗出現早於 Blazor 渲染，只等主視窗會在空白頁上操作。就緒訊號分兩層〔實測〕：
+  - 受測程式提供 marker 契約：接受一個 marker 路徑引數（例如 `--startup-render-probe`），只在該引數存在時，於根元件首次 `OnAfterRenderAsync(firstRender: true)` 後寫出 marker 檔，寫入方式為先寫暫存檔再移動。正式啟動不帶此引數，沒有這個行為。測試側等 marker 檔出現，或程序提前結束時判定失敗。
   - 頁面就緒以 `ControlType.Document` 的 Name 等於 PageTitle 判定。`index.html` 的預設標題與視窗標題相同時，Name 等於視窗標題不算就緒。
 
 ## UIA 查詢與操作
 
-- 查詢一律帶等待與重試：`Retry.WhileNull`（`ignoreException: true`），以 Name 加 `ControlType` 比對〔AAM〕〔SE〕。`aria-label` 會成為 UIA 的 Name〔SE〕。`Retry.*` 回傳 `RetryResult<T>`，其 `.Result` 是結果屬性，不是 `Task.Result`。
+- 查詢一律帶等待與重試：`Retry.WhileNull`（`ignoreException: true`），以 Name 加 `ControlType` 比對〔實測〕。`aria-label` 會成為 UIA 的 Name〔實測〕。`Retry.*` 回傳 `RetryResult<T>`，其 `.Result` 是結果屬性，不是 `Task.Result`。
 - 查詢以 Name 加 `ControlType` 為主。HTML `id` 是否對應成 UIA AutomationId 只有社群報告，沒有官方文件〔待探針〕，需要用 AutomationId 時先以探針確認，見 `pending-probes.md`。
-- 操作一律用 UIA pattern：一般按鈕與連結用 `Patterns.Invoke`；MudMenu 的觸發鈕只支援 `ExpandCollapse`，以 `Patterns.ExpandCollapse.Pattern.Expand()` 展開，選單項目再以 `AsMenuItem().Invoke()` 觸發〔SE〕。
-- 避免真實輸入：`Click()`、`Keyboard`、`Mouse` 會移動真實滑鼠與鍵盤，視窗不在前景時會點到其他程式，SE 曾因此點到使用者正在使用的其他程式〔SE〕。AAM 的 `Activate` 在元素沒有 Invoke 時退回 `Click()`〔AAM〕，本 skill 的 `Activate` 不退回，無 Invoke 時拋例外。元素沒有可用 pattern 時依 `../SKILL.md` 的 `## 與使用者同時使用電腦` 的三階梯處理。
-- 原生對話框（MessageBox、資料夾選擇）以 `MainWindow.ModalWindows` 取得，等待時同樣用 `Retry`，關閉用 `dialog.Close()`〔SE〕。
+- 操作一律用 UIA pattern：一般按鈕與連結用 `Patterns.Invoke`；MudMenu 的觸發鈕只支援 `ExpandCollapse`，以 `Patterns.ExpandCollapse.Pattern.Expand()` 展開，選單項目再以 `AsMenuItem().Invoke()` 觸發〔實測〕。
+- 避免真實輸入：`Click()`、`Keyboard`、`Mouse` 會移動真實滑鼠與鍵盤，視窗不在前景時會點到其他程式，實測曾因此點到使用者正在使用的其他程式〔實測〕。在元素沒有 Invoke 時退回 `Click()` 的 `Activate` 寫法屬於真實輸入〔實測〕，本 skill 的 `Activate` 不退回，無 Invoke 時拋例外。元素沒有可用 pattern 時依 `../SKILL.md` 的 `## 與使用者同時使用電腦` 的三階梯處理。
+- 原生對話框（MessageBox、資料夾選擇）以 `MainWindow.ModalWindows` 取得，等待時同樣用 `Retry`，關閉用 `dialog.Close()`〔實測〕。
 
 片段：
 
@@ -73,10 +73,10 @@ dialog.Close();
 
 ## 關閉與清理
 
-- 關閉程序：關閉前先記下 `ProcessId`（程序結束後再讀會拋例外），`MainWindow.Close()` 後等 `HasExited`，逾時才以 `Kill(entireProcessTree: true)` 結束整個程序樹〔SE〕〔AAM〕。
+- 關閉程序：關閉前先記下 `ProcessId`（程序結束後再讀會拋例外），`MainWindow.Close()` 後等 `HasExited`，逾時才以 `Kill(entireProcessTree: true)` 結束整個程序樹〔實測〕。
 - 釋放資源：程序結束後釋放 `Application` 與 `UIA3Automation`。
 - 判定正常關閉以 `HasExited` 加等待為準，不讀 `Application.ExitCode`，原因見 `pending-probes.md`。
-- 重試刪除暫存目錄：WebView2 子程序可能在主程序結束後短暫持有檔案，刪除失敗時間隔 500 毫秒重試，最多 10 次〔AAM〕。
+- 重試刪除暫存目錄：WebView2 子程序可能在主程序結束後短暫持有檔案，刪除失敗時間隔 500 毫秒重試，最多 10 次〔實測〕。
 
 ## FlaUI 工作階段範例
 
@@ -297,4 +297,4 @@ public sealed class DesktopAppSession : IDisposable {
 }
 ```
 
-`[OneTimeSetUp]` 共用一次啟動以降低啟動成本〔AAM〕，`[SetUp]` 每個測試啟動以隔離狀態〔SE〕，依測試之間是否共用狀態選擇。
+`[OneTimeSetUp]` 共用一次啟動以降低啟動成本〔實測〕，`[SetUp]` 每個測試啟動以隔離狀態〔實測〕，依測試之間是否共用狀態選擇。

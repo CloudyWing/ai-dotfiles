@@ -19,9 +19,9 @@ bUnit 2.x 只有單一套件 `bunit`，測試環境型別為 `BunitContext`，�
 
 ## 測試基底
 
-- 建立每個測試獨立的 `BunitContext`：在 `[SetUp]` 建立，在 `[TearDown]` 以 `await DisposeAsync()` 釋放〔AAM〕〔SE〕。
-- 釋放一律走非同步路徑。MudBlazor 有些服務只實作 `IAsyncDisposable`，同步 `Dispose` 會拋例外〔SE〕。
-- 設定 `JSInterop.Mode = JSRuntimeMode.Loose` 的時機為元件測試只驗證 Blazor 端行為、JS interop 呼叫不是斷言對象時〔AAM〕〔SE〕。需要斷言特定 JS 呼叫時保留預設的 Strict，並設定預期呼叫〔官方〕。來源：<https://bunit.dev/docs/test-doubles/emulating-ijsruntime.html>。
+- 建立每個測試獨立的 `BunitContext`：在 `[SetUp]` 建立，在 `[TearDown]` 以 `await DisposeAsync()` 釋放〔實測〕。
+- 釋放一律走非同步路徑。MudBlazor 有些服務只實作 `IAsyncDisposable`，同步 `Dispose` 會拋例外〔實測〕。
+- 設定 `JSInterop.Mode = JSRuntimeMode.Loose` 的時機為元件測試只驗證 Blazor 端行為、JS interop 呼叫不是斷言對象時〔實測〕。需要斷言特定 JS 呼叫時保留預設的 Strict，並設定預期呼叫〔官方〕。來源：<https://bunit.dev/docs/test-doubles/emulating-ijsruntime.html>。
 
 完整檔案：ComponentTestBase.cs
 
@@ -71,19 +71,19 @@ public abstract class ComponentTestBase {
 
 ## MudBlazor 設定
 
-- 註冊 `AddMudServices`，並設定 `PopoverOptions.CheckForPopoverProvider = false`〔AAM〕。
-- 渲染對話框前先 `Render<MudPopoverProvider>()` 再 `Render<MudDialogProvider>()`。內嵌對話框的內容出現在 `MudDialogProvider` 的渲染結果中，查詢要對 provider 做〔AAM〕。
+- 註冊 `AddMudServices`，並設定 `PopoverOptions.CheckForPopoverProvider = false`〔實測〕。
+- 渲染對話框前先 `Render<MudPopoverProvider>()` 再 `Render<MudDialogProvider>()`。內嵌對話框的內容出現在 `MudDialogProvider` 的渲染結果中，查詢要對 provider 做〔實測〕。
 
 上述設定在 MudBlazor 9.11.0 驗證，MudBlazor 主版本升級時 API 可能變動。
 
 ## DI 替身策略
 
-- 註冊 State 類別的真實作，外部依賴（檔案系統、對話框服務、資料庫、更新服務等）換成 NSubstitute 替身或暫存目錄〔SE〕。
+- 註冊 State 類別的真實作，外部依賴（檔案系統、對話框服務、資料庫、更新服務等）換成 NSubstitute 替身或暫存目錄〔實測〕。
 - 新增測試接縫前依 `csharp-nunit`「測試接縫需先議定」。
 
 ## 元素查詢
 
-以使用者看得到的文字或 `aria-label` 查詢元素，不綁定元件庫內部的 CSS 類別，元件庫改版時測試才不會跟著壞〔AAM〕。
+以使用者看得到的文字或 `aria-label` 查詢元素，不綁定元件庫內部的 CSS 類別，元件庫改版時測試才不會跟著壞〔實測〕。
 
 查詢以擴充方法集中定義在測試專案的 `ElementQueries`，後文範例沿用下列名稱與語意。
 
@@ -94,15 +94,15 @@ public abstract class ComponentTestBase {
 
 ## bUnit 非同步等待與易錯點
 
-1. 採用 `WaitForState` 加單次 Assert。`WaitForState` 在呼叫時與每次元件渲染時檢查述詞，預設逾時 1 秒，逾時拋 `WaitForFailedException`〔官方〕。慢狀態傳入較長的 `TimeSpan`，SE 使用 10 秒〔SE〕。`WaitForAssertion` 會重跑斷言直到不拋例外〔官方〕，但在 NUnit 4 下，重試過程中失敗的 `Assert.That` 會被 NUnit 記錄，最後即使通過，測試仍判失敗〔SE〕；AAM 在 NUnit 5.0.0 下使用 `WaitForAssertion` 的測試通過〔AAM〕。版本差異列於 `pending-probes.md`。來源：<https://bunit.dev/docs/interaction/awaiting-async-state.html>、<https://bunit.dev/docs/verification/async-assertion.html>。
-2. 選最後才成立的訊號作為等待條件〔SE〕。例如匯出完成時，進度訊息也含「匯出結果」字樣，等文字會在中間狀態誤判完成；改等主要按鈕重新變成可按。
+1. 採用 `WaitForState` 加單次 Assert。`WaitForState` 在呼叫時與每次元件渲染時檢查述詞，預設逾時 1 秒，逾時拋 `WaitForFailedException`〔官方〕。慢狀態傳入較長的 `TimeSpan`，實測使用 10 秒〔實測〕。`WaitForAssertion` 會重跑斷言直到不拋例外〔官方〕，但在 NUnit 4.5.1 下，重試過程中失敗的 `Assert.That` 會被 NUnit 記錄，最後即使通過，測試仍判失敗〔實測〕；在 NUnit 5.0.0 下使用 `WaitForAssertion` 的測試通過〔實測〕。版本差異列於 `pending-probes.md`。來源：<https://bunit.dev/docs/interaction/awaiting-async-state.html>、<https://bunit.dev/docs/verification/async-assertion.html>。
+2. 選最後才成立的訊號作為等待條件〔實測〕。例如匯出完成時，進度訊息也含「匯出結果」字樣，等文字會在中間狀態誤判完成；改等主要按鈕重新變成可按。
 
     ```csharp
     cut.WaitForState(() => !cut.FindButton("開始匯出").IsDisabled(), TimeSpan.FromSeconds(10));
     Assert.That(cut.Markup, Does.Contain("匯出結果"));
     ```
 
-3. 等到明確階段再查詢並觸發〔SE〕。元件可能在找到元素之後、點擊之前重新渲染，點到已被替換的元素。以替身讓外部依賴停在目標階段，述詞同時要求按鈕可用與階段文字出現，之後才 `Find` 與 `Click`。
+3. 等到明確階段再查詢並觸發〔實測〕。元件可能在找到元素之後、點擊之前重新渲染，點到已被替換的元素。以替身讓外部依賴停在目標階段，述詞同時要求按鈕可用與階段文字出現，之後才 `Find` 與 `Click`。
 
     ```csharp
     loader.LoadAsync(Arg.Any<CancellationToken>())
