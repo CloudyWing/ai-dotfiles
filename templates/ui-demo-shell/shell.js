@@ -217,14 +217,94 @@
     });
   }
 
+  // 依據文字：每筆「依據：<doc>，<location>：「<excerpt>」」，接「性質：<nature>」，
+  // nature 為「推論」時接「（推論來源：<inferredFrom>）」。bases 不是非空陣列時回傳「未附依據」。
+  function formatBasis(item) {
+    var source = item && typeof item === 'object' ? item : {};
+    var bases = Array.isArray(source.bases) ? source.bases : [];
+
+    if (bases.length === 0) {
+      return '未附依據';
+    }
+
+    var lines = bases.map(function (basis) {
+      var entry = basis && typeof basis === 'object' ? basis : {};
+
+      if (!entry.location && !entry.excerpt) {
+        return '依據：' + (entry.doc || '');
+      }
+
+      return '依據：' + (entry.doc || '') + '，' + (entry.location || '') + '：「' + (entry.excerpt || '') + '」';
+    });
+    var nature = '性質：' + (source.nature || '');
+
+    if (source.nature === '推論') {
+      nature += '（推論來源：' + (source.inferredFrom || '') + '）';
+    }
+
+    lines.push(nature);
+
+    return lines.join('\n');
+  }
+
+  function appendBasisLine(parent, text) {
+    var line = document.createElement('div');
+    line.className = 'shell-basis';
+    line.textContent = text;
+    parent.appendChild(line);
+  }
+
+  // 字串項目照舊顯示為一句文字；物件項目顯示問題文字、提問原因與依據；其餘輸出格式提示，不顯示內容
   function renderBusinessQuestions(screen) {
-    renderList(el.businessList, toArray(screen.businessQuestions));
+    var list = el.businessList;
+    var items = toArray(screen.businessQuestions);
+
+    if (!list) {
+      return;
+    }
+
+    clear(list);
+
+    if (items.length === 0) {
+      var empty = document.createElement('li');
+      empty.textContent = '無';
+      list.appendChild(empty);
+      return;
+    }
+
+    items.forEach(function (question) {
+      var item = document.createElement('li');
+
+      if (typeof question === 'string') {
+        item.textContent = question;
+      } else if (question && typeof question === 'object') {
+        var text = document.createElement('div');
+        text.textContent = typeof question.text === 'string' ? question.text : '（此項資料格式不正確，應為一句文字）';
+        item.appendChild(text);
+
+        var why = question.why && typeof question.why === 'object' ? question.why : null;
+        appendBasisLine(item, why ? '提問原因：' + (why.kind || '') + '。' + (why.detail || '') : '提問原因：未附');
+        appendBasisLine(item, formatBasis(question));
+      } else {
+        item.textContent = '（此項資料格式不正確，應為一句文字）';
+      }
+
+      list.appendChild(item);
+    });
   }
 
   function renderLayers(screen) {
-    renderTable(el.layerRows, toArray(screen.layers), 3, '無', function (layer) {
-      return [layer.block, layer.level, layer.reason];
+    var layers = toArray(screen.layers);
+
+    renderTable(el.layerRows, layers, 4, '無', function (layer) {
+      return [layer.block, layer.level, layer.reason, formatBasis(layer)];
     });
+
+    if (el.layerRows && layers.length > 0) {
+      Array.prototype.forEach.call(el.layerRows.querySelectorAll('td:nth-child(4)'), function (cell) {
+        cell.className = 'shell-basis';
+      });
+    }
   }
 
   function renderDesignPending(screen) {
@@ -294,7 +374,16 @@
 
       var line = document.createElement('li');
       line.value = note.no;
-      line.textContent = note.text || '';
+
+      var lineText = document.createElement('div');
+      lineText.textContent = note.text || '';
+      line.appendChild(lineText);
+
+      // 註解陳述由文件推得的業務規則時附依據；沒有 bases 欄位的註解不顯示依據行
+      if (Array.isArray(note.bases) && note.bases.length > 0) {
+        appendBasisLine(line, formatBasis(note));
+      }
+
       el.annotationList.appendChild(line);
     });
   }

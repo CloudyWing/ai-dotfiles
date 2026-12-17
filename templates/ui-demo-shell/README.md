@@ -38,13 +38,13 @@
 | 區塊 | 資料來源 | 客戶版 | 開發版 |
 | --- | --- | --- | --- |
 | 畫面用途 | `summary` | 顯示 | 顯示 |
-| 版面層級 | `layers` | 不含 | 顯示 |
-| 待確認業務問題 | `businessQuestions` | 顯示 | 顯示 |
+| 版面層級（區塊、層級、理由、依據四欄） | `layers` | 不含 | 顯示 |
+| 待確認業務問題（含提問原因與依據） | `businessQuestions` | 顯示 | 顯示 |
 | 設計待決定事項 | `designPending` | 不含 | 顯示 |
 | 技術驗證待辦 | `techChecks` | 不含 | 顯示 |
 | 替身與真實元件 | `substitutes` 的 component、differences、contractSource | 不含 | 顯示 |
 | 操作依據 | `interaction.patternSources` | 不含 | 顯示 |
-| 註解 | `annotations` | 顯示 | 顯示 |
+| 註解（陳述由文件推得的業務規則時，清單行之下附依據） | `annotations` | 顯示 | 顯示 |
 
 開發版面板依上表由上而下排列，畫面用途之後依序為版面層級、待確認業務問題、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據、註解。
 
@@ -55,10 +55,25 @@
 | 色彩與樣式來源 | 視覺數值對照，只放 Prototyper 回報 |
 | 寬度切換按鈕 | 依 `devices` 產生；只登記一種寬度時不顯示切換 |
 
-- `businessQuestions` 每筆以一句話寫出要客戶決定的業務事項與影響的畫面行為，不含技術或版面用語。
+- `businessQuestions` 每筆為物件，`text` 以一句話寫出要客戶決定的業務事項與影響的畫面行為，不含技術或版面用語；`why`、`bases`、`nature` 的寫法見下節「依據標註欄位」。字串項目僅為讓開啟既有 Demo 時照原文顯示而保留，新產出的 Demo 不使用。
 - `designPending` 寫版面、元件或視覺的待決定事項，`candidates` 列未確認的候選值。
 - `techChecks` 寫需技術驗證才能確認的事項。
 - 註解只寫該區塊的業務規則或使用者會看到的行為。
+
+### 依據標註欄位
+
+`businessQuestions`、`layers`、`annotations` 的依據欄位定義於 `requirement-context` skill「依據標註」，本範本只規定資料結構與顯示。
+
+| 欄位 | 適用項目 | 寫法 |
+| --- | --- | --- |
+| `why` | `businessQuestions` | `{ kind, detail }`。`kind` 取 `矛盾`、`缺漏`、`多種讀法`；`detail` 為一句說明，`多種讀法` 逐一列出讀法 |
+| `bases` | `businessQuestions`、`layers`、`annotations` | 陣列，每筆 `{ doc, location, excerpt }`，依序為文件名稱、文件內位置、原文逐字摘錄（至多兩句）。矛盾類至少兩筆。沒有文件依據時寫一筆只含 `doc` 的依據，`doc` 為「無文件依據」，外框只顯示「依據：無文件依據」 |
+| `nature` | 同上 | `文件明寫` 或 `推論` |
+| `inferredFrom` | `nature` 為 `推論` 時 | 推論來源，寫由哪筆依據或哪個相鄰規則推得 |
+
+- Demo 資料屬對外資料，`doc` 與 `location` 只寫文件名稱與文件內位置（頁籤與列、章節標題、頁碼、畫面名稱），不寫檔案路徑、行號與 repo 內部代碼。
+- `businessQuestions` 與 `layers` 缺少 `bases` 時，外框以「未附依據」顯示；`annotations` 缺少 `bases` 時不顯示依據行。陳述由文件推得之業務規則的註解必須附 `bases`。
+- 開發版版面層級表為區塊、層級、理由、依據四欄；兩版的待確認業務問題在問題文字之下依序顯示提問原因與依據。
 
 ## 替身與有限互動
 

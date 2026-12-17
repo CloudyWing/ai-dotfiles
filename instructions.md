@@ -80,6 +80,7 @@ applyTo: "**/*"
   - ✅ 「採用 C 方案。理由：滿足 Z 需求且效能最佳。」
   - 例外：若使用者明確要求「列出決策過程」或「說明為什麼不選其他方案」，才展開完整的比較分析。
   - 例外：設計文件的技術選型章節屬 ADR（架構決策紀錄）性質，需常態列出選定方案與排除的替代方案及其原因，不受本規則限制。
+  - 例外：依據標註與推論標記是結論的出處，不屬要清除的推導過程，格式見 `requirement-context` skill「依據標註」。
 
 #### 重寫與改版守則 (Rewrite Guard)
 
@@ -174,6 +175,7 @@ applyTo: "**/*"
 | 修改跨模組介面、分層或依賴方向 | `codebase-design` |
 | 向使用者提出 ADR 候選，或撰寫、修改 `docs/adr/` 下的檔案 | `adr` |
 | 撰寫或修改 `instructions.md`、`rules/claude/` 下的規則檔與任何 `SKILL.md` | `writing-for-agents` |
+| 撰寫提問、待確認事項清單或依文件推得的判定 | `requirement-context`（依「依據標註」） |
 | 建立、讀取、回收、保存或清理 `.local/ai-sessions/` 交接物與報告 | `session-artifacts` |
 | 依 §1.4「腳本改寫安全」須建立、比對、還原或清理還原檢查點 | `session-artifacts` |
 | 讀取、詢問或寫入專案 `AGENTS.local.md` 的 `AI-PROFILE` 鍵，或建立派遣前檢查該區塊 | `ai-profile` |
