@@ -73,6 +73,7 @@ public abstract class ComponentTestBase {
 
 - 註冊 `AddMudServices`，並設定 `PopoverOptions.CheckForPopoverProvider = false`〔實測〕。
 - 渲染對話框前先 `Render<MudPopoverProvider>()` 再 `Render<MudDialogProvider>()`。內嵌對話框的內容出現在 `MudDialogProvider` 的渲染結果中，查詢要對 provider 做〔實測〕。
+- 驗證頁面內嵌 `MudDialog` 的內容時，以 bUnit 渲染 provider，或經 `DialogService.ShowAsync` 渲染對話框。內嵌 `MudDialog` 在原位置不輸出內容，`Visible` 為 true 時在 `OnAfterRenderAsync` 呼叫 `DialogService.ShowAsync`，內容由 `MudDialogProvider` 輸出〔實測〕。`Microsoft.AspNetCore.Components.Web` 的 `HtmlRenderer` 屬非互動渲染，不呼叫 `OnAfterRender{Async}`〔官方〕，即使先渲染了 `MudDialogProvider`，輸出也沒有對話框內容〔實測〕。頁面決定是否顯示對話框、顯示哪種模式的邏輯，可抽成能單獨測試的方法，新增前依 `csharp-nunit`「測試接縫需先議定」〔建議〕。來源：<https://learn.microsoft.com/aspnet/core/blazor/components/lifecycle?view=aspnetcore-10.0#after-component-render-onafterrenderasync>。
 
 上述設定在 MudBlazor 9.11.0 驗證，MudBlazor 主版本升級時 API 可能變動。
 
