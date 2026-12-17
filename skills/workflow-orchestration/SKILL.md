@@ -164,7 +164,7 @@ Workflow 的驗證職責按深度分四層，各層不重複執行他層的驗�
 | --- | --- | --- | --- |
 | 淺層探針 | Claude 實作者（Developer） | 對改動的端點或畫面單發確認路徑通 | 每階段完成後，依 `design.md` §6 |
 | 建置與測試 gate | Claude 實作者（Developer） | 建置與既有測試各執行一次 | 結案時一次 |
-| 缺陷審查 | 選派入口依「審查者判定」的層級選出的 Claude 審查者（深審 Opus、輕審 Sonnet），命中外部審查條件時另加外部審查者 | diff-scoped 靜態審查，不執行測試 | 主 Agent 依 Reviewer 派遣判準與審查者判定以派遣單發動 |
+| 缺陷審查 | 選派入口依「審查者判定」的層級選出的 Claude 審查者（深審與輕審的執行者見 `rules/claude/40-workflow.md`「審查者判定」），命中外部審查條件時另加外部審查者 | diff-scoped 靜態審查，不執行測試 | 主 Agent 依 Reviewer 派遣判準與審查者判定以派遣單發動 |
 | 完整煙霧 | `integration-verify` skill，瀏覽器與桌面的臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具執行（順序見 `candidates`），沒有可用的外部執行者時由 Claude 執行者以 Claude 端登記的 MCP 承接，建置、啟動與 API 取證由 Claude 端執行，判讀在 Claude 端 | 多情境、寫入回查、持久化往返 | 交付節點 |
 
 `integration-verify` 的觸發方式與需求意圖驗收的歸屬見 `rules/claude/40-workflow.md`「驗證分層與 integration-verify 掛載點」。完整煙霧的分工如下。

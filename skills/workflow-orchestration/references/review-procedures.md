@@ -5,7 +5,7 @@
 ## 審查者判定的補充
 
 - `Frontend Reviewer` 與 `Contract Auditor` 的角色規則檔在 `agents/shared/`，Codex 端叫出用的 toml 由其產生，由選派到的審查者依該檔執行，層級依 `rules/claude/40-workflow.md`「審查者判定」的表判定。
-- 外部審查者的檔位（`profile`）或 model 與 effort 取自登錄表中該執行者的節點，不依檔數或規則檔與否分層。此判定屬規則決定，不需使用者在當下 Session 指定。
+- 外部審查者的 model 與 effort（Codex 執行者另有檔位 `profile`）取自登錄表中該執行者的節點，不依檔數或規則檔與否分層。此判定屬規則決定，不需使用者在當下 Session 指定。
 - 同一層級內，審查流程、派遣檔與報告檔名（派遣檔的 `report_name`）不因審查者而異；外部審查的 `report_name` 與循環依 `external-review.md`「外部審查的發動與回收」。報告 `## 總覽` 第一行寫明審查者。
 
 ## 規則檔改寫的審查前置

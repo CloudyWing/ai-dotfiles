@@ -14,7 +14,7 @@ policy.allow_implicit_invocation: true
 
 ## 派遣分界
 
-工作拆成 Claude 端的建置、啟動與 API 取證，外部測試取證執行者以 MCP 工具的瀏覽器與桌面臨場操作，以及 Claude 端的判定，執行者由 `executor-selection` skill 的選派入口選出。
+工作拆成 Claude 端的建置、啟動與 API 取證，外部測試取證執行者（沒有可用者時為 Claude 執行者）以 MCP 工具的瀏覽器與桌面臨場操作，以及 Claude 端的判定，執行者由 `executor-selection` skill 的選派入口選出。
 
 | 工作 | 執行端 | 標註 |
 | --- | --- | --- |

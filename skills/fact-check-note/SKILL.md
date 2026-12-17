@@ -129,6 +129,6 @@ policy.allow_implicit_invocation: true
 
 `fact-check-note` 的派遣歸屬為 `either`。主 Agent 以 `Type=factcheck`，依 `executor-selection` 選出執行者；選出外部執行者時，依 `executor.entry` 與 `executor-selection` skill「承接者用語與入口對照」的入口對照表載入其派工 skill，撰寫派遣檔，`task_type` 為 `factcheck`，`role_file` 指定本文件。
 
-派遣檔 `## 邊界` 寫「唯讀，不得寫入目標文件」。上網查證由入口在 `exec` 前加 `--search`，派遣檔不另外指定。查證結果寫入派遣指定的報告檔，原始文件維持不變。
+派遣檔 `## 邊界` 寫「唯讀，不得寫入目標文件」。上網查證由入口開啟（Codex 入口在 `exec` 前加 `--search`，agy 以內建的網路搜尋），派遣檔不另外指定。查證結果寫入派遣指定的報告檔，原始文件維持不變。
 
 派遣回收時依派遣檔 `## 驗收條件` 逐條判定，再依 `dispatch-common` skill `references/collect.md`「回收三態判定」的「收下」、「退回」或「升級」三態處理。回報只提供事實層、官方來源與待使用者裁決的條目，不直接改寫目標文件。

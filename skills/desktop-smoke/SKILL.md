@@ -119,7 +119,7 @@ Write-Output ('sha256=' + (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA2
 
 ## 派遣分界
 
-工作拆成 Claude 端的建置與啟動、外部測試取證執行者以 MCP 工具的臨場操作，以及 Claude 端的判定。
+工作拆成 Claude 端的建置與啟動、外部測試取證執行者（沒有可用者時為 Claude 執行者）以 MCP 工具的臨場操作，以及 Claude 端的判定。
 
 | 工作 | 執行端 | 依據 |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ Write-Output ('sha256=' + (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA2
 | 需要系統管理員權限的命令（例如 `powercfg /requests`） | 使用者在已提升權限的主控台執行 | 派遣不得提權 |
 | 桌面畫面留存（存成檔案的截圖）、螢幕錄影 | Claude 端在沙盒外擷取，或由使用者手動留存 | `windows_screenshot` 只把影像回傳給模型，不存檔；留存方式與座標換算尚未定案 |
 
-派遣檔 `## 任務` 寫明受測程式的視窗標題與行程識別碼。需要登入或測試資料時，把測試環境資料檔填入派遣檔 `test_context_file`。要在報告記錄顯示器縮放比時由 Claude 端提供，Codex 端的命令沙盒內看不到沙盒外的行程。
+派遣檔 `## 任務` 寫明受測程式的視窗標題與行程識別碼。需要登入或測試資料時，把測試環境資料檔填入派遣檔 `test_context_file`。要在報告記錄顯示器縮放比時由 Claude 端提供，外部執行者的命令環境不保證看得到受測程式的行程（Codex 的命令沙盒看不到；agy 未實測）。
 
 ## 共用規範
 

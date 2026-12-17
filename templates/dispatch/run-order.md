@@ -50,7 +50,7 @@
 
 ## 邊界
 
-固定唯讀。不得修改目標物件，不得執行建置與測試，不得建立 commit。審查報告的自驗命令 `scripts/Test-CodexReviewReport.ps1` 不在此限。唯一可寫入的位置是 prompt 指定的輸出目錄，報告檔、影像與例外回報都寫在其中。
+固定唯讀。不得修改目標物件，不得執行建置與測試，不得建立 commit。審查報告的自驗命令 `scripts/Test-CodexReviewReport.ps1` 不在此限（經 `scripts/Invoke-AgyRun.ps1` 發動時由入口代驗）。唯一可寫入的位置是 prompt 指定的輸出目錄，報告檔、影像與例外回報都寫在其中。
 
 ## 回報必備欄位
 

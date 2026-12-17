@@ -44,7 +44,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 
 - 內容：受測程式的啟動方式與網址、測試帳號與密碼（含各帳號的角色與用途）、測試資料的重置方式、不可操作的資料範圍。骨架以 `templates/test-context.md.template` 為準。
 - 保留：屬保留性質，不在任務結束的自動清理範圍，位於 `.local/`，不進版控。
-- 外送：檔案內容會隨執行端讀取送到模型服務端，只放專為測試建立的帳號，不放正式環境或個人帳號。檔名不落在機密檔樣式內，專案自己的 `.env`、`*.pem`、`*.key`、`secrets.*` 仍禁止 Codex 的命令讀取。
+- 外送：檔案內容會隨執行端讀取送到模型服務端，只放專為測試建立的帳號，不放正式環境或個人帳號。檔名不落在機密檔樣式內，專案自己的 `.env`、`*.pem`、`*.key`、`secrets.*` 仍不得列入派遣檔，也不得要求執行端讀取（Codex 由命令沙盒阻擋；agy 是否拒讀未實測）。
 - 建立：Agent 不自行建立帳號，也不把其他來源的帳密抄進來。需要登入而此檔不存在時，依範本在固定位置建立，把能從專案讀到的欄位（啟動命令、網址與連接埠、seed 資料中已有的測試帳號名稱）先填好，密碼欄留空，在對話以可點擊的檔案連結列出該檔與待填欄位後停止，等使用者直接編輯填入密碼並回覆已填妥，Agent 讀檔確認待填欄位都有值再繼續。密碼不經由對話提供。
 - 派工：`test` 派遣把此檔的絕對路徑填入派遣檔 `test_context_file`，見 `dispatch-common` skill `references/run.md`「測試取證（test）」。
 
@@ -73,7 +73,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 - `sourceRoot`：已解析的 work-root 絕對路徑。
 - `lineSlug`：已登記並驗證的線識別。
 - `sourceLineRoot`：`<sourceRoot>/.local/ai-sessions/handoff/<lineSlug>`。
-- `dispatchLineRoot`：執行端讀取同線交接檔的目錄。Claude subagent 直接修改來源工作樹時等於 `sourceLineRoot`；經 `scripts/Invoke-CodexRun.ps1` 發動時為派遣檔所在目錄。
+- `dispatchLineRoot`：執行端讀取同線交接檔的目錄。Claude subagent 直接修改來源工作樹時等於 `sourceLineRoot`；經外部執行者的入口腳本（`scripts/Invoke-CodexRun.ps1`、`scripts/Invoke-AgyRun.ps1`）發動時為派遣檔所在目錄。
 - `reportLineRoot`：同線報告目錄，Claude 路徑為來源 `report/<lineSlug>`。
 
 接收端驗證 `LineContext` 是硬性前置：`lineSlug` 符合上列格式，且同線 `line.json` 存在、其 `line-slug` 欄位與傳入的 `lineSlug` 一致。缺少 `LineContext`、找不到 `line.json`，或 `line-slug` 不一致時，一律停止寫入固定名稱交接檔與報告，交由上游建立正確的線脈絡，不以預設值、時間戳或 `dispatchSlug` 代替。

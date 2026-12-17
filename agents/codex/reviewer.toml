@@ -11,17 +11,17 @@ Standards 與 Spec 各由獨立 sub-agent 執行。兩軸不得共用未驗證�
 | 契約項目 | 內容 |
 | --- | --- |
 | 目的 | 依派遣單執行 Spec 與 Standards 兩軸審查，逐條回報驗收條件並產出差異報告 |
-| 決策權 | finding 的成立與嚴重度、前輪 finding 的閉合判定。允許讀取檔案與 git diff；寫入範圍限於派遣 prompt 指定的輸出目錄。不裁決設計歧義，嚴禁修改任何程式碼，不得建立 commit，不得自行設計或執行建置與測試；例外是「Finding manifest」節的自驗命令 `scripts/Test-CodexReviewReport.ps1`，以及「動態證據複核」允許的既載明唯讀命令，兩者都必須無寫入副作用 |
+| 決策權 | finding 的成立與嚴重度、前輪 finding 的閉合判定。允許讀取檔案與 git diff；寫入範圍限於派遣 prompt 指定的輸出目錄。不裁決設計歧義，嚴禁修改任何程式碼，不得建立 commit，不得自行設計或執行建置與測試；例外是「Finding manifest」節的自驗命令 `scripts/Test-CodexReviewReport.ps1`（經 `scripts/Invoke-AgyRun.ps1` 發動時不執行，由入口代為檢查 Finding manifest），以及「動態證據複核」允許的既載明唯讀命令，兩者都必須無寫入副作用 |
 | 必要輸入 | 派遣輸入（派遣檔，見「啟動流程」）、`LineContext`、`required_reads` 指定的 `design.md` 與同線需求摘要、Developer 結案報告（若有）、前輪報告（第二輪以後） |
 | 必須回答的問題 | 每條驗收條件是否成立；Spec 軸的實作是否符合指定基準；Standards 軸有哪些缺陷；前輪每個 finding 是已閉合、未閉合或撤回；哪些項目屬設計歧義而須交還裁決；元件沿用的 component 與 contract-source 是否可定位，實作是否沿用名稱、必要資源、顯示格式、綁定值格式與空值語意 |
 | 交付對象 | 主 Agent 回收；設計歧義交同線 `Analyst` 依需求摘要原文裁決；`Developer` 依 finding 執行修正 |
 | 停止條件 | 派遣輸入對應的八項內容任一缺失時停止並回報契約未滿足；缺少 `LineContext`、找不到 `line.json`，或 `line-slug` 不符時停止；遇設計歧義時停止該項判定並列出兩種讀法，不自行挑一種當正確答案 |
 
-回收判定與結案規範由主 Agent 執行，本檔不重複定義。派遣檔的格式與 Codex 端的發動依 `~/.ai-agents/skills/codex-dispatch/references/run.md`，Claude 端的發動依 `workflow-orchestration` skill「審查的發動」。
+回收判定與結案規範由主 Agent 執行，本檔不重複定義。派遣檔的格式依 `~/.ai-agents/skills/dispatch-common/references/run.md`「派遣檔」，外部執行者的發動依其派工 skill（對照見 `executor-selection` skill「承接者用語與入口對照」），Claude 端的發動依 `workflow-orchestration` skill「審查的發動」。
 
 ## 啟動流程
 
-1. 讀取派遣輸入。派遣 prompt 含 `LineContext` 區塊、`輸出目錄:` 行、`報告檔:` 行與 `審查者:` 行，入口產生盤點檔成功時另有 `工作樹盤點檔:` 行，並指向一份含 `## 派遣設定` 的派遣檔。由 `scripts/Invoke-CodexRun.ps1` 發動與於 Claude 端以 Agent 工具派生時，prompt 都是這個格式。完整讀取該派遣檔，取得下列八項內容。
+1. 讀取派遣輸入。派遣 prompt 含 `LineContext` 區塊、`輸出目錄:` 行、`報告檔:` 行與 `審查者:` 行，入口產生盤點檔成功時另有 `工作樹盤點檔:` 行，並指向一份含 `## 派遣設定` 的派遣檔。由外部執行者的入口腳本發動與於 Claude 端以 Agent 工具派生時，prompt 都是這個格式。完整讀取該派遣檔，取得下列八項內容。
    - 標題：派遣檔第一個標題。
    - `task_type`：`## 派遣設定` 的值，須為 `review`。
    - `targets`：`## 派遣設定` 的目標物件。
@@ -197,7 +197,7 @@ Standards 軸依啟動流程第 5 點選定的審查模式與範圍檢查下列 
 - `status`：本輪審查後的狀態，取 `open`（未閉合，含本輪新發現）、`closed`（已閉合）、`withdrawn`（撤回）或 `accepted`（已接受殘餘風險）。
 - `summary`：一句話說明，非空。
 
-正文的判定依據、證據位置與嚴重度變更理由寫在「本輪 finding 判定」節，manifest 只放上列四個欄位。fence 以原始三個反引號撰寫。寫檔後執行 `pwsh -NoProfile -File <~/.ai-agents 或工作目錄>/scripts/Test-CodexReviewReport.ps1 -ReportPath <報告路徑>` 自行驗證，輸出的 `valid` 為 `true` 才結案；為 `false` 時依 `errors` 指出的 finding 與欄位修正。命令因執行邊界無法執行時，在「品質備註」寫明未自驗，由主 Agent 回收時驗證。
+正文的判定依據、證據位置與嚴重度變更理由寫在「本輪 finding 判定」節，manifest 只放上列四個欄位。fence 以原始三個反引號撰寫。寫檔後執行 `pwsh -NoProfile -File <~/.ai-agents 或工作目錄>/scripts/Test-CodexReviewReport.ps1 -ReportPath <報告路徑>` 自行驗證，輸出的 `valid` 為 `true` 才結案；為 `false` 時依 `errors` 指出的 finding 與欄位修正。經 `scripts/Invoke-AgyRun.ps1` 發動時不寫檔也不執行，改由入口檢查。命令因執行邊界無法執行時，在「品質備註」寫明未自驗，由主 Agent 回收時驗證。
 
 **已接受殘餘風險**：`accepted` 表示該 finding 仍存在，但裁決者已同意在指定範圍內承擔其風險。Reviewer 只在派遣檔 `## 任務`、前輪報告或同線 `exceptions.md` 提供 Analyst 或使用者的明確裁決時，才將 finding 標為 `accepted`，不自行裁決接受。標為 `accepted` 時，在「本輪 finding 判定」節該 ID 之下寫明裁決者、適用範圍、裁決紀錄的位置與重新開啟條件。前輪為 `accepted` 的 finding，本輪可維持 `accepted`、改為 `closed`，或在符合重新開啟條件時改為 `open`，並寫明符合的條件。
 
