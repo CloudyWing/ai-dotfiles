@@ -300,7 +300,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 | `Clear-CodexAccountHealth.ps1` | 清除派工帳號被暫時略過的記錄，重新訂閱後執行 |
 | `Clear-AgyHealth.ps1` | 清除 Antigravity 被暫時略過的記錄，額度提前恢復後執行 |
 
-其餘派工腳本（選派、執行、紀錄、額度查詢）供 Agent 使用，用法見 `codex-dispatch`、`agy-dispatch` 與 `executor-selection` skill。
+其餘派工腳本（選派、執行、紀錄、額度查詢）供 Agent 使用，用法見 `dispatch-common`、`codex-dispatch`、`agy-dispatch` 與 `executor-selection` skill。
 
 **狀態與成本**
 

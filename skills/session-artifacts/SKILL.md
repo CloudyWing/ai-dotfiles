@@ -46,7 +46,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 - 保留：屬保留性質，不在任務結束的自動清理範圍，位於 `.local/`，不進版控。
 - 外送：檔案內容會隨執行端讀取送到模型服務端，只放專為測試建立的帳號，不放正式環境或個人帳號。檔名不落在機密檔樣式內，專案自己的 `.env`、`*.pem`、`*.key`、`secrets.*` 仍禁止 Codex 的命令讀取。
 - 建立：Agent 不自行建立帳號，也不把其他來源的帳密抄進來。需要登入而此檔不存在時，依範本在固定位置建立，把能從專案讀到的欄位（啟動命令、網址與連接埠、seed 資料中已有的測試帳號名稱）先填好，密碼欄留空，在對話以可點擊的檔案連結列出該檔與待填欄位後停止，等使用者直接編輯填入密碼並回覆已填妥，Agent 讀檔確認待填欄位都有值再繼續。密碼不經由對話提供。
-- 派工：`test` 派遣把此檔的絕對路徑填入派遣檔 `test_context_file`，見 `codex-dispatch` skill `references/run.md`「測試取證（test）」。
+- 派工：`test` 派遣把此檔的絕對路徑填入派遣檔 `test_context_file`，見 `dispatch-common` skill `references/run.md`「測試取證（test）」。
 
 ## 線登記與 LineContext
 
@@ -168,7 +168,7 @@ UI 線別為「先做 Demo」時另寫 `## Demo 版本` 節，其他線別不寫
 3. 將既有檔案改名為 `<原檔名>.<yyyyMMdd_HHmmss>` 並移入該目錄。同名備份已存在時停止並回報，不覆寫既有備份。
 4. 確認備份檔存在後，才寫入新內容。
 
-經 Codex 執行端執行的備份另依 `codex-dispatch` skill `references/collect.md`「覆寫前備份」。
+經外部執行者執行的備份另依 `dispatch-common` skill `references/collect.md`「覆寫前備份」。
 
 ## 還原檢查點
 

@@ -1,17 +1,6 @@
-# Codex 派工機制：前置檢查、檔位與額度
+# Codex 派工機制：檔位與額度
 
-本檔收錄派工前的 AI-PROFILE 前置檢查、檔位用途與額度快照。入口與其他階段的檔案見 `../SKILL.md`「階段路由」。
-
-## AI-PROFILE 前置檢查
-
-主 Agent 在建立派遣檔前，依 `ai-profile` skill 解析目標專案根目錄 `AGENTS.local.md`，並以該 skill「鍵登錄表」的「阻擋範圍」欄對照派遣內容，得出本次派遣所需的鍵。例如撰寫或修改 `*.cs`、`*.csx` 需要 `code-style.csharp`。
-
-- 所需鍵有效時照常派工。
-- 所需鍵缺少時，依 `ai-profile`「一次問完」詢問使用者（同一輪列出其他適用且缺少的鍵），寫入後再建立派遣。
-- 區塊結構錯誤時，依 `ai-profile`「錯誤處置」停止並回報，不派工。
-- 鍵的值錯誤時，只停止阻擋範圍涵蓋該鍵或依該鍵分流的派遣並回報；不依賴該鍵的派遣照常進行。
-
-執行端仍以缺少鍵或格式錯誤停止時，主 Agent 先補齊或修正，再以新的派遣重新執行；此停止不屬純技術補件。
+本檔收錄 Codex 派工的檔位用途與額度快照。派工前的 AI-PROFILE 前置檢查見 `dispatch-common` skill `references/start.md`。入口與其他階段的檔案見 `../SKILL.md`「階段路由」。
 
 ## 檔位用途
 
@@ -20,7 +9,7 @@
 | 檔位 | 用途 |
 | --- | --- |
 | `review` | Codex `Reviewer` 審查（`type=review`），不依檔數或規則檔與否分層 |
-| `test` | 測試（煙霧驗證取證，`type=test`），目前由 `scripts/Invoke-CodexRun.ps1` 發動，以 MCP 工具臨場操作，見 `run.md`「測試取證（test）」；執行者與入口以登錄表為準 |
+| `test` | 測試（煙霧驗證取證，`type=test`），目前由 `scripts/Invoke-CodexRun.ps1` 發動，以 MCP 工具臨場操作，見 `dispatch-common` skill `references/run.md`「測試取證（test）」；執行者與入口以登錄表為準 |
 | `factcheck` | 事實校閱與上網查證（`type=factcheck`）、影像產生（`type=generate`） |
 
 ## 額度快照

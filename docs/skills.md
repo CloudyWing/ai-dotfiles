@@ -21,7 +21,7 @@
 | Skill | 類型 | 讀者 | 用途 |
 | --- | --- | --- | --- |
 | `adr` | 知識型 | agent | Use when 要向使用者提出 ADR 候選，或要撰寫、修改 docs/adr/ 下的 Architecture Decision Record 時；依寫入門檻檢核候選、管理序號、狀態與被推翻的決策。 |
-| `agy-dispatch` | 知識型 | agent | Antigravity 派工機制：依派工類型建立派遣檔、以 Invoke-AgyRun.ps1 啟動 agy -p、等待並回收結果。Use when 選派入口選出 platform 為 antigravity 的執行者，需要發動 agy、撰寫派遣檔、處理 agy 健康記錄或執行派遣回收判定時。 |
+| `agy-dispatch` | 知識型 | agent | Antigravity 派工機制：以 Invoke-AgyRun.ps1 啟動 agy -p 的發動命令、唯讀策略、agy 入口的任務差異、結果與結束碼、健康記錄、重跑。Use when 選派入口選出 platform 為 antigravity 的執行者，需要發動 agy 或處理 agy 健康記錄時；派遣檔與回收見 dispatch-common。 |
 | `ai-context-index` | 知識型 | agent | Use when an agent needs to create or update a project AI context index from the tools declared in AGENTS.md. |
 | `ai-profile` | 知識型 | agent | Use when 需要讀取、詢問或寫入專案 AGENTS.local.md 的 AI-PROFILE 區塊鍵（code-style.csharp、project-kind、workflow-depth、git-workflow、manual-root、target.sqlserver、target.sqlserver.compat、target.oracle），或需判定哪些鍵缺少而須一次詢問時。 |
 | `ai-tool-discovery` | 知識型 | agent | Use when the agent is about to explore a project or generate AI support artifacts and needs the local tool inventory or the state and rebuild path of existing .local/ai-context artifacts. |
@@ -31,7 +31,7 @@
 | `browser-smoke` | 知識型 | agent | 瀏覽器煙霧驗證流程。當需要在修改 Web UI、頁面、路由、表單、互動、樣式、響應式版面或前端狀態後使用瀏覽器驗證，或使用者明確要求檢查畫面、console/network error、互動行為與 UI 修正結果時使用。 |
 | `check-markdown` | 知識型 | human | 當要求檢查 Markdown、修正格式或整理文件時使用。依據專案文件平台修正格式與排版問題。 |
 | `codebase-design` | 知識型 | agent | Use when 設計或審查模組邊界、Interface、Adapter、依賴方向與可測試性時。 |
-| `codex-dispatch` | 知識型 | agent | Codex 派工機制：依派工類型建立派遣檔、以 Invoke-CodexRun.ps1 啟動 codex exec、等待並回收結果。當需要發動 codex、撰寫派遣檔或執行派遣回收判定時使用。 |
+| `codex-dispatch` | 知識型 | agent | Codex 派工機制：以 Invoke-CodexRun.ps1 啟動 codex exec 的發動命令、Codex 入口的任務差異、結果與結束碼、等待、帳號、檔位與額度、重跑。Use when 選派入口選出 executor.entry 為 scripts/Invoke-CodexRun.ps1 的執行者時；派遣檔與回收見 dispatch-common。 |
 | `create-dotnet-project` | 知識型 | agent | 建立新的 .NET 方案：詢問 AI-PROFILE 鍵並寫入，以 slnx 格式建立方案、src 與 tests 實體資料夾及 Solution Folder，再依序產生 .editorconfig、.gitignore、.gitattributes 與專案層設定。Use when 使用者要求建立新的 .NET 方案或專案骨架時；既有專案不適用。 |
 | `csharp-aspnetcore` | 知識型 | agent | ASP.NET Core 開發規範：端點風格沿用、API 版本控制、Options Pattern 設定讀取、SameSite Cookie 與 Server-Sent Events 的行為陷阱。當偵測到 ASP.NET Core 專案或使用者要求撰寫 API 端點時自動套用。 |
 | `csharp-auth` | 知識型 | agent | ASP.NET Core 認證授權規範：JWT Bearer 驗證參數、OIDC 整合、Claims 慣例與 Policy 授權。當撰寫或修改認證、授權、Token 驗證相關程式碼時自動套用。 |
@@ -54,6 +54,7 @@
 | `database-comment-generator` | 知識型 | agent | Use when the user asks to build or update a source-backed database comment vocabulary, or to generate reviewable table and column comment SQL from approved terms and a SchemaExporter snapshot. |
 | `database-schema-context` | 知識型 | agent | Use when the user asks to export or inspect database schema context, use an existing offline schema snapshot, or check database schema changes with SchemaExporter, or when the agent itself needs table structure (columns, types, indexes, relationships, descriptions) while writing or reviewing SQL, ORM mappings or data-access code. |
 | `desktop-smoke` | 知識型 | agent | Windows 桌面應用煙霧驗證流程。當需要在修改 WinForm 或 WPF 應用後驗證行為，或使用者要求測試桌面程式、檢查視窗程式的互動與畫面時使用。 |
+| `dispatch-common` | 知識型 | agent | Use when 撰寫任一執行者的派遣檔、判讀派工執行紀錄的狀態、執行派遣回收判定（報告是否可用、收下後的處理、回收三態），或執行端的共用作業（覆寫前備份、Finding 編號），以及建立派遣前做 AI-PROFILE 前置檢查時。外部執行者的發動命令與平台專屬機制見各派工 skill。 |
 | `doc-editing` | 知識型 | agent | Use when 修改技術筆記、規格文件或 Markdown 文件，需要保留內容、查閱事實與維持文件結構時。 |
 | `doc-placement` | 知識型 | agent | Use when 撰寫或修改會進版控的 .md 文件（README、docs、AGENTS.md、規則檔）、程式碼註解、XML 文件、commit 訊息或 PR 描述，需要判定讀者與資訊落點，或要寫入本機路徑、內部代碼、實作細節與設計經過時。 |
 | `docker` | 知識型 | agent | Dockerfile 與 Docker Compose 專案慣例：.NET 多階段建置的快取層寫法、非 root 執行、.NET 映像缺少字型與 Nginx 官方映像的設定陷阱、Compose Specification 檔名與相依寫法。當撰寫或檢視 Dockerfile、Compose 設定或 Nginx 容器設定時自動套用。 |

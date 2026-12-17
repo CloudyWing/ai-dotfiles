@@ -24,4 +24,4 @@
 
 未適用的欄位寫 `-`。儲存格內的 `|` 寫成 `\|`，不換行。
 
-輪數與成本分開判定：純格式補件不增加回收輪數（見 `codex-dispatch` skill `references/collect.md`「回收收斂判定」）。格式補件以同一 `cycle_round` 內的重跑表示，跨階段由 `cycle_id` 區分。
+輪數與成本分開判定：純格式補件不增加回收輪數（見 `dispatch-common` skill `references/collect.md`「回收收斂判定」）。格式補件以同一 `cycle_round` 內的重跑表示，跨階段由 `cycle_id` 區分。

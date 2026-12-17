@@ -87,11 +87,11 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 1. 分支前置。啟動 Workflow 屬 `git-workflow` 註記的阻擋範圍，先依 `git-workflow` skill「git-workflow 註記與模式載入」確認註記有效。再依該 skill「線分支與獨立 worktree」的適用判定決定直接在整合分支或開線分支；`release-flow` 已有版本標籤且目前位於主分支（`git-workflow` skill「主分支判定」的結果）時停止並詢問版號，尚無版本標籤時主分支即整合分支（見 `references/release-flow.md`「初次發佈前」）。開線分支時執行該節的建立程序並切換 work-root，之後的 `design-accepted` 交接檢查點、派工與回收都使用新 work-root。
 2. 依 `rules/claude/30-dispatch.md` Workflow Phase 的實作分流逐 Phase 呼叫選派入口，將結果記入 `design-accepted` 交接檢查點「下一站」欄（格式 `Developer 派工：全部 Phase=<執行者>`，見 `references/implement-routing.md`「Workflow Phase 的判定記錄」），再依本 Skill「Claude 實作路徑」（`references/claude-implement.md`）派生 Developer。
 3. 派生 Developer 並回收結果。單一 Claude 執行者依宣告順序完成全部 Phase，直接修改來源工作樹，執行者不建立 commit。回收依 `references/claude-implement.md`「主 Agent 核對」。回收「收下」後，主 Agent 立即依同檔「回收後的 commit」建立 commit，不等審查與需求意圖驗收。
-4. 完成 Developer 回收後寫入 `developer-collected` 交接檢查點，並更新「下一站」欄的執行者（見 `references/implement-routing.md`「Workflow Phase 的判定記錄」）。回收後仍有殘餘工作時，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」判定處置，紀錄欄位見 `codex-dispatch` skill `references/collect.md`「派工後的殘餘工作」。
+4. 完成 Developer 回收後寫入 `developer-collected` 交接檢查點，並更新「下一站」欄的執行者（見 `references/implement-routing.md`「Workflow Phase 的判定記錄」）。回收後仍有殘餘工作時，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」判定處置，紀錄欄位見 `dispatch-common` skill `references/collect.md`「派工後的殘餘工作」。
 5. 文件同步。`design.md` §5「使用者文件」子節列有受影響文件時，依 `references/doc-sync.md` 執行一致性檢查、事實修正、最終編輯與事實核對，結果寫入 `report/<lineSlug>/doc-sync-report.md`；子節為「無」時記錄理由後直接進入下一步。
 6. 命中 Reviewer 必發清單時，依 `rules/claude/40-workflow.md`「審查者判定」決定層級與審查者並直接派出，不詢問使用者。發動方式依本 Skill「審查的發動」，各執行者的審查者共用同一份派遣檔。未命中時記錄一句不發理由，直接進入 Analyst 需求意圖驗收。
 7. 審查者以純技術原因退回時（存在未閉合的 `Critical` 或 `Major`），依 `references/claude-implement.md`「審查與修正」由同一執行者重新派生修正；執行者需要更換時依 `references/implement-routing.md`「未完成與轉移」處理。修正完成後回到 Developer 回收與審查判定，修正回收並覆核後立即依 `references/claude-implement.md`「回收後的 commit」建立一般 commit；修正改變了行為、術語或檔名時，對受影響段落重跑第 5 步。審查結果只剩 `Minor` 時不退回，依共同收斂契約順序 1 批次修正或記為候選後進入第 8 步。
-8. 審查者收下時進入 Analyst 需求意圖驗收。Analyst 讀取 `implement-closure-report.md`、`doc-sync-report.md`（若有）與審查者的報告（同線 `<report_name>`，檔名見 `codex-dispatch` skill `references/run.md`）。需求意圖驗收完成後輸出 Workflow 結案報告並依 `rules/claude/20-coordination.md`「結案報告」的結案標記檔存為 `closure-report.md`，報告列出文件同步結果（受影響文件與 `doc-sync-report.md` 路徑，無影響時列理由）。
+8. 審查者收下時進入 Analyst 需求意圖驗收。Analyst 讀取 `implement-closure-report.md`、`doc-sync-report.md`（若有）與審查者的報告（同線 `<report_name>`，檔名見 `dispatch-common` skill `references/run.md`「依 task_type 的差異」）。需求意圖驗收完成後輸出 Workflow 結案報告並依 `rules/claude/20-coordination.md`「結案報告」的結案標記檔存為 `closure-report.md`，報告列出文件同步結果（受影響文件與 `doc-sync-report.md` 路徑，無影響時列理由）。
 9. 結案報告完成後，確認本線成果都已成為 commit，完成報告同步。之後依 `git-workflow` 註記模式進入整理與落地。線分支落地前依 `git-workflow` skill「落地程序」第 1 步整理為主題粒度（初次發佈前例外成立時略過），整理與符合 `rules/claude/20-coordination.md`「授權分類」落地條件的落地不需授權；`trunk` 於 push 前完成審查與整理，`release-flow` 於合併前流程整理。提出 push 授權請求（`release-flow` 為發佈授權請求）之前，依 `rules/claude/40-workflow.md`「外部審查條件」逐主題判定並加開外部審查，再完成「外部審查再評估」，判定單位、發動、回收與再評估見 `references/external-review.md`。push 與發佈待使用者當輪授權。Accept 之後對尚未推送 commit 的修正建立一般 commit，於推送前由依主題重整併回所屬主題（初次發佈前例外成立時不併回）。
 
 第 1、2 步是 Design 階段的收尾，第 3 至 5 步屬 Implement，第 6、7 步屬 Review，第 8、9 步屬 Accept。回收後的 commit 在第 3 步收下後建立。Accept 階段涵蓋 Analyst 需求意圖驗收、Workflow 結案報告，以及依註記模式的整理與落地。
@@ -112,12 +112,12 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 
 本節適用於所有審查的發動，含 Workflow 以外的單一工作與規則檔改寫。審查者由選派入口以 `type=review` 選出，層級與呼叫方式依 `rules/claude/40-workflow.md`「審查者判定」與 `references/review-procedures.md`「審查者判定的補充」，外部審查依 `rules/claude/40-workflow.md`「外部審查條件」與 `references/external-review.md` 加開。各執行者的審查者使用同一份派遣檔、同一份角色規則檔與同一套回收步驟，報告是同線 `<report_name>`，報告 `## 總覽` 第一行寫明審查者。
 
-1. 撰寫派遣檔 `handoff/<lineSlug>/run-order-<dispatchSlug>.md`，欄位與章節依 `codex-dispatch` skill `references/run.md`「發動」，循環標示見 `references/review-procedures.md`「循環標示與第 2 輪以上的 Reviewer 派遣單」。
+1. 撰寫派遣檔 `handoff/<lineSlug>/run-order-<dispatchSlug>.md`，欄位與章節依 `dispatch-common` skill `references/run.md`「派遣檔」，循環標示見 `references/review-procedures.md`「循環標示與第 2 輪以上的 Reviewer 派遣單」。
 2. 依選出的執行者發動。
    - `entry` 為 `scripts/Invoke-AgyRun.ps1` 的執行者：依 `agy-dispatch` skill `references/run.md` 以該入口發動，派遣檔的 `profile` 填 `executor.id`。結果的結束碼為 4 時依 `fallback.selection` 改派另一位外部審查者，沿用同一份派遣檔並把 `profile` 改為新執行者對應的值，不等待被拒絕的執行者恢復；`fallback.selection` 為 `omitted` 時略過外部審查，依「外部審查條件」註明。
    - `entry` 為 `scripts/Invoke-CodexRun.ps1` 的執行者：依 `codex-dispatch` skill `references/run.md` 以該入口發動。結果的結束碼為 4 時處置同上一項。
    - Claude 執行者：依 `references/review-procedures.md`「Claude 審查者的發動」以 Agent 工具派生冷啟動 subagent。
-3. 回收依 `codex-dispatch` skill `references/run.md`「回收」，各執行者相同；經 `scripts/Invoke-AgyRun.ps1` 發動者的結果欄位對應見 `agy-dispatch` skill `references/run.md`「回收」。審查輪次與範圍依 `reviewer.md`「審查輪次與範圍」。審查者未完成時依 `references/review-procedures.md`「審查者未完成的計次與換人」。
+3. 回收依 `dispatch-common` skill `references/run.md`「回收」，各執行者相同；經 `scripts/Invoke-AgyRun.ps1` 發動者的結果欄位對應見 `agy-dispatch` skill `references/run.md`「回收」。審查輪次與範圍依 `reviewer.md`「審查輪次與範圍」。審查者未完成時依 `references/review-procedures.md`「審查者未完成的計次與換人」。
 4. 同線同時只發一位審查者，由主 Agent 自律。
 
 ## Claude 實作路徑

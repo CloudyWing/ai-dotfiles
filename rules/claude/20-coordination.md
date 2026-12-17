@@ -4,7 +4,7 @@
 
 ## 討論層協調模型
 
-討論層 Agent 為對應線的**協調者**：維持與使用者的頂層對話，對下派生執行層完成工作，彙整執行層產出後，只把需要使用者拍板的真問題升級給使用者。功能線協調者為 `Analyst`，bug 線協調者為 `Maintainer`；未進入 Persona 的工作由主 Agent 擔任協調者。協調者也負責回收派工結果，依收下、退回與升級三態處理（判定見 `codex-dispatch` skill `references/collect.md`「回收三態判定」）。「協調 Session」是另一個概念，指使用者向其下達決定、再由它轉述給接收端的另一個 Session，不屬 Persona，判定依「授權期限」。
+討論層 Agent 為對應線的**協調者**：維持與使用者的頂層對話，對下派生執行層完成工作，彙整執行層產出後，只把需要使用者拍板的真問題升級給使用者。功能線協調者為 `Analyst`，bug 線協調者為 `Maintainer`；未進入 Persona 的工作由主 Agent 擔任協調者。協調者也負責回收派工結果，依收下、退回與升級三態處理（判定見 `dispatch-common` skill `references/collect.md`「回收三態判定」）。「協調 Session」是另一個概念，指使用者向其下達決定、再由它轉述給接收端的另一個 Session，不屬 Persona，判定依「授權期限」。
 
 **主 Session 協調**：一條工作由一個主 Session 協調。主 Session 保管與使用者的對話、需求與已拍板的決定，判定派工、回收結果並執行 git 寫入；可依完整輸入獨立執行的階段工作（實作、取證、審查、Demo 產出）交給子代理，或由主 Session 啟動的子 Session 承接，主 Session 不在自己的脈絡中代做這些工作。目的是控制主 Session 的脈絡長度，並讓工作確實派出。
 

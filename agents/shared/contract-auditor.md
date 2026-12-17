@@ -60,7 +60,7 @@ audience: human
 
 ## finding ID
 
-不一致清單的每個端點標題、前端缺少與後端缺少的每一項，以 `[F-<三位數>]` 開頭，例如 `### [F-003] [POST /orders] CreateOrder`。編號規則、前輪報告讀取、逐 ID 閉合判定、沿用與接續編號，依 `~/.ai-agents/skills/codex-dispatch/references/collect.md`「執行端共用作業／Finding 編號與前輪對照」執行；同一端點的同一不一致沿用原 ID。有前輪報告時，報告在「總覽」之後加入 `## 前輪 finding 狀態`，每列為 `- [F-00X] 已閉合／未閉合／撤回 — 判定依據（引用前後端檔案行號）`。
+不一致清單的每個端點標題、前端缺少與後端缺少的每一項，以 `[F-<三位數>]` 開頭，例如 `### [F-003] [POST /orders] CreateOrder`。編號規則、前輪報告讀取、逐 ID 閉合判定、沿用與接續編號，依 `~/.ai-agents/skills/dispatch-common/references/collect.md`「執行端共用作業／Finding 編號與前輪對照」執行；同一端點的同一不一致沿用原 ID。有前輪報告時，報告在「總覽」之後加入 `## 前輪 finding 狀態`，每列為 `- [F-00X] 已閉合／未閉合／撤回 — 判定依據（引用前後端檔案行號）`。
 
 ## Finding manifest
 

@@ -212,12 +212,12 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 ### 瀏覽器與桌面操作
 
-標註含 `browse` 或 `desktop-control` 的 `test` 選出 Claude 執行者時，取證者以 Claude 使用者層登記的 Playwright MCP（網頁）與 FlaUI.Mcp（桌面）操作，執行紀錄與回收核對比照 `codex-dispatch` skill `references/run.md`「測試取證（test）」。同時含 `build-test` 者，建置與測試命令依上一節，MCP 操作依本節。登記由使用者以 `scripts/Register-McpServer.ps1 -Playwright -FlaUI` 完成，紀錄依賴 `ai-agents-hooks` plugin 的 MCP 呼叫紀錄 hook。
+標註含 `browse` 或 `desktop-control` 的 `test` 選出 Claude 執行者時，取證者以 Claude 使用者層登記的 Playwright MCP（網頁）與 FlaUI.Mcp（桌面）操作，執行紀錄與回收核對比照 `dispatch-common` skill `references/run.md`「測試取證（test）」。同時含 `build-test` 者，建置與測試命令依上一節，MCP 操作依本節。登記由使用者以 `scripts/Register-McpServer.ps1 -Playwright -FlaUI` 完成，紀錄依賴 `ai-agents-hooks` plugin 的 MCP 呼叫紀錄 hook。
 
 發動流程：
 
 1. 啟動受測對象並確認可達（網頁以 `http://127.0.0.1:<埠>` 等形式可開啟，桌面程式視窗已顯示）。取證者不啟動受測程式、不建置。
-2. 撰寫派遣檔 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/run-order-<dispatchSlug>.md`：`task_type` 與 `profile` 皆為 `test`，`role_file` 填派遣檔本身，`targets` 只列要比對變動的來源檔或目錄（不含 `bin`、`obj`、記錄檔），登入測試時填 `test_context_file`。欄位與章節依 `codex-dispatch` skill `references/run.md`「發動」。
+2. 撰寫派遣檔 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/run-order-<dispatchSlug>.md`：`task_type` 與 `profile` 皆為 `test`，`role_file` 填派遣檔本身，`targets` 只列要比對變動的來源檔或目錄（不含 `bin`、`obj`、記錄檔），登入測試時填 `test_context_file`。欄位與章節依 `dispatch-common` skill `references/run.md`「派遣檔」。
 3. 執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action Start -DispatchFile <派遣檔> -ExecutorId sonnet`，取 stdout 的 `output_dir` 與 `report_path`。
 4. 以 Agent 工具派生冷啟動取證者，prompt 依下列「prompt 必含」。
 5. 取證者回報後執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action End -DispatchFile <派遣檔> -ExecutorId sonnet -AgentId <Agent 工具回傳的 agentId>`。省略 `-AgentId` 時以時間窗內唯一有紀錄的 subagent 判定，有多個時以結束碼 2、`ClaudeRunAgentAmbiguous` 拒絕，補上 `-AgentId` 再執行 End。
@@ -242,7 +242,7 @@ prompt 必含：
   任一項不成立時，取證者不輸入任何帳密，報告寫 `blocked: login-boundary` 與缺少的項目，停止該步驟。需要使用者本人已登入的瀏覽器 session 者屬 `rules/claude/30-dispatch.md` 不派清單。
 - 報告格式（寫入 `report_path`）：「操作紀錄」表（序號、工具名稱、關鍵輸入、工具回傳原文摘錄、對應的驗收條件編號）、「截圖」表（`output_dir` 內的相對路徑、寬高、SHA-256；桌面另附配方命令原文與 exit code）、「驗收條件」逐條判定與依據的操作序號、「異常」節（未完成的步驟、`blocked` 項目與原文錯誤）。不補寫沒有執行的操作的結論。
 
-回收核對（以 End 寫出的執行紀錄 `<runKey>.record.json` 為主，規則與 `codex-dispatch` skill `references/run.md`「測試取證（test）」相同）：
+回收核對（以 End 寫出的執行紀錄 `<runKey>.record.json` 為主，規則與 `dispatch-common` skill `references/run.md`「測試取證（test）」相同）：
 
 1. `result` 為 `success`，`mcp_tool_calls.completed` 大於 0；為 0 表示沒有實際操作，退回重跑。
 2. `mcp_tool_calls.attribution` 為 `agent`。為 `none` 時視為沒有紀錄。
@@ -250,7 +250,7 @@ prompt 必含：
 4. 報告「操作紀錄」的列數不多於 `completed` 加 `failed`，每列的工具名稱（報告寫簡稱或完整名稱皆可，依第 3 項的規則對應）出現在 `tools`；`failed` 不為 0 時「異常」節逐筆說明。`mcp_tool_calls.skipped` 不為 0 表示有紀錄檔無法剖析或歸屬不符，這些呼叫不計入第 1 項，報告宣稱的操作若因此對不上紀錄則不予採信。
 5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。
 6. 網頁取證：主 Agent 啟動受測服務時把存取紀錄導向檔案，回收時確認紀錄含報告宣稱開啟的路徑，且時間在 Start 之後。受測服務不是主 Agent 啟動、取不到存取紀錄時，在回收結果註明此項無法核對。
-7. `source_changed` 與 `mcp_stray_output.exists` 為 `true` 時的處置同 `codex-dispatch` skill `references/run.md`「測試取證（test）」。
+7. `source_changed` 與 `mcp_stray_output.exists` 為 `true` 時的處置同 `dispatch-common` skill `references/run.md`「測試取證（test）」。
 8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
 9. 收下後把需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
 

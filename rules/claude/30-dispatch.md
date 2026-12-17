@@ -4,7 +4,7 @@
 
 ## 跨平台派工掛載點
 
-規則層判斷是否派工，執行者由執行者登錄表選出。登錄表 `scripts/dispatch/executor-registry.json` 是執行者、受理類型、能力標籤、條件、排序值、優先條件、未完成次數上限與備援 model 的唯一來源，選派入口為 `scripts/Select-DispatchExecutor.ps1`，標註語意與狀態處置見 `executor-selection` skill。選出外部執行者後，依 `executor.entry` 載入對應的派工 skill（對照見 `executor-selection` skill「承接者用語與入口對照」），指令參數、落點、等待與回收方式由該 skill 提供；選出 Claude 執行者時以 Agent 工具派生，不經派工 skill。Codex 端的檔位用途見 `codex-dispatch` skill「檔位用途」，執行者與檔位的對應只存在登錄表。
+規則層判斷是否派工，執行者由執行者登錄表選出。登錄表 `scripts/dispatch/executor-registry.json` 是執行者、受理類型、能力標籤、條件、排序值、優先條件、未完成次數上限與備援 model 的唯一來源，選派入口為 `scripts/Select-DispatchExecutor.ps1`，標註語意與狀態處置見 `executor-selection` skill。選出外部執行者後，依 `executor.entry` 載入對應的派工 skill（對照見 `executor-selection` skill「承接者用語與入口對照」），指令參數、落點與等待方式由該 skill 提供，派遣檔與回收依 `dispatch-common` skill；選出 Claude 執行者時以 Agent 工具派生，不經平台的派工 skill，審查的派遣檔與回收同樣依 `dispatch-common` skill。Codex 端的檔位用途見 `codex-dispatch` skill「檔位用途」，執行者與檔位的對應只存在登錄表。
 
 ### 派工判準
 
@@ -55,7 +55,7 @@
 - 執行紀錄 `result=failed` 且 `failure_reason` 為 `report-missing` 或 `review-report-invalid`，或外部入口以逾時結束（`terminated_by_entry=timeout`）：`-Reason acceptance-failed`。
 - 回收退回，含報告缺節、驗收條件缺判定、引用無法定位，以及報告「審查範圍」未涵蓋派遣檔 `targets` 的某個目標：`-Reason collect-returned`。
 
-下列情況不計入審查者。服務端拒絕（`result=rejected`）依「離線改派」處置。`failure_reason` 為 `source-changed`、`dispatch-changed` 或 `unauthorized`，或回收的 `source_changed=true`、`worktree_inventory` 缺少或 sha 不符，屬呼叫端或環境成因，依 `codex-dispatch` skill `references/run.md` 重跑。報告結論為 `fail`（存在 `Critical` 或 `Major`）時計入實作者，依「執行者轉移」。
+下列情況不計入審查者。服務端拒絕（`result=rejected`）依「離線改派」處置。`failure_reason` 為 `source-changed`、`dispatch-changed` 或 `unauthorized`，或回收的 `source_changed=true`、`worktree_inventory` 缺少或 sha 不符，屬呼叫端或環境成因，依各派工 skill `references/run.md`「重跑」重跑。報告結論為 `fail`（存在 `Critical` 或 `Major`）時計入實作者，依「執行者轉移」。
 
 計次後以 `-Action Show` 取得 `-Incomplete` 的值重新呼叫選派入口，各層的換人如下。
 
@@ -67,9 +67,9 @@
 
 使用者未明說由哪一端執行時，依上列判定順序處理。
 
-所有派工的回收覆核均適用以下權限宣告：主 Agent 可自行上網查證外部事實，不受執行端平台限制；不得只讀派遣報告或接受執行端自述，也不以未執行的部分補寫結論。查證證據欄位、保存落點與查證失敗處理依 `codex-dispatch` skill 的回收契約。
+所有派工的回收覆核均適用以下權限宣告：主 Agent 可自行上網查證外部事實，不受執行端平台限制；不得只讀派遣報告或接受執行端自述，也不以未執行的部分補寫結論。查證證據欄位、保存落點與查證失敗處理依 `dispatch-common` skill 的回收契約。
 
-「不得只讀派遣報告」的覆核對象是每條驗收條件與其證據是否相符，以命令驗證的條件，依 `codex-dispatch` skill `references/collect.md`「回收三態判定」的複核政策逐條核對命令原文與原始輸出。主 Agent 只在下列情形實讀來源或重跑命令：輸出與結論不一致、輸出缺漏、回報只寫已完成，或該條涉及需求摘要的已確定實作約束與設計歧義。符合上列條件以外的來源，不因覆核而整份重讀。需實讀的來源量大時可派覆核取證助手，判定仍由主 Agent 做出（見 `codex-dispatch` skill `references/collect.md`「覆核取證助手」）。
+「不得只讀派遣報告」的覆核對象是每條驗收條件與其證據是否相符，以命令驗證的條件，依 `dispatch-common` skill `references/collect.md`「回收三態判定」的複核政策逐條核對命令原文與原始輸出。主 Agent 只在下列情形實讀來源或重跑命令：輸出與結論不一致、輸出缺漏、回報只寫已完成，或該條涉及需求摘要的已確定實作約束與設計歧義。符合上列條件以外的來源，不因覆核而整份重讀。需實讀的來源量大時可派覆核取證助手，判定仍由主 Agent 做出（見 `dispatch-common` skill `references/collect.md`「覆核取證助手」）。
 
 **派工後的殘餘工作**：派出的工作由執行端完成，執行端泛指 Claude subagent 與外部執行者的執行端。回收覆核時重跑命令不算補做。回收後有殘餘工作時依下列順序判定，命中即停止。
 
@@ -77,7 +77,7 @@
 2. 殘餘工作符合小型修改例外四項（稱為小型門檻：不超過 2 檔、60 行、1 個驗證命令，且目標檔案已逐一列出）時由 Claude 收尾（範圍已列明且不需建置測試者為 `-Type edit -E true -T false` 選派的 Claude subagent，其餘為主 Agent），追加 exceptions「派工後補做」。
 3. 其餘退回執行端。
 
-「主 Agent 的派工權限」的「不直接修改程式碼」不涵蓋小型修改例外自理與本節收尾。紀錄欄位與環境成因的處置見 `codex-dispatch` skill `references/collect.md`「派工後的殘餘工作」。
+「主 Agent 的派工權限」的「不直接修改程式碼」不涵蓋小型修改例外自理與本節收尾。紀錄欄位與環境成因的處置見 `dispatch-common` skill `references/collect.md`「派工後的殘餘工作」。
 
 ### 派工的額度查詢與範圍
 

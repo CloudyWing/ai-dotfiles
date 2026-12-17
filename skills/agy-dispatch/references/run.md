@@ -4,13 +4,13 @@
 
 一次發動是一個 `agy -p` 行程，不自動重試，失敗時整筆重跑。agy 不寫入任何檔案、不執行任何命令，最終回答由入口存成報告檔；Demo 檔、影像與桌面截圖也由入口取得後寫入，見「依 task_type 的差異」。
 
-回收判定的共用部分見 `codex-dispatch` skill `references/collect.md`「回收三態判定」。
+派遣檔、執行紀錄的狀態與回收見 `dispatch-common` skill，回收三態見其 `references/collect.md`「回收三態判定」。
 
 ## 發動
 
-1. 寫派遣檔。派遣檔與 Codex 派工使用同一份範本 `templates/dispatch/run-order.md`，存為 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/run-order-<dispatchSlug>.md`，欄位寫法依 `codex-dispatch` skill `references/run.md`「發動」，差異如下。
+1. 寫派遣檔。依 `dispatch-common` skill `references/run.md`「派遣檔」，agy 入口的差異如下。
    - `profile` 填選派入口輸出的 `executor.id`（例如 `agy-review`），不填 Codex 檔位名稱。不是登錄表內 antigravity 執行者的 id 時以結束碼 2、`RunDispatchFileInvalid` 停止；該執行者不受理 `task_type` 時以結束碼 2、`RunTaskProfileMismatch` 停止。
-   - `task_type` 只能是下表列出的類型，其他類型以結束碼 2、`RunTaskTypeUnsupported` 停止。`test_context_file` 只在 `test` 時選填，寫法同 Codex 測試取證，其他類型出現時以結束碼 2、`RunDispatchFileInvalid` 停止。
+   - `task_type` 只能是下表列出的類型，其他類型以結束碼 2、`RunTaskTypeUnsupported` 停止。`test_context_file` 只在 `test` 時選填，寫法見 `dispatch-common` skill `references/run.md`「測試取證（test）」，其他類型出現時以結束碼 2、`RunDispatchFileInvalid` 停止。
 2. 執行入口。以背景命令執行，完成時會收到通知，不輪詢。
 
    ```powershell
@@ -23,13 +23,15 @@
 
 `review` 與 `factcheck` 的 prompt 要求 agy 不寫任何檔案、不執行任何命令，以最終回答作為完整報告，由入口存成 `report_name`。角色規則檔要求執行端自行寫入報告或執行自驗命令的條文（例如 `reviewer.md` 要求以 `scripts/Test-CodexReviewReport.ps1` 自驗報告）改由入口承擔。入口寫入報告檔，`review` 另由入口檢查 Finding manifest。
 
-| `task_type` | `role_file` 與 `report_name` | 入口的差異 |
-| --- | --- | --- |
-| `review` | 同 Codex 審查 | prompt 要求先以讀檔工具讀完 `~\.ai-agents\instructions.md`；入口在啟動前寫出 `worktree-inventory.md`；成功後檢查報告的 Finding manifest，結果在 `review_report_check` |
-| `factcheck` | 同 Codex 事實校閱 | prompt 要求先讀完 `instructions.md`；agy 以內建的網路搜尋查證，不做 manifest 檢查 |
-| `design` | `Prototyper` 規則檔（`~\.ai-agents\agents\claude\prototyper.md`）；`report_name` 自訂，例如 `demo-summary.md` | prompt 要求先讀完 `instructions.md`；以 `--json-schema` 取得 `files`（相對 Demo 根目錄的 `path` 與 `content`）與 `summary`。入口驗證路徑與大小（副檔名限 `.html`、`.css`、`.js`、`.json`、`.svg`、`.md`，最多 20 檔、合計 2 MiB）後寫入 `<work-root>/.local/ai-sessions/ui-demo/<dispatch_slug>/`，目錄已存在時先備份到 `backups/`，`summary` 存成報告檔。`## 任務` 開頭的固定行依 `workflow-orchestration` skill「需求確認後的分派」第 4 點 |
-| `generate` | 派遣檔本身；自訂，例如 `generate-report.md` | agy 以影像子代理產生影像，存在 agy 對話目錄；入口成功後把檔頭與副檔名相符的影像複製到輸出目錄的 `images`，沒有影像時 `failure_reason` 為 `image-missing` |
-| `test` | 派遣檔本身；自訂，例如 `test-report.md` | prompt 要求先讀完 `instructions.md`；cwd 為輸出目錄下的 `workspace`。入口依登錄表 `agy-test` 的 `mcpServers` 寫出 `workspace\.agents\mcp_config.json`，伺服器名稱為 `aia-<登錄表名稱>`；`flaui-mcp` 的指令以唯讀方式取自主 checkout `.local\machine.json` 的 `mcp_commands.flaui-mcp`（由 `scripts\Register-McpServer.ps1 -FlaUI` 寫入），取不到時不啟用該伺服器並記在 `attempt.mcp_servers_unavailable`。網頁截圖與快照落在輸出目錄的 `playwright`，桌面截圖由入口依步驟編號從 agy 對話目錄收集到 `screenshots`。MCP 呼叫統計在 `attempt.mcp_tool_calls`，欄位同 Codex 測試取證 |
+`role_file` 與 `report_name` 見 `dispatch-common` skill `references/run.md`「依 task_type 的差異」。
+
+| `task_type` | 入口的差異 |
+| --- | --- |
+| `review` | prompt 要求先以讀檔工具讀完 `~\.ai-agents\instructions.md`；入口在啟動前寫出 `worktree-inventory.md`；成功後檢查報告的 Finding manifest，結果在 `review_report_check` |
+| `factcheck` | prompt 要求先讀完 `instructions.md`；agy 以內建的網路搜尋查證，不做 manifest 檢查 |
+| `design` | prompt 要求先讀完 `instructions.md`；以 `--json-schema` 取得 `files`（相對 Demo 根目錄的 `path` 與 `content`）與 `summary`。入口驗證路徑與大小（副檔名限 `.html`、`.css`、`.js`、`.json`、`.svg`、`.md`，最多 20 檔、合計 2 MiB）後寫入 `<work-root>/.local/ai-sessions/ui-demo/<dispatch_slug>/`，目錄已存在時先備份到 `backups/`，`summary` 存成報告檔。`## 任務` 開頭的固定行依 `workflow-orchestration` skill「需求確認後的分派」第 4 點 |
+| `generate` | agy 以影像子代理產生影像，存在 agy 對話目錄；入口成功後把檔頭與副檔名相符的影像複製到輸出目錄的 `images`，沒有影像時 `failure_reason` 為 `image-missing` |
+| `test` | prompt 要求先讀完 `instructions.md`；cwd 為輸出目錄下的 `workspace`。入口依登錄表 `agy-test` 的 `mcpServers` 寫出 `workspace\.agents\mcp_config.json`，伺服器名稱為 `aia-<登錄表名稱>`；`flaui-mcp` 的指令以唯讀方式取自主 checkout `.local\machine.json` 的 `mcp_commands.flaui-mcp`（由 `scripts\Register-McpServer.ps1 -FlaUI` 寫入），取不到時不啟用該伺服器並記在 `attempt.mcp_servers_unavailable`。網頁截圖與快照落在輸出目錄的 `playwright`，桌面截圖由入口依步驟編號從 agy 對話目錄收集到 `screenshots`。MCP 呼叫統計在 `attempt.mcp_tool_calls`，欄位見 `dispatch-common` skill `references/run.md`「測試取證（test）」 |
 
 `design` 的目的地由 `report_line_root` 推得，`report_line_root` 結尾不是 `\.local\ai-sessions\report\<line_slug>` 時以結束碼 2、`RunDemoDestinationInvalid` 停止。
 
@@ -65,19 +67,19 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 | `permission-skipped` | agy 嘗試的動作被權限規則拒絕而沒有完成（結束碼為 0 也判為失敗），訊號在 `attempt.permission_skip_signal`，被拒的目標在 `attempt.permission_denied_targets`（格式 `<工具>(<目標>)`，stderr 也逐行列出；目標取自工具步驟的錯誤訊息，只命中其他訊號時為空陣列，改讀 `<runKey>.output.json`） | 依被拒的工具處置後重跑。寫檔、執行命令，或 `test` 放行清單以外的 MCP 工具：修正 `## 任務`，不要求這些動作。`read_file`：目標在 cwd 與 `--add-dir` 以外，把執行端需要的內容改放進 `required_reads` 可讀到的位置，或在 `## 任務` 寫明不讀該檔 |
 | `response-empty`、`output-invalid` | 沒有可用的回答或結構化輸出 | 重跑 |
 | `unauthorized` | agy 未登入或登入失效 | 把 `attempt.relogin_hint` 轉給使用者，登入後重跑 |
-| `source-changed` | 執行期間目標物件被改動 | 處置同 Codex 派工，見 `codex-dispatch` skill `references/run.md` |
+| `source-changed` | 執行期間目標物件被改動 | 處置見 `dispatch-common` skill `references/run.md`「回收」 |
 | `demo-empty`、`demo-path-invalid`、`demo-locked` | `design` 沒有 Demo 檔、路徑或大小不合格，或目的地正被另一次執行寫入 | 前兩者修正 `## 任務` 後重跑；`demo-locked` 等另一次執行結束後重跑 |
 | `image-missing`、`image-copy-failed` | `generate` 沒有取得影像，常見於影像模型暫時沒有容量 | 重跑；連續發生時依「健康記錄與改派」改派 |
 
-每次執行的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`（含報告與 `agy-settings.json`）、agy 的原始輸出 `<runKey>.output.json`（stream-json，每行一個事件，工具步驟的參數與錯誤訊息都在其中）、`<runKey>.record.json`、`<runKey>.stderr.txt`。執行紀錄沿用 schema `ai-agents.codex-run-record.v1`，`executor_platform` 為 `antigravity`。紀錄的 `processes` 以入口本身為 `owner`、agy 行程為 `child`，狀態值、取得狀態的命令與 `pending`（待判定）的處置同 Codex，見 `codex-dispatch` skill `references/run.md`「執行紀錄的狀態」。
+每次執行的檔案位於 `<report_line_root>\runs\`：輸出目錄 `<runKey>\`（含報告與 `agy-settings.json`）、agy 的原始輸出 `<runKey>.output.json`（stream-json，每行一個事件，工具步驟的參數與錯誤訊息都在其中）、`<runKey>.record.json`、`<runKey>.stderr.txt`。執行紀錄沿用 schema `ai-agents.codex-run-record.v1`，`executor_platform` 為 `antigravity`。紀錄的 `processes` 以入口本身為 `owner`、agy 行程為 `child`，狀態值、取得狀態的命令與 `pending`（待判定）的處置見 `dispatch-common` skill `references/run.md`「執行紀錄的狀態」。
 
 ## 回收
 
-審查與事實校閱的回收依 `codex-dispatch` skill `references/run.md`「回收」，`final.*` 改讀 `attempt.*`。報告 `## 總覽` 第一行的審查者或執行者必須與 prompt 標明的一致，即登錄表的 `display` 加該次的 model 與 effort（格式為 `<display> <model> <effort>`）。
+審查與事實校閱的回收依 `dispatch-common` skill `references/run.md`「回收」，結果欄位讀 `attempt.*`。報告 `## 總覽` 第一行的審查者或執行者必須與 prompt 標明的一致，即登錄表的 `display` 加該次的 model 與 effort（格式為 `<display> <model> <effort>`）。
 
 - `design`：讀報告與 `attempt.demo`，在瀏覽器以 `file://` 開啟 Demo 目錄，依 `uiux` skill「Demo 驗收」與 `workflow-orchestration` skill「Design 與 Demo 驗收」驗收。agy 只寫入 `ui-demo/<dispatch_slug>/`，其他位置的改動視為越界。
 - `generate`：確認 `attempt.images` 列出的影像都在輸出目錄的 `images` 內且非空，影像品質由人判斷，收下後把影像複製到派遣要求的落點。
-- `test`：依 `codex-dispatch` skill `references/run.md`「測試取證（test）」的回收項，`mcp_tool_calls`、`artifacts`、`mcp_stray_output` 與 `source_changed` 改讀 `attempt.*`。`mcp_tool_calls.attribution` 為 `stream`（取自 agy 的事件串流）時視同有紀錄。`mcp_tool_calls.failed` 不為 0 時報告須逐筆說明，報告沒有說明時以輸出檔的事件串流確認失敗的工具與錯誤訊息。`attempt.mcp_servers_unavailable` 非空時，該伺服器負責的驗收條件屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理。
+- `test`：依 `dispatch-common` skill `references/run.md`「測試取證（test）」的回收項，結果欄位讀 `attempt.*`。`mcp_tool_calls.attribution` 為 `stream`（取自 agy 的事件串流）時視同有紀錄。`mcp_tool_calls.failed` 不為 0 時報告須逐筆說明，報告沒有說明時以輸出檔的事件串流確認失敗的工具與錯誤訊息。`attempt.mcp_servers_unavailable` 非空時，該伺服器負責的驗收條件屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理。
 
 ## 健康記錄與改派
 
@@ -92,4 +94,4 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 ## 重跑
 
-審查的重跑先依 `codex-dispatch` skill `references/run.md`「回收」表與 `rules/claude/30-dispatch.md`「審查者的未完成」判定是否為審查者計次，計次與換人的操作見 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」；結束碼 1 的 `timeout` 與報告無效同樣先判定再重跑。重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。`design` 重跑會覆寫同一個 Demo 目錄，覆寫前入口先備份。入口被強制終止時 agy 行程不會隨之結束，紀錄為 `pending`（待判定），依 `codex-dispatch` skill `references/run.md`「執行紀錄的狀態」的處置重跑，子行程結束前不重派。
+審查的重跑先依 `dispatch-common` skill `references/run.md`「回收」表與 `rules/claude/30-dispatch.md`「審查者的未完成」判定是否為審查者計次，計次與換人的操作見 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」；結束碼 1 的 `timeout` 與報告無效同樣先判定再重跑。重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。`design` 重跑會覆寫同一個 Demo 目錄，覆寫前入口先備份。入口被強制終止時 agy 行程不會隨之結束，紀錄為 `pending`（待判定），依 `dispatch-common` skill `references/run.md`「執行紀錄的狀態」的處置重跑，子行程結束前不重派。

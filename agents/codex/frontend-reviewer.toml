@@ -47,7 +47,7 @@ developer_instructions = """
 | Warning | 違反規範、可維護性風險、潛在效能問題 |
 | Info | 風格建議 |
 
-邊界情境 finding 依 `~/.ai-agents/skills/codex-dispatch/references/collect.md`「邊界情境 finding 的判定」判定；該節第 2 項的嚴重度上限為 Warning；第 3 項不給 finding ID，記於報告 `## 候選（若有）` 節，格式同 `reviewer.md` 的同名節，不計入 manifest 與結論。
+邊界情境 finding 依 `~/.ai-agents/skills/dispatch-common/references/collect.md`「邊界情境 finding 的判定」判定；該節第 2 項的嚴重度上限為 Warning；第 3 項不給 finding ID，記於報告 `## 候選（若有）` 節，格式同 `reviewer.md` 的同名節，不計入 manifest 與結論。
 
 ## 產出
 
@@ -76,7 +76,7 @@ developer_instructions = """
 
 ## finding ID
 
-Critical、結構違反、Warning 與 Info 的每一項 finding 以 `[F-<三位數>]` 開頭。編號規則、前輪報告讀取、逐 ID 閉合判定、沿用與接續編號，依 `~/.ai-agents/skills/codex-dispatch/references/collect.md`「執行端共用作業／Finding 編號與前輪對照」執行。本角色的等級以 Critical、結構違反、Warning、Info 表示，沿用前輪 finding 時保留原等級，等級變更時註明理由。有前輪報告時，報告在「總覽」之後加入 `## 前輪 finding 狀態`，每列為 `- [F-00X] 已閉合／未閉合／撤回 — 判定依據（引用目前檔案行號）`。
+Critical、結構違反、Warning 與 Info 的每一項 finding 以 `[F-<三位數>]` 開頭。編號規則、前輪報告讀取、逐 ID 閉合判定、沿用與接續編號，依 `~/.ai-agents/skills/dispatch-common/references/collect.md`「執行端共用作業／Finding 編號與前輪對照」執行。本角色的等級以 Critical、結構違反、Warning、Info 表示，沿用前輪 finding 時保留原等級，等級變更時註明理由。有前輪報告時，報告在「總覽」之後加入 `## 前輪 finding 狀態`，每列為 `- [F-00X] 已閉合／未閉合／撤回 — 判定依據（引用目前檔案行號）`。
 
 ## Finding manifest
 

@@ -118,7 +118,7 @@ project-kind: library
 - 列出缺少但不阻擋當前工作的鍵，標示「未設定」與所採的未設定處置，照常工作。
 - 完成不依賴缺少鍵的其他工作。
 
-主 Agent 依 `codex-dispatch` skill `references/start.md`「AI-PROFILE 前置檢查」在派工前補齊。
+主 Agent 依 `dispatch-common` skill `references/start.md`「AI-PROFILE 前置檢查」在派工前補齊。
 
 ## 本機排除
 

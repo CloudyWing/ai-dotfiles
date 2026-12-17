@@ -32,7 +32,7 @@
 
 ### 過度設計評估
 
-`rules/claude/40-workflow.md` 收斂判定順序 3 的邊界情境訊號成立時，協調者在派出下一輪修正或依順序 1 結束循環前執行本節，判斷繼續修正是否仍在縮小實際風險。邊界情境 finding 的三軸與判定順序見 `codex-dispatch` skill `references/collect.md`「邊界情境 finding 的判定」。
+`rules/claude/40-workflow.md` 收斂判定順序 3 的邊界情境訊號成立時，協調者在派出下一輪修正或依順序 1 結束循環前執行本節，判斷繼續修正是否仍在縮小實際風險。邊界情境 finding 的三軸與判定順序見 `dispatch-common` skill `references/collect.md`「邊界情境 finding 的判定」。
 
 1. 列出同一 `target-key` 至今全部的邊界情境 finding 與邊界候選，含已閉合者與舊循環世代的項目。finding ID 在各世代重複，候選 ID 在各輪重複，因此每個 `cycle_id`、`cycle_round` 與 ID 的組合一列，ID 欄寫成 `<cycle_id>/r<cycle_round>/<ID>`。
 2. 每列填寫 ID、`area-key`、三軸取值、歷次修正方式（列舉加項、縮小宣稱或其他）與建議處置。建議處置取「修正」「縮小宣稱並寫成已知限制」「記為殘餘風險」「不處理」之一，依 `collect.md` 該節的判定順序決定。
@@ -66,7 +66,7 @@
 
 世代上限的目的，是在修正持續引出新 finding 時，從整體判斷繼續審查是否仍在縮小實際風險，並讓使用者對同一 `target-key` 只決定一次。同一 `target-key` 的世代將達 `c3` 時，不論新循環來自「循環識別與重新起算」的範圍變動或 `Minor` 批次修正另發的審查，協調者在該節第 6 步的停止時點依序執行下列步驟。
 
-1. 建立評估表，列出同一 `target-key` 各世代的全部 finding 與候選，含已閉合者。每列一個 `cycle_id`、`cycle_round` 與 ID 的組合，ID 欄寫成 `<cycle_id>/r<cycle_round>/<ID>`，另填 `area-key`、嚴重度、狀態、引出來源與建議處置。狀態取「已閉合」「未閉合」「候選」「撤回」「已接受」之一，後兩者對應 finding manifest 的 `withdrawn` 與 `accepted`。引出來源寫該項由哪個世代的哪一次修正引出，與修正無關時寫「既有」。建議處置只對未閉合與候選填寫，取「修正」「縮小宣稱並寫成已知限制」「記為殘餘風險」「不處理」之一，已閉合、撤回與已接受者寫 `-`；邊界情境 finding 依 `codex-dispatch` skill `references/collect.md`「邊界情境 finding 的判定」的判定順序決定。
+1. 建立評估表，列出同一 `target-key` 各世代的全部 finding 與候選，含已閉合者。每列一個 `cycle_id`、`cycle_round` 與 ID 的組合，ID 欄寫成 `<cycle_id>/r<cycle_round>/<ID>`，另填 `area-key`、嚴重度、狀態、引出來源與建議處置。狀態取「已閉合」「未閉合」「候選」「撤回」「已接受」之一，後兩者對應 finding manifest 的 `withdrawn` 與 `accepted`。引出來源寫該項由哪個世代的哪一次修正引出，與修正無關時寫「既有」。建議處置只對未閉合與候選填寫，取「修正」「縮小宣稱並寫成已知限制」「記為殘餘風險」「不處理」之一，已閉合、撤回與已接受者寫 `-`；邊界情境 finding 依 `dispatch-common` skill `references/collect.md`「邊界情境 finding 的判定」的判定順序決定。
 2. 檢查目標條文與派遣檔 `## 驗收條件` 對開放集合的宣稱，依「過度設計評估」第 3 項處理。
 3. 向使用者呈現評估表、各世代的結束輪次與另起原因，請使用者一次決定下列三項。
    - 是否建立即將建立的世代（初次檢視為 `c3`）。決定不建立時：來源為 `Minor 批次修正` 者不做該次批次修正，剩餘 `Minor` 依「Minor 的批次修正與候選」記為候選；批次修正已動手，到核對實際 diff 才確認需另發審查時，先還原該次批次修正的改動再記為候選；來源為範圍變動者不追加 `循環重啟` 列，停止與該變動相依的工作，依使用者指定的方向處理（例如撤回該變動）。

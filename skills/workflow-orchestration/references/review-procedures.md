@@ -44,15 +44,15 @@
 - 讀取範圍：Reviewer Agent 只讀取派遣檔、指定目標，以及 `required_reads` 指定的 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告（若有），依 `## 驗收條件` 逐條回報驗收結果。
 - 審查 Workflow 實作時，主 Agent 在 `required_reads` 同時列出 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告三份檔案的絕對路徑，供 Reviewer 執行需求對照核對。採 `convergence.md`「世代上限的整體檢視」的「只審修正」時，依該節列出 `required_reads`，不列 `design.md` 與 Developer 結案報告。
 - 第二輪以後的審查：`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 對同一條線的第二輪以後審查，`required_reads` 另列同一角色前輪報告的絕對路徑，審查者依其 `F-<三位數>` finding ID 判定閉合狀態。
-- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.md`「啟動流程」。外部審查者的發動與回收依 `external-review.md`「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
+- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.md`「啟動流程」。外部審查者的發動與回收依 `external-review.md`「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中各執行者的回收依 `dispatch-common` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
 - 回收後：設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/requirement-summary.md` 原文裁決，裁決前依 `analyst.md` 的 context 完整性自我聲明確認依據來源。
 
 ## Claude 審查者的發動
 
 內部審查由選派入口選出 Claude 執行者，依下列步驟發動。派遣檔、角色規則檔與回收步驟與外部審查者相同。執行紀錄由 `scripts/Write-ClaudeRunRecord.ps1` 寫入 `<report_line_root>\runs\`，與外部入口寫出的 `*.record.json` 同一位置，`scripts/Get-LineCost.ps1` 讀得到這一輪。
 
-1. 撰寫派遣檔。依 `codex-dispatch` skill `references/run.md`「發動」第 1 步撰寫，`Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位，`profile` 填登錄表中受理 `review` 且有 `profile` 欄位的執行者的檔位（選派入口 `-Describe` 可查），Claude 審查者不讀這一欄。
-2. 開始：執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action Start -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本驗證派遣檔與執行者、建立輸出目錄、保存派生前的來源狀態（記錄 `HEAD`、目標相對於 `HEAD` 的差異雜湊與未追蹤檔案的內容雜湊），並寫出尚未結束的執行紀錄，紀錄同時記下 Start 當時的派遣檔雜湊、`targets` 與 `report_check` 作為 End 的比對基準；stdout 的 JSON 給出 `output_dir` 與 `report_path`。`review` 另在輸出目錄寫出工作樹盤點檔，stdout 以 `worktree_inventory_path` 給出路徑，內容與外部入口產生的相同（見 `codex-dispatch` skill `references/run.md`「沙盒內的 git」）。盤點失敗時 Start 仍成功，stdout 改給 `worktree_inventory_error`，第 3 步的 prompt 不列 `工作樹盤點檔:` 行。快照只涵蓋 `targets`：審查者寫入 `targets` 以外的檔案，或寫入 `report_line_root` 之內的其他檔案時，這項比對偵測不到，Claude 審查者沒有沙盒限制寫入範圍。腳本失敗時排除原因後重新執行，取得成功結果之前不派生審查者。同一派遣與執行者已有尚未結束的紀錄時，先對該次執行第 4 步，再重新開始。
+1. 撰寫派遣檔。依 `dispatch-common` skill `references/run.md`「派遣檔」撰寫，`Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位，`profile` 填登錄表中受理 `review` 且有 `profile` 欄位的執行者的檔位（選派入口 `-Describe` 可查），Claude 審查者不讀這一欄。
+2. 開始：執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action Start -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本驗證派遣檔與執行者、建立輸出目錄、保存派生前的來源狀態（記錄 `HEAD`、目標相對於 `HEAD` 的差異雜湊與未追蹤檔案的內容雜湊），並寫出尚未結束的執行紀錄，紀錄同時記下 Start 當時的派遣檔雜湊、`targets` 與 `report_check` 作為 End 的比對基準；stdout 的 JSON 給出 `output_dir` 與 `report_path`。`review` 另在輸出目錄寫出工作樹盤點檔，stdout 以 `worktree_inventory_path` 給出路徑，內容與外部入口產生的相同（見 `dispatch-common` skill `references/run.md`「工作樹盤點檔」）。盤點失敗時 Start 仍成功，stdout 改給 `worktree_inventory_error`，第 3 步的 prompt 不列 `工作樹盤點檔:` 行。快照只涵蓋 `targets`：審查者寫入 `targets` 以外的檔案，或寫入 `report_line_root` 之內的其他檔案時，這項比對偵測不到，Claude 審查者沒有沙盒限制寫入範圍。腳本失敗時排除原因後重新執行，取得成功結果之前不派生審查者。同一派遣與執行者已有尚未結束的紀錄時，先對該次執行第 4 步，再重新開始。
 3. 以 Agent 工具派生冷啟動 subagent，`subagent_type` 為 `general-purpose`，`model` 取自選派入口輸出的 `executor.model`。prompt 與入口產生的格式相同，內容如下。
 
    ```text
@@ -69,12 +69,12 @@
    請依角色規則檔 `<role_file>` 定義的審查角色，先完整讀取該檔，再讀取派遣檔 `<派遣檔絕對路徑>` 依其內容執行。
    ```
 
-4. 結束：subagent 回報後執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action End -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本以 Start 記下的基準（不是目前的派遣檔內容）取得派生後的來源狀態，比對派生前的狀態得出 `source_changed`（`targets` 被刪除也算已變），核對派遣檔雜湊是否仍與 Start 相同，並對報告執行 `Test-CodexReviewReport.ps1` 同一套檢查得出 `review_report_check`，補完執行紀錄。回收依 `run.md`「回收」，入口結果 JSON 的 `final.source_changed` 與 `final.review_report_check` 改取自 End 輸出的同名欄位。`result` 為 `failed` 時不收下，`failure_reason` 為 `source-changed`、`dispatch-changed`、`report-missing` 或 `review-report-invalid`，排除原因後重新發動。`source_changed` 為 `false` 只表示 `targets` 的內容與 `HEAD` 沒有變動，不表示審查者沒有寫入其他位置。紀錄沒有 token 用量，`Get-LineCost.ps1` 在該列標示 `platform` 為 `claude`，不計入 token 合計並於 `warnings` 列出。
+4. 結束：subagent 回報後執行 `pwsh -NoProfile -File scripts/Write-ClaudeRunRecord.ps1 -Action End -DispatchFile <派遣檔> -ExecutorId <執行者 id>`。腳本以 Start 記下的基準（不是目前的派遣檔內容）取得派生後的來源狀態，比對派生前的狀態得出 `source_changed`（`targets` 被刪除也算已變），核對派遣檔雜湊是否仍與 Start 相同，並對報告執行 `Test-CodexReviewReport.ps1` 同一套檢查得出 `review_report_check`，補完執行紀錄。回收依 `dispatch-common` skill `references/run.md`「回收」，其中的 `source_changed` 與 `review_report_check` 取自 End 輸出的同名欄位。`result` 為 `failed` 時不收下，`failure_reason` 為 `source-changed`、`dispatch-changed`、`report-missing` 或 `review-report-invalid`，排除原因後重新發動。`source_changed` 為 `false` 只表示 `targets` 的內容與 `HEAD` 沒有變動，不表示審查者沒有寫入其他位置。紀錄沒有 token 用量，`Get-LineCost.ps1` 在該列標示 `platform` 為 `claude`，不計入 token 合計並於 `warnings` 列出。
 5. 收下後同樣把報告複製為同線 `<report_name>`，並把 `## 例外回報` 節的條目併入同線 `exceptions.md`。
 
 ## 審查者未完成的計次與換人
 
-計次的判定與各層換人見 `rules/claude/30-dispatch.md`「審查者的未完成」，各回收項目是否計次見 `codex-dispatch` skill `references/run.md`「回收」表的「計入審查者未完成」欄。操作依下列步驟。
+計次的判定與各層換人見 `rules/claude/30-dispatch.md`「審查者的未完成」，各回收項目是否計次見 `dispatch-common` skill `references/run.md`「回收」表的「計入審查者未完成」欄。操作依下列步驟。
 
 1. 計次：`pwsh -NoProfile -File scripts/Update-ExecutorIncomplete.ps1 -Action Add -WorkRoot <work-root> -LineSlug <lineSlug> -Task <任務識別> -ExecutorId <審查者 id> -Reason <acceptance-failed|collect-returned> -Evidence <證據位置>`。任務識別為內部深審 `review-<cycle_id>-deep`、內部輕審 `review-<cycle_id>-light`、外部審查 `review-<cycle_id>`（外部循環的 `cycle_id` 已含 `-ext`）。深審與輕審分開計，使深審的未完成不消耗輕審後備 `opus` 的次數。
 2. 取值：以 `-Action Show` 取得 `incomplete_argument`；`pass_incomplete` 為 `false` 時重新選派不帶 `-Incomplete`。
@@ -110,7 +110,7 @@ Reviewer 派遣檔依下列規格標示審查循環，循環術語見 `convergen
 - `修正`：本輪修正該 ID。
 - `延後`：本輪不修，協調者在同線 `cost-ledger.md` 追加 `候選` 列。只有 `Minor` 可延後。
 - `接受`：取得條件同 `reviewer.md`「已接受殘餘風險」，必須附 Analyst 或使用者的裁決位置。`Critical` 與 `Major` 的處置只可為 `修正` 或 `接受`。
-- 邊界情境 finding（判定見 `codex-dispatch` skill `references/collect.md`「邊界情境 finding 的判定」）：依該節第 2 項列入的 finding，`修正` 的做法是縮小條文宣稱的範圍，並把未涵蓋的情境寫成已知限制，由協調者決定，列入結案報告「已自行處理」。依該節第 1 項列入的照一般修正。邊界情境的 `Critical` 或 `Major` 處置為 `接受` 時，裁決須來自使用者。
+- 邊界情境 finding（判定見 `dispatch-common` skill `references/collect.md`「邊界情境 finding 的判定」）：依該節第 2 項列入的 finding，`修正` 的做法是縮小條文宣稱的範圍，並把未涵蓋的情境寫成已知限制，由協調者決定，列入結案報告「已自行處理」。依該節第 1 項列入的照一般修正。邊界情境的 `Critical` 或 `Major` 處置為 `接受` 時，裁決須來自使用者。
 
 執行端不改變處置欄的值，並在回報（Workflow 為 `implement-closure-report.md`，單一工作為 `Support Engineer` 的回報）加入下列結果表。「結果」欄限 `已修正`、`依派生處置未動`、`依裁決未動`、`受阻`；`受阻` 在證據欄寫原因。
 

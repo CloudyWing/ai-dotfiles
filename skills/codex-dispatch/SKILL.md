@@ -1,6 +1,6 @@
 ---
 name: codex-dispatch
-description: 'Codex 派工機制：依派工類型建立派遣檔、以 Invoke-CodexRun.ps1 啟動 codex exec、等待並回收結果。當需要發動 codex、撰寫派遣檔或執行派遣回收判定時使用。'
+description: 'Codex 派工機制：以 Invoke-CodexRun.ps1 啟動 codex exec 的發動命令、Codex 入口的任務差異、結果與結束碼、等待、帳號、檔位與額度、重跑。Use when 選派入口選出 executor.entry 為 scripts/Invoke-CodexRun.ps1 的執行者時；派遣檔與回收見 dispatch-common。'
 audience: agent
 dispatch: inline
 policy.allow_implicit_invocation: true
@@ -8,7 +8,7 @@ policy.allow_implicit_invocation: true
 
 # Codex 派工機制
 
-本 Skill 負責 Codex 派工的執行機制，只處理已由執行者登錄表選定的 Codex 執行者（測試、審查、事實校閱、影像產生）。是否派工由 `rules/claude/` 的路由與派工規則判定，執行者判定見 `executor-selection` skill；本 Skill 只處理指令、落點、等待與回收。
+本 Skill 負責 Codex 派工的執行機制，只處理已由執行者登錄表選定的 Codex 執行者（測試、審查、事實校閱、影像產生）。是否派工由 `rules/claude/` 的路由與派工規則判定，執行者判定見 `executor-selection` skill；本 Skill 只處理發動指令、等待與 Codex 入口的結果；派遣檔、執行紀錄的狀態與回收見 `dispatch-common` skill。
 
 ## 階段路由
 
@@ -16,8 +16,6 @@ policy.allow_implicit_invocation: true
 
 | 階段 | 讀取 | 涵蓋 |
 | --- | --- | --- |
-| 派遣檔、發動、等待、結果與結束碼、帳號、成本列、重跑 | `references/run.md` | 審查、事實校閱、影像產生與測試取證 |
-| 回收判定、執行端共用作業、派工後的殘餘工作 | `references/collect.md` | 回收三態、覆寫前備份、共同基準與主張反證比對、Finding 編號與前輪對照、覆核取證助手 |
-| 派工前的 AI-PROFILE 前置檢查、檔位用途、額度快照 | `references/start.md` | 鍵的補齊與停止條件、三個語意檔位、`Get-CodexQuota.ps1` 輸出 |
-
-執行端角色依角色規則檔引用的節名讀取該節。`references/collect.md` 是所有外部執行者派工共用的回收依據，經 `scripts/Invoke-AgyRun.ps1` 發動者的發動與結果見 `agy-dispatch` skill。
+| 發動、Codex 入口的任務差異、結果與結束碼、等待、沙盒內的 git、帳號、成本列、重跑 | `references/run.md` | 審查、事實校閱、影像產生與測試取證 |
+| 檔位用途、額度快照 | `references/start.md` | 三個語意檔位、`Get-CodexQuota.ps1` 輸出 |
+| 派遣檔、執行紀錄的狀態、回收、回收三態、AI-PROFILE 前置檢查 | `dispatch-common` skill | 各執行者共用 |

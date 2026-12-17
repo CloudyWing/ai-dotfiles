@@ -6,11 +6,11 @@
 欄位規則：
 - schema 固定 ai-agents.codex-run-order.v1。
 - line_slug、dispatch_slug 為小寫英數與連字號。
-- task_type 取 review、factcheck、generate 或 test，各類型的 role_file、report_name 與入口差異見 skills\codex-dispatch\references\run.md「依 task_type 的差異」。經 scripts\Invoke-AgyRun.ps1 發動時另受理 design（帶 uiux 標籤的 Demo 起草），各類型的入口差異（含 test 的工作區 MCP 設定與桌面截圖收集）見 skills\agy-dispatch\references\run.md「依 task_type 的差異」。design 的 ## 任務 開頭固定行依 skills\workflow-orchestration\SKILL.md「需求確認後的分派」第 4 點。
+- task_type 取 review、factcheck、generate 或 test，各類型的 role_file 與 report_name 見 skills\dispatch-common\references\run.md「依 task_type 的差異」，經 scripts\Invoke-CodexRun.ps1 發動時的入口差異見 skills\codex-dispatch\references\run.md。經 scripts\Invoke-AgyRun.ps1 發動時另受理 design（帶 uiux 標籤的 Demo 起草），各類型的入口差異（含 test 的工作區 MCP 設定與桌面截圖收集）見 skills\agy-dispatch\references\run.md「依 task_type 的差異」。design 的 ## 任務 開頭固定行依 skills\workflow-orchestration\SKILL.md「需求確認後的分派」第 4 點。
 - profile 取 executor-selection skill「承接者用語與入口對照」的入口對照表指定的欄位（executor.profile 或 executor.id）；改由 Claude 審查者承接時沿用原值，Claude 審查者不讀這一欄。
 - role_file、execution_root、report_line_root、targets、required_reads 一律為絕對路徑；targets 的目錄以結尾反斜線標示，required_reads 可為空陣列。
 - report_name 只含檔名。報告落在 <report_line_root>\runs\<dispatch_slug>-<runId>\<report_name>。
-- test_context_file 只在 task_type 為 test 時選填，值為 <work-root>\.local\ai-sessions\test-context\test-context.md 的絕對路徑（檔案必須存在）；test 的 profile 依同一入口對照表取自選派入口選出的外部測試取證執行者，role_file 填派遣檔本身，受測對象與登入方式寫在「## 任務」，見 skills\codex-dispatch\references\run.md「測試取證（test）」。
+- test_context_file 只在 task_type 為 test 時選填，值為 <work-root>\.local\ai-sessions\test-context\test-context.md 的絕對路徑（檔案必須存在）；test 的 profile 依同一入口對照表取自選派入口選出的外部測試取證執行者，role_file 填派遣檔本身，受測對象與登入方式寫在「## 任務」，見 skills\dispatch-common\references\run.md「測試取證（test）」。
 - cycle 選填，含 id、round（正整數）、role，寫入成本帳的 cycle 欄位；省略時三欄寫「-」。
 - 不得出現其他鍵，也不得列出 .env、.env.*、*.pem、*.key、secrets.* 等機密樣式檔。
 -->

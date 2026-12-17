@@ -91,7 +91,7 @@ Design 驗收通過後，主 Agent 依 `workflow-orchestration` skill「自動�
 
 1. 沒有未閉合的 `Critical` 或 `Major`（含前輪遺留與本輪新增）時結束循環並進入下一站。剩餘的 `Minor` 由一次批次修正處理或記為候選，不為 `Minor` 單獨再開一輪複審。順序 3 的邊界情境訊號成立時，先依該項完成過度設計評估再結束循環。
 2. 任一前輪 `Critical` 或 `Major` 問題連續兩輪未閉合時停止，保留證據並提出替代方向。
-3. 同一 `area-key` 連續兩輪出現新的 `Major` 以上問題時停止，保留證據並提出替代方向。下列任一邊界情境訊號成立時，暫停與該區域相依的派遣，依 `workflow-orchestration` skill `references/convergence.md`「過度設計評估」處理後再決定續行或交使用者。邊界情境 finding 的定義見 `codex-dispatch` skill `references/collect.md`「邊界情境 finding 的判定」。兩項訊號以 `target-key` 計，另起循環時不歸零，目的是在邊界情境逐層被挖出時及早評估全貌，不等循環上限或使用者提出。
+3. 同一 `area-key` 連續兩輪出現新的 `Major` 以上問題時停止，保留證據並提出替代方向。下列任一邊界情境訊號成立時，暫停與該區域相依的派遣，依 `workflow-orchestration` skill `references/convergence.md`「過度設計評估」處理後再決定續行或交使用者。邊界情境 finding 的定義見 `dispatch-common` skill `references/collect.md`「邊界情境 finding 的判定」。兩項訊號以 `target-key` 計，另起循環時不歸零，目的是在邊界情境逐層被挖出時及早評估全貌，不等循環上限或使用者提出。
    - 同一 `area-key` 連續兩輪出現新的邊界情境 finding 或邊界候選，不分嚴重度。
    - 某個 finding 的修正方式是在列舉中加項，之後又被指出同一份列舉漏項，不要求連續兩輪。
 4. 存在未閉合的 `Critical` 或 `Major`，這些問題均屬純技術可解，且未命中前兩項停止訊號時自動續行下一輪。新出現的 `Major` 在尚未形成兩輪同區域或同問題停止訊號前，依純技術路徑續行修正。

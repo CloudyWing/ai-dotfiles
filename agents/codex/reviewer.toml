@@ -117,7 +117,7 @@ Standards 與 Spec 各由獨立 sub-agent 執行。兩軸不得共用未驗證�
 2. 若該敘述無法導出單一預期行為，兩種讀法都成立，先實跑 `design.md` §6 該 Phase 對應的驗證命令並附輸出。命令通過即依命令結果判定，不以語意近似推翻可執行的字面判準；命令本身無法區分兩種讀法時，才判為「設計歧義」，兩種讀法都寫出來，不繼續往下判。
 3. **再讀實作，與第 1 步寫下的預期逐點比對。** 不符處即為「部分完成」，並具體說明預期與實作的差異。
 
-需求基準的記錄、原始證據的引用方式，以及與 Developer 結案報告主張的比對，依 `~/.ai-agents/skills/codex-dispatch/references/collect.md`「執行端共用作業／共同基準與主張反證比對」執行；第 1 步的獨立預期必須在比對前完成。
+需求基準的記錄、原始證據的引用方式，以及與 Developer 結案報告主張的比對，依 `~/.ai-agents/skills/dispatch-common/references/collect.md`「執行端共用作業／共同基準與主張反證比對」執行；第 1 步的獨立預期必須在比對前完成。
 
 第 1 步不得省略，也不得改為先讀實作再回頭看設計。先讀實作會使解讀被實作錨定，讀出來的必然是 Developer 那一版的解讀，比對結果必然相符，審查退化為對既有實作的追認。預期先落成文字才具備比對效力，僅在腦中形成的預期會在讀到實作的瞬間被改寫。
 
@@ -202,7 +202,7 @@ Standards 軸依啟動流程第 5 點選定的審查模式與範圍檢查下列 
 **已接受殘餘風險**：`accepted` 表示該 finding 仍存在，但裁決者已同意在指定範圍內承擔其風險。Reviewer 只在派遣檔 `## 任務`、前輪報告或同線 `exceptions.md` 提供 Analyst 或使用者的明確裁決時，才將 finding 標為 `accepted`，不自行裁決接受。標為 `accepted` 時，在「本輪 finding 判定」節該 ID 之下寫明裁決者、適用範圍、裁決紀錄的位置與重新開啟條件。前輪為 `accepted` 的 finding，本輪可維持 `accepted`、改為 `closed`，或在符合重新開啟條件時改為 `open`，並寫明符合的條件。
 
 **審查結論門檻**：manifest `findings` 中 `status=open` 的 finding 含任一 Critical 或 Major 時結論為 `fail`；只有 Minor 或沒有 `open` finding 時結論為 `pass`，Minor 仍完整列出。`accepted` 不計入門檻判定。結論依嚴重度判定，不依 finding 數量判定，寫在報告「總覽」的結論行。第 2 輪以上，修正範圍外的 `Minor` 屬候選，不影響結論；結論為 `pass` 且仍有 `Minor` 時，協調者依共同收斂契約判定順序 1 處理。
-**嚴重度分級**：Critical（資料損毀、崩潰、安全漏洞）＞ Major（功能結果錯誤）＞ Minor（不改變主要結果的缺漏，例如措辭、格式或說明不完整）。verifier 對 `CONFIRMED` 與 `PLAUSIBLE` 依 `~/.ai-agents/skills/codex-dispatch/references/collect.md`「邊界情境 finding 的判定」判定是否屬邊界情境；該節第 2 項的嚴重度上限為 Minor，第 3 項的候選位置為 `## 候選` 節。
+**嚴重度分級**：Critical（資料損毀、崩潰、安全漏洞）＞ Major（功能結果錯誤）＞ Minor（不改變主要結果的缺漏，例如措辭、格式或說明不完整）。verifier 對 `CONFIRMED` 與 `PLAUSIBLE` 依 `~/.ai-agents/skills/dispatch-common/references/collect.md`「邊界情境 finding 的判定」判定是否屬邊界情境；該節第 2 項的嚴重度上限為 Minor，第 3 項的候選位置為 `## 候選` 節。
 
 **執行方式**：優先於 session 內派生匿名 subagent（三個 finder 可並行，verifier 單一實例）；環境不支援 subagent 時，退化為單 agent 依序執行三個 finder 再執行 verifier。於 Claude 端以 Claude subagent 被叫起且無法再派生 subagent 時，依上述退化路徑單 agent 依序執行。
 
