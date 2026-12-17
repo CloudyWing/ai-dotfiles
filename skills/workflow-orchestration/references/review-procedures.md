@@ -4,7 +4,7 @@
 
 ## 審查者判定的補充
 
-- `Frontend Reviewer` 與 `Contract Auditor` 的角色規則檔維持在 `agents/codex/`，由選派到的審查者依該檔執行，層級依 `rules/claude/40-workflow.md`「審查者判定」的表判定。
+- `Frontend Reviewer` 與 `Contract Auditor` 的角色規則檔在 `agents/shared/`，Codex 端叫出用的 toml 由其產生，由選派到的審查者依該檔執行，層級依 `rules/claude/40-workflow.md`「審查者判定」的表判定。
 - 外部審查者的檔位（`profile`）或 model 與 effort 取自登錄表中該執行者的節點，不依檔數或規則檔與否分層。此判定屬規則決定，不需使用者在當下 Session 指定。
 - 同一層級內，審查流程、派遣檔與報告檔名（派遣檔的 `report_name`）不因審查者而異；外部審查的 `report_name` 與循環依 `external-review.md`「外部審查的發動與回收」。報告 `## 總覽` 第一行寫明審查者。
 
@@ -44,7 +44,7 @@
 - 讀取範圍：Reviewer Agent 只讀取派遣檔、指定目標，以及 `required_reads` 指定的 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告（若有），依 `## 驗收條件` 逐條回報驗收結果。
 - 審查 Workflow 實作時，主 Agent 在 `required_reads` 同時列出 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告三份檔案的絕對路徑，供 Reviewer 執行需求對照核對。採 `convergence.md`「世代上限的整體檢視」的「只審修正」時，依該節列出 `required_reads`，不列 `design.md` 與 Developer 結案報告。
 - 第二輪以後的審查：`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 對同一條線的第二輪以後審查，`required_reads` 另列同一角色前輪報告的絕對路徑，審查者依其 `F-<三位數>` finding ID 判定閉合狀態。
-- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.toml`「啟動流程」。外部審查者的發動與回收依 `external-review.md`「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
+- 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.md`「啟動流程」。外部審查者的發動與回收依 `external-review.md`「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中經 `agy-dispatch` skill 發動者的回收同 `codex-dispatch` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
 - 回收後：設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/requirement-summary.md` 原文裁決，裁決前依 `analyst.md` 的 context 完整性自我聲明確認依據來源。
 
 ## Claude 審查者的發動
@@ -109,7 +109,7 @@ Reviewer 派遣檔依下列規格標示審查循環，循環術語見 `convergen
 
 - `修正`：本輪修正該 ID。
 - `延後`：本輪不修，協調者在同線 `cost-ledger.md` 追加 `候選` 列。只有 `Minor` 可延後。
-- `接受`：取得條件同 `reviewer.toml`「已接受殘餘風險」，必須附 Analyst 或使用者的裁決位置。`Critical` 與 `Major` 的處置只可為 `修正` 或 `接受`。
+- `接受`：取得條件同 `reviewer.md`「已接受殘餘風險」，必須附 Analyst 或使用者的裁決位置。`Critical` 與 `Major` 的處置只可為 `修正` 或 `接受`。
 - 邊界情境 finding（判定見 `codex-dispatch` skill `references/collect.md`「邊界情境 finding 的判定」）：依該節第 2 項列入的 finding，`修正` 的做法是縮小條文宣稱的範圍，並把未涵蓋的情境寫成已知限制，由協調者決定，列入結案報告「已自行處理」。依該節第 1 項列入的照一般修正。邊界情境的 `Critical` 或 `Major` 處置為 `接受` 時，裁決須來自使用者。
 
 執行端不改變處置欄的值，並在回報（Workflow 為 `implement-closure-report.md`，單一工作為 `Support Engineer` 的回報）加入下列結果表。「結果」欄限 `已修正`、`依派生處置未動`、`依裁決未動`、`受阻`；`受阻` 在證據欄寫原因。
@@ -139,5 +139,5 @@ Reviewer 派遣檔依下列規格標示審查循環，循環術語見 `convergen
 有效深度為 `light` 的線發動審查時，派遣單依下列規格撰寫。
 
 - `required_reads` 列出同線 `requirement-summary.md`、實作驗收契約、派工回報與前輪報告（若有）的絕對路徑，不列 `design.md` 與 Developer 結案報告。實作驗收契約依執行者而定：Claude subagent 為派生 prompt 中的 `acceptanceCriteria`，主 Agent 將其原文另存為檔案後列入；主 Agent 自理為完成回覆中逐列標註〔需求 #n〕的驗收列，同樣另存為檔案後列入。
-- Spec 基準為需求摘要與實作驗收契約的驗收列。`agents/codex/reviewer.toml` 已規定未指定設計文件時依派遣檔 `## 任務` 與 `## 驗收條件` 執行。
+- Spec 基準為需求摘要與實作驗收契約的驗收列。`agents/shared/reviewer.md` 已規定未指定設計文件時依派遣檔 `## 任務` 與 `## 驗收條件` 執行。
 - 回收後的設計歧義由同線 `Analyst` 依需求摘要原文與實作驗收契約的驗收列裁決。

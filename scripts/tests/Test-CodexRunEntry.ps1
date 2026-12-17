@@ -1234,8 +1234,8 @@ try {
     Test-Case 'E2E-ROLES Frontend Reviewer 與 Contract Auditor 以同一入口發動：報告依 report_name 落在輸出目錄且通過 manifest 檢查，prompt 指向各自的角色規則檔' {
         foreach ($role in @(@('frontend-reviewer', 'frontend-reviewer-report.md'), @('contract-auditor', 'contract-auditor-report.md'))) {
             $envRole = New-EntryEnvironment -Name ('role-' + $role[0])
-            $roleFile = Join-Path $envRole.Exec ($role[0] + '.toml')
-            Copy-Item -LiteralPath (Join-Path $repoRoot ('agents\codex\' + $role[0] + '.toml')) -Destination $roleFile
+            $roleFile = Join-Path $envRole.Exec ($role[0] + '.md')
+            Copy-Item -LiteralPath (Join-Path $repoRoot ('agents\shared\' + $role[0] + '.md')) -Destination $roleFile
             Set-Scenario -Environment $envRole -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = '審查完成'; report = (New-ReviewReportText) }
             $orderRole = New-OrderFile -Environment $envRole -Slug ($role[0] + '-p1') -Override @{ role_file = $roleFile; report_name = $role[1] }
             $runRole = Invoke-Entry -Environment $envRole -OrderPath $orderRole

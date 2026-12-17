@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $docsDir = Join-Path $repoRoot "docs"
 $claudeAgentsDir = Join-Path $repoRoot "agents\claude"
+$sharedAgentsDir = Join-Path $repoRoot "agents\shared"
 $codexAgentsDir = Join-Path $repoRoot "agents\codex"
 $skillsDir = Join-Path $repoRoot "skills"
 $personaAgents = @("Analyst", "Editor", "Maintainer")
@@ -61,57 +62,6 @@ function Get-FrontMatterValue {
 
     if ($frontMatterClosed) {
         return $value
-    }
-
-    return $null
-}
-
-function Get-TomlValue {
-    [CmdletBinding()]
-    param (
-        [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
-        [AllowEmptyString()]
-        [string[]]$Content,
-
-        [Parameter(Mandatory)]
-        [string]$Key
-    )
-
-    $escapedKey = [regex]::Escape($Key)
-    $pattern = "^\s*${escapedKey}\s*=\s*`"?(.+?)`"?\s*$"
-    foreach ($line in $Content) {
-        if ($line -match $pattern) {
-            return $matches[1].Trim('"')
-        }
-    }
-
-    return $null
-}
-
-function Get-TomlMetaValue {
-    [CmdletBinding()]
-    param (
-        [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
-        [AllowEmptyString()]
-        [string[]]$Content,
-
-        [Parameter(Mandatory)]
-        [string]$Key
-    )
-
-    $escapedKey = [regex]::Escape($Key)
-    $pattern = "^\s*#\s*doc-meta:\s*${escapedKey}\s*=\s*`"?(.+?)`"?\s*$"
-    foreach ($line in $Content) {
-        # 多行字串開始後即停止掃描，避免 developer_instructions 內的範例文字被當成中繼資料。
-        if (($line -match '^\s*[A-Za-z0-9_-]+\s*=\s*"""') -and ($line -notmatch '""".*"""')) {
-            break
-        }
-
-        if ($line -match $pattern) {
-            return $matches[1].Trim('"')
-        }
     }
 
     return $null
@@ -495,18 +445,23 @@ try {
             }
     )
 
-    $codexRows = @(
-        Get-ChildItem -LiteralPath $codexAgentsDir -File -Filter "*.toml" |
+    # agents\codex\*.toml 是由 agents\shared\*.md 產生的檔案，這裡只檢查產生結果的格式，列由來源 .md 產生。
+    foreach ($tomlFile in @(Get-ChildItem -LiteralPath $codexAgentsDir -File -Filter "*.toml" | Sort-Object { Get-OrdinalSortKey -Value $_.Name })) {
+        $tomlContent = Get-Content -LiteralPath $tomlFile.FullName -Encoding UTF8
+        Assert-CodexTomlTopLevelKey -Content $tomlContent -Path $tomlFile.FullName
+        Assert-CodexTomlEscapeSequence -Content $tomlContent -Path $tomlFile.FullName
+    }
+
+    $sharedRows = @(
+        Get-ChildItem -LiteralPath $sharedAgentsDir -File -Filter "*.md" |
             Sort-Object { Get-OrdinalSortKey -Value $_.Name } |
             ForEach-Object {
                 $content = Get-Content -LiteralPath $_.FullName -Encoding UTF8
-                Assert-CodexTomlTopLevelKey -Content $content -Path $_.FullName
-                Assert-CodexTomlEscapeSequence -Content $content -Path $_.FullName
-                $name = Get-TomlValue -Content $content -Key "name"
-                $description = Get-TomlValue -Content $content -Key "description"
-                $audience = Assert-AgentAudience -Value (Get-TomlMetaValue -Content $content -Key "audience") -Path $_.FullName
+                $name = Get-FrontMatterValue -Content $content -Key "name"
+                $description = Get-FrontMatterValue -Content $content -Key "description"
+                $audience = Assert-AgentAudience -Value (Get-FrontMatterValue -Content $content -Key "audience") -Path $_.FullName
                 $agentType = Get-AgentType -Name $name
-                "| ``$name`` | $agentType / Codex | $audience | $description |"
+                "| ``$name`` | $agentType / 跨平台 | $audience | $description |"
             }
     )
 
@@ -515,7 +470,7 @@ try {
         "",
         "| Agent | 類型 / 平台 | 讀者 | 用途 |",
         "| --- | --- | --- | --- |"
-    ) + $claudeRows + $codexRows)
+    ) + $claudeRows + $sharedRows)
 
     # 3. 產生 docs/skills.md，依觸發方式分組。
     $userInvokedSkills = @($skillMetadata | Where-Object { $_.DisableModelInvocation })

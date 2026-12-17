@@ -24,7 +24,7 @@
   "dispatch_slug": "<dispatch-slug>",
   "task_type": "review",
   "profile": "review",
-  "role_file": "C:\\Users\\<user>\\.ai-agents\\agents\\codex\\reviewer.toml",
+  "role_file": "C:\\Users\\<user>\\.ai-agents\\agents\\shared\\reviewer.md",
   "execution_root": "C:\\Users\\<user>\\.ai-agents.wt\\<line-slug>",
   "report_line_root": "C:\\Users\\<user>\\.ai-agents.wt\\<line-slug>\\.local\\ai-sessions\\report\\<line-slug>",
   "report_name": "review-report.md",

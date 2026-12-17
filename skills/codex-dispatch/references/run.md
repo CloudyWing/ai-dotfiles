@@ -34,7 +34,7 @@
 
 | `task_type` | `role_file` | `report_name` | 入口的差異 |
 | --- | --- | --- | --- |
-| `review` | `~\.ai-agents\agents\codex\reviewer.toml`、`frontend-reviewer.toml` 或 `contract-auditor.toml` | 依角色為 `review-report.md`、`frontend-reviewer-report.md` 或 `contract-auditor-report.md`；外部審查為角色報告名加 `-external`（例如 `review-report-external.md`），見 `workflow-orchestration` skill `references/external-review.md`「外部審查的發動與回收」 | 成功後檢查報告的 Finding manifest，結果在 `final.review_report_check`；prompt 以「審查者:」行標明實際執行者 |
+| `review` | `~\.ai-agents\agents\shared\reviewer.md`、`frontend-reviewer.md` 或 `contract-auditor.md` | 依角色為 `review-report.md`、`frontend-reviewer-report.md` 或 `contract-auditor-report.md`；外部審查為角色報告名加 `-external`（例如 `review-report-external.md`），見 `workflow-orchestration` skill `references/external-review.md`「外部審查的發動與回收」 | 成功後檢查報告的 Finding manifest，結果在 `final.review_report_check`；prompt 以「審查者:」行標明實際執行者 |
 | `factcheck` | `~\.ai-agents\skills\fact-check-note\SKILL.md` | `fact-check-report.md` | 在 `exec` 前加 `--search`；不做 manifest 檢查，`final.review_report_check` 為 `null` |
 | `generate` | 派遣檔本身（影像產生沒有專屬角色規則檔，任務、驗收條件與輸出規則全寫在派遣檔） | 自訂，例如 `generate-report.md` | 選定帳號的 `<CODEX_HOME>\generated_images` 列為可讀（不存在時入口先建立）。影像先產在該處，`## 任務` 要求 Codex 複製到輸出目錄，並在報告逐一列出影像檔名；不做 manifest 檢查 |
 | `test` | 派遣檔本身（測試取證沒有專屬角色規則檔，任務、受測對象、驗收條件與回報欄位全寫在派遣檔） | 自訂，例如 `test-report.md` | 只接受檔位 `test`；命令沙盒維持唯讀，操作與取證只經檔位設定檔掛上的 MCP 工具；見「測試取證（test）」 |
@@ -163,7 +163,7 @@ execution root 的 git 資料常位於 execution root 之外：連結 worktree �
 
 execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以外的已追蹤內容與歷史，機密樣式的拒絕規則不涵蓋 git 物件。
 
-審查（`review`）需要的工作樹狀態由入口在沙盒外產生。入口於啟動 Codex 前寫出輸出目錄內的 `worktree-inventory.md`，prompt 以 `工作樹盤點檔:` 行指出路徑。盤點檔記錄 HEAD，並分節列出相對 HEAD 的變更、已暫存、未追蹤、repository 外的目標與差異內容，差異內容排除機密樣式檔。執行紀錄的 `worktree_inventory` 記錄盤點檔的 `sha256`、執行結束時的 `sha256_end` 與 `error`。盤點的 git 命令失敗時（例如目標位於 submodule 內），入口在 stderr 印出警告，`error` 記錄錯誤訊息，`path` 與各雜湊為 `null`，prompt 不帶 `工作樹盤點檔:` 行，Codex 照常啟動，審查者改走沒有盤點檔時的替代路徑。改派 Claude 審查者時，盤點檔由 `scripts/Write-ClaudeRunRecord.ps1 -Action Start` 以同一個函式產生。Reviewer 的盤點步驟見 `agents/codex/reviewer.toml`「啟動流程」第 5 點。
+審查（`review`）需要的工作樹狀態由入口在沙盒外產生。入口於啟動 Codex 前寫出輸出目錄內的 `worktree-inventory.md`，prompt 以 `工作樹盤點檔:` 行指出路徑。盤點檔記錄 HEAD，並分節列出相對 HEAD 的變更、已暫存、未追蹤、repository 外的目標與差異內容，差異內容排除機密樣式檔。執行紀錄的 `worktree_inventory` 記錄盤點檔的 `sha256`、執行結束時的 `sha256_end` 與 `error`。盤點的 git 命令失敗時（例如目標位於 submodule 內），入口在 stderr 印出警告，`error` 記錄錯誤訊息，`path` 與各雜湊為 `null`，prompt 不帶 `工作樹盤點檔:` 行，Codex 照常啟動，審查者改走沒有盤點檔時的替代路徑。改派 Claude 審查者時，盤點檔由 `scripts/Write-ClaudeRunRecord.ps1 -Action Start` 以同一個函式產生。Reviewer 的盤點步驟見 `agents/shared/reviewer.md`「啟動流程」第 5 點。
 
 沙盒內的 git 可能於 stderr 印出無法存取使用者層級 git 設定的 warning，結束碼為 0 時不算失敗，以結束碼判定成敗。
 

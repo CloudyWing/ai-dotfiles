@@ -116,7 +116,7 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
    - `entry` 為 `scripts/Invoke-AgyRun.ps1` 的執行者：依 `agy-dispatch` skill `references/run.md` 以該入口發動，派遣檔的 `profile` 填 `executor.id`。結果的結束碼為 4 時依 `fallback.selection` 改派另一位外部審查者，沿用同一份派遣檔並把 `profile` 改為新執行者對應的值，不等待被拒絕的執行者恢復；`fallback.selection` 為 `omitted` 時略過外部審查，依「外部審查條件」註明。
    - `entry` 為 `scripts/Invoke-CodexRun.ps1` 的執行者：依 `codex-dispatch` skill `references/run.md` 以該入口發動。結果的結束碼為 4 時處置同上一項。
    - Claude 執行者：依 `references/review-procedures.md`「Claude 審查者的發動」以 Agent 工具派生冷啟動 subagent。
-3. 回收依 `codex-dispatch` skill `references/run.md`「回收」，各執行者相同；經 `scripts/Invoke-AgyRun.ps1` 發動者的結果欄位對應見 `agy-dispatch` skill `references/run.md`「回收」。審查輪次與範圍依 `reviewer.toml`「審查輪次與範圍」。審查者未完成時依 `references/review-procedures.md`「審查者未完成的計次與換人」。
+3. 回收依 `codex-dispatch` skill `references/run.md`「回收」，各執行者相同；經 `scripts/Invoke-AgyRun.ps1` 發動者的結果欄位對應見 `agy-dispatch` skill `references/run.md`「回收」。審查輪次與範圍依 `reviewer.md`「審查輪次與範圍」。審查者未完成時依 `references/review-procedures.md`「審查者未完成的計次與換人」。
 4. 同線同時只發一位審查者，由主 Agent 自律。
 
 ## Claude 實作路徑
@@ -171,4 +171,4 @@ Workflow 的驗證職責按深度分四層，各層不重複執行他層的驗�
 - 瀏覽器與桌面臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具操作（順序見 `candidates`），沒有可用的外部執行者時由選派入口選出的 Claude 執行者以 Claude 端登記的 MCP 工具承接。
 - 建置、可重跑測試專案與 API 取證依派工判準選派，由選派入口選出的 Claude 執行者在沙盒外執行。
 - 受測程式由主 Agent 以背景進程啟動，驗證結束後依 `instructions.md` §1.4「背景進程清理」關閉。
-- Reviewer 的正常路徑是讀取 Developer 結案報告附帶的原始輸出並做靜態核對；重跑唯讀命令的條件見 `agents/codex/reviewer.toml`「動態證據複核」。
+- Reviewer 的正常路徑是讀取 Developer 結案報告附帶的原始輸出並做靜態核對；重跑唯讀命令的條件見 `agents/shared/reviewer.md`「動態證據複核」。

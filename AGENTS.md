@@ -22,13 +22,14 @@
 
 ## 4. Codex Agent 定義格式
 
-- `agents/codex/*.toml` 的頂層 bare key 只允許 `name`、`description`、`developer_instructions` 三個。Codex 讀到其他頂層鍵時會丟棄整份 agent 定義，只在 stderr 印一行警告。修改 `agents/codex/*.toml` 前先讀 `.claude/skills/repo-rule-change/SKILL.md`（其餘格式限制與 pre-commit 檢查）。
+- `agents/codex/*.toml` 是由 `agents/shared/*.md` 產生的檔案，請勿手動編輯；要改審查角色就改 `agents/shared/` 下的 `.md`。產生的 toml 頂層 bare key 只有 `name`、`description`、`developer_instructions` 三個，Codex 讀到其他頂層鍵時會丟棄整份 agent 定義，只在 stderr 印一行警告。修改 `agents/shared/*.md` 前先讀 `.claude/skills/repo-rule-change/SKILL.md`（來源 frontmatter 規則與 pre-commit 檢查）。
 
 ## 5. 設定散佈與 Hook
 
 - `scripts/Setup-AIGlobalConfig.ps1` 是建立所有 symlink 的入口。新增需要散佈的目錄或檔案時，需同步更新此腳本。
 - 修改 `.githooks/`、`claude-plugins/`、`agents/`、`rules/`、`.editorconfig` 等基礎設定時，確認 `Setup-AIGlobalConfig.ps1` 與 `README.md`「設定放在哪裡」是否需要對應更新。
 - 新增或調整 plugin 內容時，同步確認 Setup 的 8b、8c 與 `README.md`「設定放在哪裡」。
+- `agents/codex/*.toml` 為 `.githooks/Update-CodexAgents.ps1` 於 pre-commit 由 `agents/shared/*.md` 產生並暫存的生成檔，該腳本在 `Update-Docs.ps1` 之前執行，pre-commit 加 `-FromIndex` 以暫存區的來源產生，`-Check` 只比對不寫檔，來源沒有對應的 toml 會被刪除。函式在 `scripts/lib/codex-agent-sync.ps1`，測試在 `scripts/tests/Test-CodexAgentSync.ps1`。Setup 把 `~/.codex/agents` 連結到 `agents/codex/`，Codex 讀到的是產生後的 toml。
 - `docs/agents.md` 與 `docs/skills.md` 為 `.githooks/Update-Docs.ps1` 於 pre-commit 產生的生成檔，請勿手動編輯，手改會在下次 commit 被覆蓋。
 - `Update-Docs.ps1` 在 pre-commit 階段只對 `docs/agents.md` 與 `docs/skills.md` 執行 `git add`。這兩個生成檔不手動編輯，通常不會有未暫存的變更；拆成多筆 commit 時，仍依 `git-workflow` skill 先確認 hook 的暫存目標再安排分組。Agent 的 Persona／sub-agent 分類由該腳本的 `$personaAgents` 清單決定；新增 Persona 時需同步更新此清單。
 - `scripts/codex-profiles/<檔位>.config.toml` 為 `.githooks/Update-CodexProfiles.ps1` 於 pre-commit 由 `scripts/dispatch/executor-registry.json` 的 `profileSettings` 產生並暫存的生成檔，請勿手動編輯；要改檔位的 model 或推理強度就改登錄表。該腳本以 pwsh 7 執行（`-Check` 只比對不寫檔，pre-commit 加 `-FromIndex` 以暫存區的登錄表產生），在 `Test-StagedDocPath.ps1` 之後由 `pre-commit` 呼叫。各派工帳號目錄的檔位設定檔由 `scripts\Setup-AIGlobalConfig.ps1` 與 `New-CodexDispatchAccount.ps1` 建成指向這些產生檔的連結。

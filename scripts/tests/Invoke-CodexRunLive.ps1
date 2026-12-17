@@ -44,7 +44,7 @@ $orderPath = Join-Path $repoRoot ('.local\ai-sessions\handoff\' + $lineSlug + '\
 $reportLineRoot = Join-Path $repoRoot ('.local\ai-sessions\report\' + $lineSlug)
 $lineJsonPath = Join-Path $repoRoot ('.local\ai-sessions\handoff\' + $lineSlug + '\line.json')
 $targetFile = Join-Path $scriptsRoot 'Test-CodexReviewReport.ps1'
-$roleFile = Join-Path $repoRoot 'agents\codex\reviewer.toml'
+$roleFile = Join-Path $repoRoot 'agents\shared\reviewer.md'
 
 # 派遣檔：審查一個小檔，審查類固定唯讀。
 $setting = [ordered]@{

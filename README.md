@@ -217,7 +217,7 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目，先手�
 | --- | --- |
 | `AGENTS.md` | 全域指令檔（Codex 會載入） |
 | `AGENTS.override.md` | 全域覆蓋檔（若存在且非空會優先套用） |
-| `agents/<name>.toml` | 自訂 Agent（執行型，以 `/agent <name>` 切換） |
+| `agents/<name>.toml` | 自訂 Agent（執行型，以 `/agent <name>` 切換），由 `agents/shared/*.md` 產生 |
 | `~/.agents/skills/<name>/SKILL.md` | 使用者技能（Codex 會掃描） |
 
 ### Antigravity — `~/.gemini/`
@@ -251,7 +251,8 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 │   └── claude/                         # 只在 Claude 端載入的常駐規則
 ├── agents/
 │   ├── claude/                         # Persona 與 sub-agent 規則檔（.md）
-│   └── codex/                          # 審查類 Agent 規則檔（.toml）
+│   ├── shared/                         # 跨平台審查角色規則檔（.md）
+│   └── codex/                          # 由 shared 產生的 Codex agent 定義（.toml）
 ├── skills/                             # 技能模組（Skill）
 ├── templates/                          # 專案初始化、Demo 外框、派工與 Claude 設定的範本
 ├── scripts/                            # 安裝、派工、查詢與索引腳本
@@ -324,13 +325,14 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 
 **Git Hook。** Setup 會把本 repo 的 `core.hooksPath` 設為 `.githooks`。之後每次 `git commit` 會執行下列檢查。
 
+- 由 `agents/shared/*.md` 重新產生 `agents/codex/*.toml` 並納入該次 commit。
 - 重新產生 `docs/agents.md` 與 `docs/skills.md` 並納入該次 commit。
 - 檢查 staged 的 `.md`、`.toml` 新增行是否含磁碟機絕對路徑，違規時阻止 commit。
 - 依登錄表重新產生 `scripts/codex-profiles/` 的檔位設定檔並納入該次 commit。
 
 在主 checkout 以 `git pull` 或 `git rebase` 更新後，另會執行 Setup 的 `-Check` 並列出需要處理的項目，見「安裝」的「更新」。
 
-**生成檔。** `docs/agents.md`、`docs/skills.md` 與 `scripts/codex-profiles/*.config.toml` 由上述 Hook 產生，不要手動編輯。
+**生成檔。** `agents/codex/*.toml`、`docs/agents.md`、`docs/skills.md` 與 `scripts/codex-profiles/*.config.toml` 由上述 Hook 產生，不要手動編輯。
 
 **測試。** 測試位於 `scripts/tests/`，以單一入口一次執行全部非 live 測試。
 
