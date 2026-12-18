@@ -7,7 +7,7 @@
 - 參考 `NUnit`、`NUnit3TestAdapter`、`Microsoft.NET.Test.Sdk`、`FlaUI.Core`，再依受測程式加 `FlaUI.UIA3`（WPF）或 `FlaUI.UIA2`（WinForms）。控制項找不到時，改用另一種 UIA 實作實測後再決定。
 - 測試專案的 `TargetFramework` 使用 `net<版本>-windows`。
 - 測試類別標 `[NonParallelizable]` 與 `[Platform("Win")]`，同一時間只操作一個受測程式。
-- 新增套件前取得使用者當輪同意。
+- 新增套件前依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條取得使用者對安裝清單的同意。
 
 ## 前置條件
 
@@ -162,7 +162,7 @@ private Task CaptureAsync(string path)
 }
 ```
 
-- 參考 `System.Drawing.Common`，測試專案的 `TargetFramework` 已是 `net<版本>-windows`。新增套件前取得使用者當輪同意。
+- 參考 `System.Drawing.Common`，測試專案的 `TargetFramework` 已是 `net<版本>-windows`。新增套件前依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條取得使用者對安裝清單的同意。
 - PrintWindow 回傳 `false` 時，該步驟失敗。
 - 讀圖確認內容完整。Windows 10 以後的 `GetWindowRect` 含不可見的縮放邊框，截圖四周可能有透明邊；畫面出現黑塊或空白時，該流程不入手冊並回報。
 

@@ -35,7 +35,7 @@ rebase 改寫歷史風險、衝突解決步驟等通用知識不在此複述，�
 | 啟動 Workflow | `workflow-orchestration`「自動推進鏈」第 1 步「分支前置」 | 依「線分支與獨立 worktree」決定直接在整合分支或開線分支 |
 | 建立分支 | 本節 | 執行 `git branch <新分支>`、`git switch -c`、`git worktree add -b` 等建立分支的命令前先確認註記有效，再依「分支策略」命名 |
 
-缺少註記時，阻擋範圍以外的工作照常進行。整理、rebase、push 與 force push 不屬阻擋範圍，缺少註記時只套用本文件的通用規則（備份、零差異 gate、`--force-with-lease`、當輪授權），不套用任一模式檔；「改寫與 force push 邊界」中 `main` 的處置視同 `release-flow`。
+缺少註記時，阻擋範圍以外的工作照常進行。整理、rebase、push 與 force push 不屬阻擋範圍，缺少註記時只套用本文件的通用規則（備份、零差異 gate、`--force-with-lease`、「當輪授權」節的授權方式），不套用任一模式檔；「改寫與 force push 邊界」中 `main` 的處置視同 `release-flow`。
 
 ### 推薦值推導
 
@@ -194,7 +194,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 | `references/history-rewrite.md`「整理流程」第 1 步（判定範圍是否已符合） | `<參照>..<S>`，參照依該檔 `rangeBase` 對照表 |
 | `references/history-rewrite.md`「整理流程」第 6 步（任何依主題重整之後） | `<rangeBase>..<afterSha>` |
 | 「落地程序」第 1 步（線分支落地前；初次發佈前例外成立時略過） | `<整合分支>..feature/<lineSlug>` |
-| 提出 push 授權請求前（各模式，含 `release-flow` 合併後推送 `main`） | 每個待推送分支的 `<遠端追蹤分支>..<分支>`；遠端沒有對應分支時為該分支將推送的全部 commit |
+| 提出 push 授權請求或依指示推送前（各模式，含 `release-flow` 合併後推送 `main`） | 每個待推送分支的 `<遠端追蹤分支>..<分支>`；遠端沒有對應分支時為該分支將推送的全部 commit |
 | `release-flow`「合併前流程」第 2 步 | `main..<release 分支>` |
 
 範圍沒有 commit 時略過。範圍含 merge commit 時（例如 `release-flow` 合併後推送 `main`），步驟 1 改用 `git rev-list --reverse --no-merges <範圍>`，merge commit 不列入步驟 2 至 5，另列於主題表下方並寫明合併的分支。沒有 parent 的 commit（初始 commit，或遠端沒有對應分支時的根 commit）沒有較早的 commit 可配對，略過該筆的步驟 2。程序如下。
@@ -211,7 +211,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
     | 來源線或 Session | `lineSlug` 或 Session 識別，無法確認時寫「無法確認」 |
     | 對應需求項 | 來源線同線 `requirement-summary.md` 的項目編號，沒有需求摘要時寫「無」 |
     | 與較早 commit 的關係 | 步驟 2 的配對與步驟 3 的共用檔案，各寫一句為何屬不同主題，沒有時寫「無」 |
-    | 收完依據 | 僅 push 與發佈時點填寫：審查報告路徑與結論、需求意圖驗收位置（有需求摘要者）；依 Reviewer 必發清單不需審查者寫不發理由；使用者當輪講明接受先推送或發佈的未收完主題寫「使用者接受」並附原話。另寫外部審查一項，取下列之一：`外部審查：未命中`、`外部審查：已審（E<編號>，<審查者>，<報告路徑與結論>）`、`外部審查：略過（選派 omitted：<原因>）`；已審的主題再附 `外部審查再評估：` 一行，格式見 `workflow-orchestration` skill `references/external-review.md`「外部審查再評估」 |
+    | 收完依據 | 僅 push 與發佈時點填寫：審查報告路徑與結論、需求意圖驗收位置（有需求摘要者）；依 Reviewer 必發清單不需審查者寫不發理由；使用者講明接受先推送（本 Session 任一輪）或先發佈（當輪）的未收完主題寫「使用者接受」並附原話。另寫外部審查一項，取下列之一：`外部審查：未命中`、`外部審查：已審（E<編號>，<審查者>，<報告路徑與結論>）`、`外部審查：略過（選派 omitted：<原因>）`；已審的主題再附 `外部審查再評估：` 一行，格式見 `workflow-orchestration` skill `references/external-review.md`「外部審查再評估」 |
 
     主題表之後列出主題對比對，範圍內每兩筆 commit 都列一對，不依 type 或檔案篩選。每一對寫一行 `<短 SHA> 與 <短 SHA>：<依「Commit 粒度」屬不同主題的理由>`。理由依 `generate-commit` skill「Commit 粒度」的歸屬判定寫出：修正寫兩個缺陷為何不同根因，功能寫兩項功能各自的結果，整理寫兩筆的目的為何無法寫成同一句，ADR 與功能寫 ADR 建立時點早於該功能的實作回收，其他組合寫兩筆各自屬於「Commit 粒度」主題清單的哪一項，以及兩者為何不是同一個主題。只寫改了不同檔案、不同位置或不同做法不算理由。寫不出理由的一對判為主題相同。範圍只有一筆時寫「無」。目的是讓沒有共用檔案、標題措辭或 type 不同的同主題 commit 被逐對比出來。
 
@@ -221,8 +221,8 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
     - 兩筆的對應需求項有交集，而「與較早 commit 的關係」欄沒有寫出兩筆為何屬不同主題，例如在實作回收前已建立的 ADR 與它記錄的功能。
     - 一筆含兩個以上主題。已依「Commit 粒度」標註「例外合併」並附該例外要求的證據者，以及依 `generate-commit` skill「初始 commit」產生的初始 commit 不在此列。
     - 步驟 2 的配對或步驟 3 的共用檔案沒有寫出屬不同主題的說明，或說明沒有指出被改寫的行為何與較早 commit 的主題無關。
-    - 僅 push 與發佈時點：某主題的收完依據缺少（含外部審查項與已審主題的再評估行），或最後一輪審查有未閉合的 `Critical` 或 `Major`。使用者已依 `rules/claude/20-coordination.md`「授權分類」的 push 條或 `references/release-flow.md`「合併前流程」第 1 步當輪講明接受的主題與 finding 不在此列。
-6. 不通過時不提出推送，落地前時點不落地。範圍內全部是尚未推送的 commit 時，依 `references/history-rewrite.md`「依主題重整」處理後重做本檢查；範圍含已推送的 commit 時依「改寫與 force push 邊界」。`release-flow` 尚無版本標籤時 `main` 的首次推送，依 `references/release-flow.md`「初次發佈前」壓縮成初始 commit 後重做本檢查；此時才發現某主題的收完依據缺漏時不提出推送，以壓縮保留的備份分支上該主題的 commit 範圍補齊後重做本檢查。其他 `main` 的首次推送（`origin/main` 不存在）在 `references/history-rewrite.md` 的 `rangeBase` 對照表沒有可用的基準，不重整，停止並回報主題表與主題對比對，由使用者決定；其他分支依對照表的 `rangeBase` 重整。通過後把主題表與主題對比對原樣放入 push 授權請求或發佈授權請求。
+    - 僅 push 與發佈時點：某主題的收完依據缺少（含外部審查項與已審主題的再評估行），或最後一輪審查有未閉合的 `Critical` 或 `Major`。使用者已依 `rules/claude/20-coordination.md`「授權分類」的 push 條（本 Session 任一輪）或 `references/release-flow.md`「合併前流程」第 1 步（當輪）講明接受的主題與 finding 不在此列。
+6. 不通過時不提出推送，落地前時點不落地。範圍內全部是尚未推送的 commit 時，依 `references/history-rewrite.md`「依主題重整」處理後重做本檢查；範圍含已推送的 commit 時依「改寫與 force push 邊界」。`release-flow` 尚無版本標籤時 `main` 的首次推送，依 `references/release-flow.md`「初次發佈前」壓縮成初始 commit 後重做本檢查；此時才發現某主題的收完依據缺漏時不提出推送，以壓縮保留的備份分支上該主題的 commit 範圍補齊後重做本檢查。其他 `main` 的首次推送（`origin/main` 不存在）在 `references/history-rewrite.md` 的 `rangeBase` 對照表沒有可用的基準，不重整，停止並回報主題表與主題對比對，由使用者決定；其他分支依對照表的 `rangeBase` 重整。通過後把主題表與主題對比對原樣放入 push 授權請求、依指示推送後的回報或發佈授權請求。
 
 步驟 1 至 3 的輸出由 git 計算，步驟 4 須比對的主題對是範圍內的每兩筆。步驟 4 的主題、主題對比對與說明由 Agent 填寫，使用者在授權請求中直接核對。
 
@@ -239,19 +239,20 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 | 線分支本機 commit | 可 | 限 `feature/<lineSlug>` 的本機 commit。本身不需授權，需求摘要另有授權要求時才需轉述 |
 | 線分支 rebase | 可 | 須先建備份分支，一遇衝突就停下；解衝突須新的當輪授權，使用者直接回覆或新的轉述皆可，rebase 的轉述授權不涵蓋解衝突 |
 | 線分支的整理、整合分支上整理範圍全部尚未推送時的整理、整合分支落地（含 `merge --ff-only` 與直接在整合分支的 commit） | 不適用 | 本身不需授權。整理範圍是否全部尚未推送，依 `references/history-rewrite.md`「整理流程」第 1 步判定；`release-flow` 尚無版本標籤時 `main` 的壓縮改依 `references/release-flow.md`「遠端分支判定」。含已推送的 commit 時依「改寫與 force push 邊界」。落地須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。需求摘要另有授權要求時，使用者須在執行端當輪直接授權 |
-| 發佈（`release/*`、`hotfix/*` 合併進 `main` 與打標籤，含初次發佈）、push、force push | 不可 | 使用者須在執行端當輪直接授權 |
+| 發佈（`release/*`、`hotfix/*` 合併進 `main` 與打標籤，含初次發佈）、force push | 不可 | 使用者須在執行端當輪直接授權 |
+| push | 不可 | 使用者須在執行端直接指示，依「push 授權請求」 |
 
 「commit 類」授權中，只有線分支本機 commit 適用轉述。
 
 ### push 授權請求
 
-- 每次 push 都取得使用者當輪直接授權，授權不跨輪、不跨分支。
+- 每次 push 都要有使用者在本 Session 的直接指示，授權不跨分支。使用者主動指示 push 時依 `rules/claude/20-coordination.md`「授權分類」push 條的「指示即推送」，條件全部成立時不提出請求，推送後回報本節請求所附的內容；其餘情況提出授權請求。
 - 請求附變更摘要（待推送範圍的「commit 粒度檢查」主題表，每筆 commit 一列，下方附主題對比對；一併推送標籤時另列每個標籤的名稱與 `git rev-parse --verify refs/tags/<標籤>` 取得的物件 ID）、審查結論（審查者、輪數、結論與報告路徑；依 Reviewer 必發清單不需審查時附不發理由；命中 `rules/claude/40-workflow.md`「外部審查條件」的主題另列條件編號、外部審查者與結論或略過原因，以及外部審查再評估一行）、驗證結果（建置與測試命令及其結果；專案沒有可執行的測試或驗證手段時明寫「無可執行測試」）、整理結果（各 commit 的去向；沒有整理時註明），以及未解事項（範圍與重複時的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條；沒有時寫「無」）。
-- 「commit 粒度檢查」不通過時不提出請求，依該節第 6 步處置。主題收完才提出請求與推送後修正的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條。
+- 「commit 粒度檢查」不通過時不提出請求，也不依指示推送，依該節第 6 步處置。主題收完才提出請求與推送後修正的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條。
 - 提出請求前須完成的審查與整理依模式檔。
-- 執行 push 前重新取得待推送範圍，與授權請求列出的內容逐筆相同才推送；不同時不推送，重新提出請求。
+- 執行 push 前重新取得待推送範圍。經授權請求的推送，與請求列出的內容逐筆相同才推送，不同時不推送，重新提出請求；依指示推送時，改以「指示即推送」第 3 項的 (b)、(c)、(d) 與第 5 項核對 tree、標籤物件 ID、尖端與涵蓋範圍（第 3 項的 (a) 已於第一次整理之前核對，範圍已符合而不整理時一併於此時核對），推送來源取自本次核對的整理後尖端 SHA。
   - 分支先以 `git rev-parse --verify refs/heads/<分支>` 取得分支尖端的完整 SHA，再以 `git log <遠端追蹤分支>..<尖端 SHA>` 取得 commit 清單。遠端沒有對應分支時，以該尖端 SHA 將推送的全部 commit 為範圍。
-  - 標籤以 `git rev-parse --verify refs/tags/<標籤>` 取得物件 ID，與請求列出的物件 ID 比對。標籤一律寫完整的 `refs/tags/<標籤>`，避免簡稱解析到同名的其他 ref。
+  - 標籤以 `git rev-parse --verify refs/tags/<標籤>` 取得物件 ID，與請求列出的物件 ID 比對；依指示推送時與指示當下記下的物件 ID 比對。標籤一律寫完整的 `refs/tags/<標籤>`，避免簡稱解析到同名的其他 ref。
 - 推送分支時以上一步取得的分支尖端 SHA 指定來源，寫成 `git push --no-follow-tags --recurse-submodules=check origin <尖端 SHA>:refs/heads/<分支>`，不寫成 `git push origin <分支>`。commit 清單與推送來源取自同一次取得的尖端 SHA。分支名稱在推送當下才解析，核對之後落地的 commit 會隨同推出；指定 SHA 則只推到核對過的那一筆。推送後以 `git rev-parse <遠端追蹤分支>` 確認遠端位置等於該 SHA。
 - 推送標籤時以核對過的物件 ID 指定來源，寫成 `git push --no-follow-tags --recurse-submodules=check origin <物件 ID>:refs/tags/<標籤>`，每個標籤各推一次。
 - 上列命令都加 `--no-follow-tags`，使 `push.followTags` 設定不會附帶推出請求沒有列出的標籤。

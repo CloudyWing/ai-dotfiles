@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `ai-context/` | AI 脈絡索引產物，例如 API 介面、型別繼承、專案參考圖、資料庫 Schema 與程式碼關聯圖，入口為 `ai-context/index.md` | 保留，過期時由 `Ensure-AiContextArtifacts.ps1` 重新產生 |
 | `ai-sessions/handoff/<lineSlug>/` | 一條線的交接檔：線登記 `line.json`、需求摘要 `requirement-summary.md`、設計文件 `design.md`、派遣檔 `run-order-*.md` | `line.json`、需求摘要與設計文件保留，其他檔案可清理 |
-| `ai-sessions/report/<lineSlug>/` | 一條線的報告：結案報告、審查報告、例外紀錄、文件同步報告，以及每次派工的執行紀錄（`runs/`） | 保留，刪除與否由你決定 |
+| `ai-sessions/report/<lineSlug>/` | 一條線的報告：結案報告、審查報告、例外紀錄、未解事項清單（`open-items.md`）、文件同步報告，以及每次派工的執行紀錄（`runs/`） | 保留，刪除與否由你決定 |
 | `ai-sessions/history/<lineSlug>/` | 需求摘要、設計文件與報告被覆寫前的舊版 | 保留，刪除與否由你決定 |
 | `ai-sessions/backups/` | 改寫 Git 工作樹以外的檔案前所做的備份，以及線落地時歸還資料前的備份，每次一個時間戳資料夾 | 保留，刪除與否由你決定 |
 | `ai-sessions/scratch/` | 一次性腳本、終端輸出與暫存下載 | 任務結束時清空 |

@@ -1,6 +1,6 @@
 ---
 name: workflow-orchestration
-description: 'Use when 執行或回收 Clarify => Design => Implement => Review => Accept Workflow（含 workflow-depth 為 light 的線）、判定其共同收斂循環、發動審查（含 Workflow 以外的審查）、在提出 push 或發佈授權請求前判定外部審查、執行結案前文件同步（含 bug 線），或規劃 Workflow 驗證與交付時。'
+description: 'Use when 執行或回收 Clarify => Design => Implement => Review => Accept Workflow（含 workflow-depth 為 light 的線）、判定其共同收斂循環、發動審查（含 Workflow 以外的審查）、在提出 push 或發佈授權請求、依指示推送前判定外部審查、執行結案前文件同步（含 bug 線），或規劃 Workflow 驗證與交付時。'
 audience: agent
 dispatch: inline
 policy.allow_implicit_invocation: true
@@ -92,7 +92,7 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 6. 命中 Reviewer 必發清單時，依 `rules/claude/40-workflow.md`「審查者判定」決定層級與審查者並直接派出，不詢問使用者。發動方式依本 Skill「審查的發動」，各執行者的審查者共用同一份派遣檔。未命中時記錄一句不發理由，直接進入 Analyst 需求意圖驗收。
 7. 審查者以純技術原因退回時（存在未閉合的 `Critical` 或 `Major`），依 `references/claude-implement.md`「審查與修正」由同一執行者重新派生修正；執行者需要更換時依 `references/implement-routing.md`「未完成與轉移」處理。修正完成後回到 Developer 回收與審查判定，修正回收並覆核後立即依 `references/claude-implement.md`「回收後的 commit」建立一般 commit；修正改變了行為、術語或檔名時，對受影響段落重跑第 5 步。審查結果只剩 `Minor` 時不退回，依共同收斂契約順序 1 批次修正或記為候選後進入第 8 步。
 8. 審查者收下時進入 Analyst 需求意圖驗收。Analyst 讀取 `implement-closure-report.md`、`doc-sync-report.md`（若有）與審查者的報告（同線 `<report_name>`，檔名見 `dispatch-common` skill `references/run.md`「依 task_type 的差異」）。需求意圖驗收完成後輸出 Workflow 結案報告並依 `rules/claude/20-coordination.md`「結案報告」的結案標記檔存為 `closure-report.md`，報告列出文件同步結果（受影響文件與 `doc-sync-report.md` 路徑，無影響時列理由）。
-9. 結案報告完成後，確認本線成果都已成為 commit，完成報告同步。之後依 `git-workflow` 註記模式進入整理與落地。線分支落地前依 `git-workflow` skill「落地程序」第 1 步整理為主題粒度（初次發佈前例外成立時略過），整理與符合 `rules/claude/20-coordination.md`「授權分類」落地條件的落地不需授權；`trunk` 於 push 前完成審查與整理，`release-flow` 於合併前流程整理。提出 push 授權請求（`release-flow` 為發佈授權請求）之前，依 `rules/claude/40-workflow.md`「外部審查條件」逐主題判定並加開外部審查，再完成「外部審查再評估」，判定單位、發動、回收與再評估見 `references/external-review.md`。push 與發佈待使用者當輪授權。Accept 之後對尚未推送 commit 的修正建立一般 commit，於推送前由依主題重整併回所屬主題（初次發佈前例外成立時不併回）。
+9. 結案報告完成後，確認本線成果都已成為 commit，完成報告同步。之後依 `git-workflow` 註記模式進入整理與落地。線分支落地前依 `git-workflow` skill「落地程序」第 1 步整理為主題粒度（初次發佈前例外成立時略過），整理與符合 `rules/claude/20-coordination.md`「授權分類」落地條件的落地不需授權；`trunk` 於 push 前完成審查與整理，`release-flow` 於合併前流程整理。提出 push 授權請求或依指示推送（`release-flow` 為發佈授權請求）之前，依 `rules/claude/40-workflow.md`「外部審查條件」逐主題判定並加開外部審查，再完成「外部審查再評估」，判定單位、發動、回收與再評估見 `references/external-review.md`。push 依 `rules/claude/20-coordination.md`「授權分類」的 push 條，發佈待使用者當輪授權。Accept 之後對尚未推送 commit 的修正建立一般 commit，於推送前由依主題重整併回所屬主題（初次發佈前例外成立時不併回）。
 
 第 1、2 步是 Design 階段的收尾，第 3 至 5 步屬 Implement，第 6、7 步屬 Review，第 8、9 步屬 Accept。回收後的 commit 在第 3 步收下後建立。Accept 階段涵蓋 Analyst 需求意圖驗收、Workflow 結案報告，以及依註記模式的整理與落地。
 

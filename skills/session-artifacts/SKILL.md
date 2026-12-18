@@ -14,7 +14,7 @@ policy.allow_implicit_invocation: true
 
 Agent 執行任務產生的檔案依用途分為下列七類，存放於固定目錄。
 
-- **線層交接檔與固定報告**：線登記資料、需求摘要與設計文件分別存入 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/line.json`、`<work-root>/.local/ai-sessions/handoff/<lineSlug>/requirement-summary.md` 與 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/design.md`。執行者轉移的交接單存入 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/escalation-handoff-<序號>.md`，轉移前的舊 diff 存入 `<work-root>/.local/ai-sessions/report/<lineSlug>/escalation-prior-diff-<序號>.patch`。Developer 結案、結案標記 `closure-report.md`（寫入條件見 `rules/claude/20-coordination.md`「結案報告」）、交接檢查點、跨線全貌文件 `coordination-overview.md`（見「跨線全貌文件」）、Reviewer、未解驗證、Frontend Reviewer、Contract Auditor、Architecture Review、Cleanup Review、fact-check、文件同步（`doc-sync-report.md`、`doc-edit-report.md`、`survey-doc-sync-consistency.md`）、`cost-ledger.md`、過度設計評估 `overdesign-assessment.md` 與例外紀錄存入 `<work-root>/.local/ai-sessions/report/<lineSlug>/`。寫入前依 `instructions.md` §1.4「工作產物落點」取得已驗證的 `LineContext`。
+- **線層交接檔與固定報告**：線登記資料、需求摘要與設計文件分別存入 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/line.json`、`<work-root>/.local/ai-sessions/handoff/<lineSlug>/requirement-summary.md` 與 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/design.md`。執行者轉移的交接單存入 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/escalation-handoff-<序號>.md`，轉移前的舊 diff 存入 `<work-root>/.local/ai-sessions/report/<lineSlug>/escalation-prior-diff-<序號>.patch`。Developer 結案、結案標記 `closure-report.md`（寫入條件見 `rules/claude/20-coordination.md`「結案報告」）、交接檢查點、跨線全貌文件 `coordination-overview.md`（見「跨線全貌文件」）、Reviewer、未解驗證、Frontend Reviewer、Contract Auditor、Architecture Review、Cleanup Review、fact-check、文件同步（`doc-sync-report.md`、`doc-edit-report.md`、`survey-doc-sync-consistency.md`）、`cost-ledger.md`、過度設計評估 `overdesign-assessment.md`、未解事項清單 `open-items.md`（見「未解事項清單」）與例外紀錄存入 `<work-root>/.local/ai-sessions/report/<lineSlug>/`。寫入前依 `instructions.md` §1.4「工作產物落點」取得已驗證的 `LineContext`。
 - **派遣檔與報告**：`dispatchSlug` 識別單次派遣，與識別線的 `lineSlug` 分屬不同名稱空間。派遣檔存入 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/run-order-<dispatchSlug>.md`，每次執行的產物存入 `<work-root>/.local/ai-sessions/report/<lineSlug>/runs/`，含輸出目錄 `<runKey>/`（報告在其中）、`<runKey>.record.json`、`<runKey>.events.jsonl`、`<runKey>.stderr.txt` 與 `<runKey>.last-message.md`，屬保留性質。
 - **跨 Session 脈絡紀錄**：耐久的環境前置作業與已知陷阱存入專案根目錄 `AGENTS.local.md` 的「環境前置作業與已知陷阱」節（分工見 `instructions.md` §1.4「專案本機資料的分工」）；覆寫備份存入 `<work-root>/.local/ai-sessions/history/<lineSlug>/`；改寫前的還原點依 `instructions.md` §1.4「腳本改寫安全」，Git 工作樹內為檢查點 ref，工作樹外為 `<work-root>/.local/ai-sessions/backups/`。
 - **專案規範**：換機器仍適用的 `AGENTS.md`、`CLAUDE.md`、`GLOSSARY.md` 與 `docs/adr/` 存放於專案原本的規範位置，不歸入 `.local/`。`docs/adr/` 是否進版控依專案 `.gitignore`，判定見 `adr` skill「建立規則」。
@@ -158,6 +158,24 @@ UI 線別為「先做 Demo」時另寫 `## Demo 版本` 節，其他線別不寫
 
 - 版本值是「客戶版」「開發版」「精簡版」的非空子集，以「、」分隔。
 - 支援裝置每項為 `<名稱> <寬度整數>`，寬度單位為 px，至少一項，以「、」分隔。
+
+## 未解事項清單
+
+協調者依 `rules/claude/20-coordination.md`「未解事項清單」維護 `<work-root>/.local/ai-sessions/report/<lineSlug>/open-items.md`，第一次寫入時建立，寫入前取得已驗證的 `LineContext`。每筆一個三級標題，編號在同線內遞增，不重用。
+
+```markdown
+### O-<三位數> <一句話描述>
+
+- 狀態：未處理 | 已處理 | 使用者已接受
+- 來源：審查候選 | 未修正 finding | 審查品質備註 | 測試異常 | 範圍外問題 | 做到一半 | 未驗證 | 自標待確認 | 待使用者決定
+- 位置：<檔案:行號、報告路徑或 T-code>
+- 發現時間：<yyyy-MM-dd HH:mm:ss>
+- 處置：<已處理寫處理方式與 commit 短 SHA；使用者已接受寫使用者原話、接受的動作（推送或某次發佈）、接受時的 Session 識別與時間；範圍外問題寫處置建議與使用者的決定；未處理寫「無」>
+```
+
+- 更新：狀態改變時就地更新該筆的狀態與處置欄，不刪除條目。
+- 接受的效力：「使用者已接受」只涵蓋原話所指的動作，且只在記下的 Session 內有效，其他 Session 依 push 條列為需要使用者決定的問題。發佈時接受的項目，下一次發佈仍依 `rules/claude/20-coordination.md`「授權分類」的發佈條列為未解問題。
+- 保存：本檔屬 `report/` 的保留性質，結案後不刪除。
 
 ## 覆寫前備份
 
