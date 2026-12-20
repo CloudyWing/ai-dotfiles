@@ -1,6 +1,7 @@
 # 此檔由 scripts/dispatch/executor-registry.json 的執行者 codex-test 產生，請勿手動編輯；修改請改登錄表。
-model = "gpt-6.1-terra"
-model_reasoning_effort = "max"
+# 備援 model（依序，主要 model 在帳號不被支援時由派工入口改用）：gpt-6-luna
+model = "gpt-6.3-astra"
+model_reasoning_effort = "low"
 
 [agents]
 enabled = true

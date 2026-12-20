@@ -267,10 +267,11 @@ try {
     # 一致性：選派入口與派工入口的帳號挑選對同一份狀態檔、同一個時間點得到相同的可用與否。
     $selectorScript = Join-Path $scriptsRoot 'Select-DispatchExecutor.ps1'
     $hostPath = [Environment]::ProcessPath
-    $registryFallback = @('gpt-5.6-terra')
     $primaryModel = 'gpt-6.2-sol'
     # agy 執行者排在 Codex 之前，本案例只驗證 Codex 帳號健康的判定，選派入口改讀不含 antigravity 節點的登錄表。
     $codexOnlyRegistry = New-CodexOnlyRegistry -Name 'consistency-registry'
+    # 備援 model 取自出貨登錄表 codex-review 的 fallbackModels，與選派入口讀到的一致。
+    $registryFallback = [string[]]@(@(([IO.File]::ReadAllText($codexOnlyRegistry) | ConvertFrom-Json).executors | Where-Object { $_.id -ceq 'codex-review' })[0].profileSettings.fallbackModels)
     $makeConsistencyFixture = {
         param([string]$Name, [object[]]$Spec)
 
@@ -301,8 +302,8 @@ try {
         @{ Name = 'usage-a-b-expired'; Spec = @(@{ Account = 'acct-a'; Reason = 'usage-limit'; Model = $null; Expires = $past }, @{ Account = 'acct-b'; Reason = 'usage-limit'; Model = $null; Expires = $past }); Usable = $true },
         @{ Name = 'usage-b-expired-at-now'; Spec = @(@{ Account = 'acct-a'; Reason = 'usage-limit'; Model = $null; Expires = $future }, @{ Account = 'acct-b'; Reason = 'usage-limit'; Model = $null; Expires = $nowText }); Usable = $true },
         @{ Name = 'mns-a-primary-only'; Spec = @(@{ Account = 'acct-a'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }); Usable = $true },
-        @{ Name = 'mns-all-models'; Spec = @(@{ Account = 'acct-a'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-a'; Reason = 'model-not-supported'; Model = 'gpt-5.6-terra'; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = 'gpt-5.6-terra'; Expires = $future }); Usable = $false; Kinds = @('model-not-supported'); EntryOverride = $true },
-        @{ Name = 'usage-a-mns-b'; Spec = @(@{ Account = 'acct-a'; Reason = 'usage-limit'; Model = $null; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = 'gpt-5.6-terra'; Expires = $future }); Usable = $false; Kinds = @('model-not-supported', 'usage-limit'); EntryOverride = $true }
+        @{ Name = 'mns-all-models'; Spec = @(@{ Account = 'acct-a'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-a'; Reason = 'model-not-supported'; Model = $registryFallback[0]; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $registryFallback[0]; Expires = $future }); Usable = $false; Kinds = @('model-not-supported'); EntryOverride = $true },
+        @{ Name = 'usage-a-mns-b'; Spec = @(@{ Account = 'acct-a'; Reason = 'usage-limit'; Model = $null; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $primaryModel; Expires = $future }, @{ Account = 'acct-b'; Reason = 'model-not-supported'; Model = $registryFallback[0]; Expires = $future }); Usable = $false; Kinds = @('model-not-supported', 'usage-limit'); EntryOverride = $true }
     )
     Test-Case 'CONSISTENCY-MATRIX 同一份狀態檔與時間點，選派入口選到 Codex 審查執行者，若且唯若派工入口有不靠覆寫的候選帳號；全部 model-not-supported 與混合情境的覆寫探測為兩端已知差異（design §7 B2）；選派入口以 -Tags external-review 選外部審查，沒有可用的 Codex 時為 omitted' {
         foreach ($scenario in $scenarios) {

@@ -24,7 +24,7 @@
       "order": 10
     },
     {
-      "id": "agy-test", "display": "Antigravity test", "platform": "antigravity", "model": "gemini-4-hydrogen", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
+      "id": "agy-test", "display": "Antigravity test", "platform": "antigravity", "model": "gemini-helium", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
       "mcpServers": {
         "playwright": {
           "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--headless"], "envVars": ["PLAYWRIGHT_MCP_OUTPUT_DIR"],
@@ -40,7 +40,7 @@
     {
       "id": "codex-test", "display": "Codex test", "platform": "codex", "profile": "test", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
       "profileSettings": {
-        "model": "gpt-6.1-terra", "effort": "max", "subagentModel": "gpt-6-luna", "subagentEffort": "max",
+        "model": "gpt-6.3-astra", "effort": "low", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-6-luna"],
         "mcpServers": {
           "playwright": {
             "command": "npx", "args": ["-y", "@playwright/mcp@latest"], "envVars": ["PLAYWRIGHT_MCP_OUTPUT_DIR"],
@@ -61,7 +61,7 @@
     },
     {
       "id": "codex-review", "display": "Codex review", "platform": "codex", "profile": "review", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
-      "profileSettings": { "model": "gpt-6.2-sol", "effort": "medium", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-5.6-terra"] },
+      "profileSettings": { "model": "gpt-6.3-astra", "effort": "low", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-6-luna"] },
       "accepts": ["review"], "tags": ["external-review"], "onlyForTags": ["external-review"], "when": {},
       "order": 30
     },
@@ -71,13 +71,13 @@
       "order": 33
     },
     {
-      "id": "agy-generate", "display": "Antigravity generate", "platform": "antigravity", "model": "gemini-4-neon", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
+      "id": "agy-generate", "display": "Antigravity generate", "platform": "antigravity", "model": "gemini-helium", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
       "accepts": ["generate"], "tags": ["image-gen"], "when": {},
       "order": 34
     },
     {
       "id": "codex-factcheck", "display": "Codex factcheck", "platform": "codex", "profile": "factcheck", "family": "codex", "entry": "scripts/Invoke-CodexRun.ps1",
-      "profileSettings": { "model": "gpt-6.2-sol", "effort": "medium", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-6-luna"] },
+      "profileSettings": { "model": "gpt-6.3-astra", "effort": "low", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-6-luna"] },
       "accepts": ["generate", "factcheck"], "tags": ["web", "image-gen"], "when": {},
       "order": 35
     },

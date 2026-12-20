@@ -1183,7 +1183,7 @@ try {
     }
     # 帳號健康記錄：選派入口唯讀讀取 machine.json 同目錄的 codex-account-health.json，到期自動恢復。
     $healthNow = '2026-12-04T00:00:00Z'
-    $reviewFallbackModel = 'gpt-5.6-terra'
+    $reviewFallbackModel = [string]@(@((Get-Content -LiteralPath $registryPath -Raw -Encoding UTF8 | ConvertFrom-Json).executors | Where-Object { $_.id -ceq 'codex-review' })[0].profileSettings.fallbackModels)[0]
     $utf8NoBom = New-Object Text.UTF8Encoding($false)
     function New-HealthEnvironment {
         param([string]$Name, [string[]]$AccountName = @('acct-a', 'acct-b'), [string]$RawHealthText)
