@@ -6,7 +6,7 @@
 .DESCRIPTION
 讀取 <ProjectsRoot>\<專案>\memory\*.md（MEMORY.md 索引除外），每筆輸出專案目錄名、檔案絕對路徑、frontmatter 的 name、type 與 description，以及本文行數。
 只讀，不修改、不刪除任何檔案。分類（已有規則、與規則矛盾、規則缺口、應移至 AGENTS.local.md、適合留在記憶）由模型依
-rules\claude\20-coordination.md「規則、本機檔案與自動記憶的分界」逐筆對照現行條文判定，本腳本不做判定。
+skills\doc-placement\SKILL.md「規則、本機檔案與自動記憶的分界」逐筆對照現行條文判定，本腳本不做判定。
 frontmatter 缺少或無法解析的欄位輸出為 null。
 
 stdout 輸出 ASCII 跳脫的 JSON：{ projects_root, entries: [...] }，entries 依專案目錄名與檔名的序數排序。

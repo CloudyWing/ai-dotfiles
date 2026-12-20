@@ -121,17 +121,14 @@ applyTo: "**/*"
 
 #### 重寫與改版守則 (Rewrite Guard)
 
-- **逐條比對原則**：執行**大幅改版或全文重寫**（章節結構異動、超過半數內容變動）時，必須：
-  1. 先建立原文件的**結構大綱**（列出所有章節標題與關鍵規則的摘要）。
-  2. 完成改版後，**逐條比對大綱**，確認每一項原始規則都已保留或有明確的移除/合併理由。
-  3. 若有項目在新版中被省略，必須在輸出時附上差異清單，說明每項的移除或合併原因。原文件中的任何條目，不得在重寫過程中被靜默移除。
+- 執行大幅改版或全文重寫（章節結構異動、超過半數內容變動）時，依 `doc-editing` skill「重寫與改版守則」逐條比對原文件大綱。原文件中的任何條目，不得在重寫過程中被靜默移除。
 
 ### 1.4 Work State Management
 
 - **專案本機資料的分工**：專案的本機資料依內容寫入下列兩處。
   - **專案根目錄的 `AGENTS.local.md`**：對規則的專案覆寫（§2「Config Hierarchy」本機層），以及跨線都成立的耐久環境事實，例如建置方式、本機路徑與版本差異、易踩雷設定、已試過而失敗的方向。耐久環境事實寫在該檔的「環境前置作業與已知陷阱」節，發現時即寫入。開工時依 §2「Config Hierarchy」讀取該檔，沿用其中的陷阱紀錄，跳過已記錄的錯誤路徑與重複前置作業。
   - **`<work-root>/.local/ai-sessions/handoff/<lineSlug>/` 與 `report/<lineSlug>/`**：單一線的進度、決定、短期 TODO 與交接，格式依 `session-artifacts` skill。
-  - 執行時需要的事實寫入檔案，因為 Codex 與冷啟動的執行者只讀得到檔案。Claude Code 自動記憶的分界只在 Claude 端適用，見 `rules/claude/20-coordination.md`「規則、本機檔案與自動記憶的分界」。
+  - 執行時需要的事實寫入檔案，因為 Codex 與冷啟動的執行者只讀得到檔案。Claude Code 自動記憶的分界只在 Claude 端適用，見 `doc-placement` skill「規則、本機檔案與自動記憶的分界」。
   - 專案根目錄留有舊版的 `CONTEXT.local.md` 時，開工時一併讀取，不再寫入；在首次回應提議把其中的耐久環境事實移入 `AGENTS.local.md`、進度類內容刪除，由使用者決定。
 - **工作產物落點（Artifact Placement）**：Agent 執行任務產生的檔案依用途存放於固定目錄，不散落於 process cwd 或系統暫存目錄。各類產物的分類、路徑與命名依 `session-artifacts` skill「產物分類與落點」。下列線層門檻常駐於本節：
   - **線層登記**：協調者在首次需要建立線層產物或發動派遣前登記 `lineSlug`，登記不代表需求已確認。需求線（`line.json` 的 `kind` 為 `workflow`，缺少時視同）由 `Analyst` 登記；不屬任何需求線的一次性取證（`kind` 為 `adhoc`）由負責該任務的主 Agent、`Analyst` 或 `Maintainer` 登記。`requirement-summary.md` 只在使用者確認需求摘要後寫入。同線沒有需求摘要時，只能發動唯讀資源派遣，或依協調者撰寫的 brief 派出改檔工作；brief 據以改檔的內容須取自使用者已拍板的決定，協調者的推論另段標明，欄位見 `rules/claude/20-coordination.md`「主 Session 協調」。

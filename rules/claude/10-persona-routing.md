@@ -36,6 +36,7 @@
 | 發動 `scripts/Invoke-AgyRun.ps1`、處理 agy 健康記錄 | `agy-dispatch`（派遣檔與回收另載 `dispatch-common`） |
 | 需要主 Agent 以外的執行者：判定派工執行者、標註任務類型與標籤、發動選派入口、處理外部執行者離線或執行者轉移 | `executor-selection` |
 | 執行或回收 `Clarify => Design => Implement => Review => Accept` Workflow、判定其共同收斂循環、發動審查（含 Workflow 以外的審查）、在提出 push 或發佈授權請求、依指示推送前判定外部審查、執行結案前文件同步（含 bug 線），或規劃 Workflow 驗證與交付 | `workflow-orchestration` |
+| 寫入或更新 Claude Code 自動記憶條目，或使用者要求整理記憶 | `doc-placement`（依「規則、本機檔案與自動記憶的分界」） |
 | 在 Git repo 執行 commit、建立分支、啟動 Workflow、整理或合併歷史、push | `git-workflow`（依專案 `AGENTS.local.md` 的 `git-workflow` 註記載入模式檔）；commit 時追加 `generate-commit` |
 
 ## 執行型 Agent

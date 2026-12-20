@@ -113,7 +113,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 接手時依下列步驟進行。
 
 1. 在固定位置讀取全貌文件。不存在時表示沒有進行中的跨線協調，仍在進行的單一線依該線的 `handoff-checkpoint.md` 接續。
-2. 依「各線狀態」逐線依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」第 4 點接手該線。沒有檢查點的線，實讀同線 `requirement-summary.md`（以 brief 承接而沒有需求摘要的線略過）與 `report/<lineSlug>/` 下的結案或派工回報。站欄為「未開線」的列沒有交接物可讀，只作為待辦。
+2. 依「各線狀態」逐線依 `workflow-orchestration` skill「交接檢查點欄位」第 4 步接手該線。沒有檢查點的線，實讀同線 `requirement-summary.md`（以 brief 承接而沒有需求摘要的線略過）與 `report/<lineSlug>/` 下的結案或派工回報。站欄為「未開線」的列沒有交接物可讀，只作為待辦。
 3. 以 `git` 與磁碟的實際狀態核對「現況」（分支位置、未 push 的 commit、`git worktree list`）。與文件不一致時以實際狀態為準，並更正文件。
 4. 逐項確認「等使用者決定」仍待回覆，已被使用者回覆者移除並依回覆更新其他區塊。
 

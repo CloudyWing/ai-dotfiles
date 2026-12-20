@@ -39,7 +39,7 @@ Reviewer 派遣發動由必發清單機械判定。命中必發清單時，主 A
 
 **可不發**：本輪僅改動文件敘述、排版或用詞，未觸及任何機制條款，且結案報告驗證證據三欄齊備，沒有上述 exception 與未解決項目。
 
-**`light` 深度的調整**：有效深度為 `light` 的線（見「Workflow 深度」），必發清單五列的文字不變。第 2 項必發；第 5 項必發，符合「重複條文移除例外」時不發；第 1 項只在主 Agent 已核對建置與測試的原始輸出、結果成功且與回報一致，且變更不含 `library` 公開 API 改動時可不發；第 3、4 項改以派工回報為判定來源。各項的前提、判定來源與派遣單內容見 `workflow-orchestration` skill `references/review-procedures.md`「light 線的必發清單判定」，判定前讀取。未命中必發清單時，不發理由須含已核對的建置與測試命令。
+**`light` 深度的調整**：有效深度為 `light` 的線（見「Workflow 深度」），必發清單五列的文字不變，各項的判定方式、前提、判定來源與派遣單內容見 `workflow-orchestration` skill `references/review-procedures.md`「light 線的必發清單判定」，判定前讀取。未命中必發清單時，不發理由須含已核對的建置與測試命令。
 
 規則檔的機制條款改寫必發，且審查者不得是改寫者，符合上述「重複條文移除例外」的 `Minor` 批次修正除外。改寫者須在派遣單附變更盤點，並另行自檢一次，與審查結果交互比對後合併，不以任一份取代另一份（程序見 `workflow-orchestration` skill `references/review-procedures.md`「規則檔改寫的審查前置」）。
 
@@ -65,10 +65,10 @@ Reviewer 派遣發動由必發清單機械判定。命中必發清單時，主 A
 | E5 | 使用者指名 | 使用者在本線對話明說要外部審查或指名外部審查者；派遣單 `## 任務` 與審查結論引用使用者原話 |
 
 - E1 的 (b) 無法由 diff 判定時，協調者在審查結論寫明判斷理由；仍無法判定時視為命中。E1 的錨點表見 `workflow-orchestration` skill `references/external-review.md`「E1 的錨點」，判定 E1 前讀取。
-- E1 至 E3 在每次提出 push 授權請求或依指示推送之前逐主題判定，`release-flow` 在提出發佈授權請求之前判定；E5 在使用者指名當下進行。判定單位、派遣單、選派呼叫與回收見同檔「判定時點與單位」與「外部審查的發動與回收」，判定前讀取。
-- 選派入口回傳 `omitted` 時（外部審查者全數離線、被健康記錄略過或達未完成上限）略過外部審查，不改由 Claude 補審，不追加 exceptions，不停止流程。審查結論與 push 授權請求主題表的「收完依據」欄寫「外部審查：略過（選派 omitted：<`skipped` 的原因>）」。
+- E1 至 E3 與 E5 的判定時點、判定單位、派遣單、選派呼叫與回收見同檔「判定時點與單位」與「外部審查的發動與回收」，提出 push 或發佈授權請求、依指示推送之前與使用者指名外部審查時讀取。
+- 選派入口回傳 `omitted` 時的處置與收完依據的寫法見同檔「外部審查的發動與回收」第 2 步。
 
-**外部審查再評估**：外部 finding 由實作者修正，內部輕審確認閉合，不發外部複審。協調者在提出 push 授權請求或依指示推送（`release-flow` 為發佈授權請求）之前，對每個曾做外部審查的主題評估一次是否再跑外部審查；再跑以一次為限，不做第三次外部審查。再跑的判準、範圍與審查結論的結論行格式見 `workflow-orchestration` skill `references/external-review.md`「外部審查再評估」，依該節完成評估並寫入結論行之前不提出 push 或發佈授權請求，也不依指示推送。
+**外部審查再評估**：提出 push 授權請求或依指示推送（`release-flow` 為發佈授權請求）之前，依 `workflow-orchestration` skill `references/external-review.md`「外部審查再評估」對每個曾做外部審查的主題完成評估並寫入結論行；完成前不提出 push 或發佈授權請求，也不依指示推送。
 
 `Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 都標為唯讀時，可對同一條線同時發動，經 `executor.entry` 指定的入口腳本發動者不設並行上限。
 

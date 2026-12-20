@@ -1,4 +1,4 @@
-// Claude Code 自動記憶寫入時的分界提醒。分界條文在 rules/claude/20-coordination.md「規則、本機檔案與自動記憶的分界」。
+// Claude Code 自動記憶寫入時的分界提醒。分界條文在 skills/doc-placement/SKILL.md「規則、本機檔案與自動記憶的分界」。
 import { field, isBlank, sameText } from './io'
 
 // <任意>\.claude\projects\<專案>\memory\<檔名>.md，接受 \ 與 /，不分大小寫。
@@ -21,7 +21,7 @@ export function memoryWriteReminder(input: unknown): string | undefined {
   if (typeof filePath !== 'string' || isBlank(filePath)) return undefined
   if (!isMemoryEntryPath(filePath)) return undefined
   return [
-    'memory-boundary: ' + filePath + ' 是 Claude Code 自動記憶。依 rules/claude/20-coordination.md「規則、本機檔案與自動記憶的分界」重新判定這筆內容：',
+    'memory-boundary: ' + filePath + ' 是 Claude Code 自動記憶。依 skills/doc-placement/SKILL.md「規則、本機檔案與自動記憶的分界」重新判定這筆內容：',
     '1. 現行規則（instructions.md、rules/claude/、skill、專案 AGENTS.md）已經寫了嗎？',
     '2. 是換一個專案仍適用的做事方式，或是在描述某個腳本、skill、派工或流程怎麼操作嗎？（使用者對做事方式的偏好算；使用者本人的背景不算）',
     '3. Claude 端以外的平台或派出的執行者做事時需要這項事實嗎？',

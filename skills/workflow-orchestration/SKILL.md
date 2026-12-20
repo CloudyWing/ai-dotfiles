@@ -8,7 +8,7 @@ policy.allow_implicit_invocation: true
 
 # Workflow 推進與收斂
 
-本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、互動驗證、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與放寬範圍由 `rules/claude/40-workflow.md`「Workflow 深度」規定。角色權責、授權類停頓、升級與收斂停止的判定順序由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定；交接檢查點的寫入時點與接手規定依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」，欄位見本 Skill「交接檢查點欄位」。執行者由執行者登錄表選出，見 `executor-selection` skill。
+本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、互動驗證、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與放寬範圍由 `rules/claude/40-workflow.md`「Workflow 深度」規定。角色權責、授權類停頓、升級與收斂停止的判定順序由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定；交接檢查點的寫入時點與閘門依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」，寫入與接手步驟及欄位見本 Skill「交接檢查點欄位」。執行者由執行者登錄表選出，見 `executor-selection` skill。
 
 ## 需求確認後的分派
 
@@ -83,7 +83,7 @@ Demo 驗收向使用者呈現 Demo 目錄路徑、各版本入口檔路徑與開
 
 ## 自動推進鏈
 
-Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢查點依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」建檔，欄位見本 Skill「交接檢查點欄位」，寫完後原 Session 直接繼續。
+Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢查點依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」的時點，以本 Skill「交接檢查點欄位」的步驟與欄位建檔，寫完後原 Session 直接繼續。
 
 1. 分支前置。啟動 Workflow 屬 `git-workflow` 註記的阻擋範圍，先依 `git-workflow` skill「git-workflow 註記與模式載入」確認註記有效。再依該 skill「線分支與獨立 worktree」的適用判定決定直接在整合分支或開線分支；`release-flow` 已有版本標籤且目前位於主分支（`git-workflow` skill「主分支判定」的結果）時停止並詢問版號，尚無版本標籤時主分支即整合分支（見 `references/release-flow.md`「初次發佈前」）。開線分支時執行該節的建立程序並切換 work-root，之後的 `design-accepted` 交接檢查點、派工與回收都使用新 work-root。
 2. 依 `rules/claude/30-dispatch.md` Workflow Phase 的實作分流逐 Phase 呼叫選派入口，將結果記入 `design-accepted` 交接檢查點「下一站」欄（格式 `Developer 派工：全部 Phase=<執行者>`，見 `references/implement-routing.md`「Workflow Phase 的判定記錄」），再依本 Skill「Claude 實作路徑」（`references/claude-implement.md`）派生 Developer。
@@ -100,7 +100,14 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 
 ## 交接檢查點欄位
 
-寫入時點、確認事項與接手規定依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」。`handoff-checkpoint.md` 的必要欄位如下，全部路徑使用絕對路徑。
+寫入時點與兩項閘門依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」。寫入與接手依下列步驟。
+
+1. 確認同線 `requirement-summary.md` 已含全部使用者拍板的需求與實作約束，並保留具體措辭。摘要確認後才在對話中出現的補充約束，須向使用者逐條呈現並取得當輪明確確認，才依 Analyst 的覆寫前備份流程追加落檔；未取得確認者列入未決事項。
+2. 寫入同線 `report/<lineSlug>/handoff-checkpoint.md`（覆寫同名舊檔），全部路徑使用絕對路徑，必要欄位依本節下方的欄位清單。
+3. 確認沒有待當前 Session 裁決的設計歧義或升級問題；有則先裁決或升級。
+4. 由子代理或子 Session 接手某一站，或由新 Session 接手協調時，接手者實讀 `handoff-checkpoint.md` 與其列出的全部檔案，並依角色規則重新載入 Persona 與 skill；任一列出的檔案讀取失敗時停止並回報，不依記憶重建。
+
+`handoff-checkpoint.md` 的必要欄位如下，全部路徑使用絕對路徑。
 
 - `lineSlug`、`work-root`。
 - 檢查點類型：`design-accepted` 或 `developer-collected`。
