@@ -272,3 +272,75 @@ body {
   margin: 0;
   color: var(--shell-text-muted);
 }
+
+.shell-inspect-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  max-height: 70vh;
+  overflow: auto;
+  padding: 12px;
+  color: var(--shell-text);
+  background: var(--shell-surface);
+  border: 1px solid var(--shell-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+  font-size: 13px;
+}
+
+.shell-inspect-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.shell-inspect-line {
+  margin: 0 0 4px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.shell-inspect-styles {
+  font-size: 12px;
+  color: var(--shell-text-muted);
+}
+
+.shell-inspect-message {
+  margin: 0 0 8px;
+  color: var(--shell-accent);
+}
+
+.shell-inspect-subheading {
+  margin: 12px 0 4px;
+  font-weight: 600;
+}
+
+.shell-inspect-input {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0;
+  padding: 6px;
+  color: var(--shell-text);
+  background: var(--shell-bg);
+  border: 1px solid var(--shell-border);
+  border-radius: 4px;
+  font: inherit;
+  resize: vertical;
+}
+
+.shell-inspect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shell-inspect-list {
+  padding-left: 20px;
+  margin: 0 0 8px;
+  line-height: 1.5;
+}

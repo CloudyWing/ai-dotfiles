@@ -155,8 +155,14 @@
     applyAnnotationInteractionState();
     el.resetDemo.disabled = false;
     el.frame.setAttribute('src', screen.file);
+    notifyScreenChange();
     markActiveNavItem();
     renderPanel(screen);
+  }
+
+  // 畫面切換或重設後通知外框的其他功能（例如開發版的標註模式），不帶 iframe 內容。
+  function notifyScreenChange() {
+    document.dispatchEvent(new CustomEvent('demo-shell:screen-change', { detail: { index: currentScreenIndex } }));
   }
 
   function toArray(value) {
@@ -301,8 +307,10 @@
     });
 
     if (el.layerRows && layers.length > 0) {
-      Array.prototype.forEach.call(el.layerRows.querySelectorAll('td:nth-child(4)'), function (cell) {
-        cell.className = 'shell-basis';
+      Array.prototype.forEach.call(el.layerRows.rows, function (row) {
+        if (row.cells.length >= 4) {
+          row.cells[3].className = 'shell-basis';
+        }
       });
     }
   }
@@ -398,6 +406,7 @@
     el.annotationToggle.textContent = '註解模式：' + (annotationOn ? '開' : '關');
     el.annotationToggle.setAttribute('aria-pressed', String(annotationOn));
     renderAnnotations();
+    document.dispatchEvent(new CustomEvent('demo-shell:annotation-change', { detail: { on: annotationOn } }));
   }
 
   function toggleAnnotation() {
@@ -414,6 +423,7 @@
       return;
     }
     el.frame.setAttribute('src', screen.file);
+    notifyScreenChange();
   }
 
   // 3. viewport 切換：改變 iframe 容器寬度
@@ -539,6 +549,22 @@
       el.screenList.appendChild(empty);
     }
   }
+
+  // 提供外框以外的檔案（開發版的 annotate.js）操作外框，不暴露內部狀態。
+  window.DemoShell = {
+    setAnnotation: function (on) {
+      annotationOn = !!on;
+      applyAnnotationInteractionState();
+    },
+    getCurrentScreen: function () {
+      var screen = currentScreen();
+
+      return screen ? { id: screen.id, name: screen.name, file: screen.file } : null;
+    },
+    getFrame: function () {
+      return el.frame;
+    }
+  };
 
   document.addEventListener('DOMContentLoaded', init);
 })();

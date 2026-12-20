@@ -203,9 +203,9 @@ policy.allow_implicit_invocation: true
 | 畫面覆蓋完整 | 需求摘要涵蓋的畫面皆已產出，無遺漏 |
 | 替身外觀有對應樣本頁 | 每個 samplePath 可讀且與 baseline-path 指定 app 相同；對照樣本與 Demo 的標記／CSS 及可見外觀。靜態無法重現者保留限制，不宣稱通過。主要元件無依據或對應錯誤為 Major；單一可定位路徑筆誤為 Minor |
 | 替身清單存在 | 外框版本 `demo-data.js` 的 substitutes 或精簡版交接資料，加上 Prototyper 回報，列每個替身名稱、來源與真實差異；無替身在回報明記「無替身」。清單缺失或替身未揭露為 Major；已揭露但一欄格式缺漏為 Minor |
-| 客戶版外框內容 | `client.html` 的說明面板只有畫面用途、待確認業務問題、註解三區，頁面原始碼不含版面層級、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據的區塊，外框不顯示 samplePath 與固定資料；每筆 `businessQuestions` 的 `text` 為一句話，寫出要客戶決定的業務事項與影響的畫面行為，不含版面或技術用語，依據欄位依「依據標註」列；註解只寫業務規則或使用者可見行為，不含模擬限制。出現開發版專屬區塊、samplePath 或固定資料為 Major；`businessQuestions` 的 `text` 混入版面或技術用語、句式不合，或註解混入模擬限制為 Minor |
+| 客戶版外框內容 | `client.html` 的說明面板只有畫面用途、待確認業務問題、註解三區，頁面原始碼不含版面層級、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據的區塊，外框不顯示 samplePath 與固定資料，也不載入 `annotate.js`、不含「標註模式」按鈕；每筆 `businessQuestions` 的 `text` 為一句話，寫出要客戶決定的業務事項與影響的畫面行為，不含版面或技術用語，依據欄位依「依據標註」列；註解只寫業務規則或使用者可見行為，不含模擬限制。出現開發版專屬區塊、samplePath、固定資料，或 `client.html` 載入 `annotate.js` 為 Major；`businessQuestions` 的 `text` 混入版面或技術用語、句式不合，或註解混入模擬限制為 Minor |
 | 依據標註 | `businessQuestions` 每筆含 `why`、`bases`、`nature`（`推論` 另含 `inferredFrom`）；陳述業務規則的註解與每列 `layers` 含 `bases` 與 `nature`；位置依 `requirement-context` skill「依據標註」的對外寫法。缺依據、缺性質、仍為字串項目，或寫出檔案路徑與行號為 Major；單一欄位格式缺漏為 Minor |
-| 開發版外框內容 | `dev.html` 的說明面板依序有畫面用途、版面層級、待確認業務問題、設計待決定事項（含候選值）、技術驗證待辦、替身與真實元件（真實元件、差異、契約來源）、操作依據、註解，不顯示 samplePath、固定資料或自增區塊（如色彩來源）；技術驗證待辦未混入 `businessQuestions` 或 `designPending`。缺任一必列區塊、顯示 samplePath 或固定資料、含自增區塊為 Major；項目歸類錯置或句式不合為 Minor |
+| 開發版外框內容 | `dev.html` 的說明面板依序有畫面用途、版面層級、待確認業務問題、設計待決定事項（含候選值）、技術驗證待辦、替身與真實元件（真實元件、差異、契約來源）、操作依據、註解，不顯示 samplePath、固定資料或自增區塊（如色彩來源）；工具列「標註模式」開啟的標註浮動面板屬工具列功能，不計入說明面板區塊；技術驗證待辦未混入 `businessQuestions` 或 `designPending`。缺任一必列區塊、顯示 samplePath 或固定資料、含自增區塊為 Major；項目歸類錯置或句式不合為 Minor |
 | 兩版共同畫面一致 | 客戶版與開發版同時請求時，兩個入口檔位於同一目錄，引用同一份 `screens/` 與 `demo-data.js`。兩版畫面不同源為 Major |
 | 寬度切換符合支援裝置 | `demo-data.js` 的 `devices` 與需求摘要 `## Demo 版本` 的支援裝置逐項相同，外框寬度按鈕依此產生；只有一種寬度時不顯示切換。不符為 Major |
 | 互動未超出宣告範圍 | 實讀畫面事件路徑與 allowedOperations、fixedData、patternSources，核對無真實寫入／外部呼叫、重設回固定起點；註解開啟時 iframe 唯讀且疊層顯示，關閉時移除疊層與清單 DOM 並恢復操作；businessQuestions 與 designPending 只顯示，不封鎖已確認操作。真實寫入、外部副作用或主要互動遺失為 Critical；能力超範圍、註解未關或重設錯誤為 Major；無行為影響的文字格式為 Minor |

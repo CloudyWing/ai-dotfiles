@@ -7,7 +7,49 @@
   <title>畫面</title>
   <link rel="stylesheet" href="screen.css">
 </head>
-<body>
+<body data-screen-id="screen-template">
   <div class="page"></div>
+  <script>
+    // 開發版標註模式的接收端：只回應外框送來的 annotate:start 與 annotate:stop，首次收到 start 時才載入 ../annotate.js。
+    (function () {
+      if (window.parent === window) {
+        return;
+      }
+
+      window.addEventListener('message', function (event) {
+        var message = event.data;
+
+        if (event.source !== window.parent || !message || message.source !== 'demo-shell') {
+          return;
+        }
+
+        if (message.type === 'annotate:stop') {
+          if (window.DemoAnnotateAgent) {
+            window.DemoAnnotateAgent.stop();
+          }
+
+          return;
+        }
+
+        if (message.type !== 'annotate:start') {
+          return;
+        }
+
+        if (window.DemoAnnotateAgent) {
+          window.DemoAnnotateAgent.start();
+          return;
+        }
+
+        var script = document.createElement('script');
+        script.src = '../annotate.js';
+        script.onload = function () {
+          if (window.DemoAnnotateAgent) {
+            window.DemoAnnotateAgent.start();
+          }
+        };
+        document.head.appendChild(script);
+      });
+    }());
+  </script>
 </body>
 </html>
