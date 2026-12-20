@@ -83,7 +83,7 @@
 | --- | --- |
 | `git rev-parse`、`git log`、`git show <rev>:<path>`、`git diff <rev> <rev>`、`git ls-tree` | `git status`、`git diff --cached`、`git diff`（比對工作樹）、`git diff HEAD`、`git ls-files -m`、`git ls-files -o` |
 
-execution root 的 git 資料常位於 execution root 之外：連結 worktree 在主 checkout 的 `.git\worktrees\<name>` 與 `.git`，submodule 在 superproject 的 `.git\modules\<name>`，repository 的子目錄在 repository 根目錄的 `.git`。入口啟動 Codex 前在沙盒外以 `git rev-parse --show-toplevel --git-dir --git-common-dir` 解析這些目錄。`.git` 是指標檔時先確認它們指回 repository 根目錄（連結 worktree 看 git-dir 內的 `gitdir` 檔，submodule 看 `core.worktree`），再把不在 execution root 之下者加入唯讀範圍，執行紀錄的 `permission.read_roots` 會列出它們。沙盒拒絕 git 切換目錄，沙盒內的 git 也會把 repository 判為他人擁有而拒絕使用，因此入口依型態對 Codex 行程設定下表的環境變數。解析或驗證失敗時入口印出警告，照常啟動。
+execution root 的 git 資料常位於 execution root 之外：連結 worktree 在主 checkout 的 `.git\worktrees\<name>` 與 `.git`，submodule 在 superproject 的 `.git\modules\<name>`，repository 的子目錄在 repository 根目錄的 `.git`。入口啟動 Codex 前在沙盒外以 `git rev-parse --show-toplevel --git-dir --git-common-dir` 解析這些目錄。`.git` 是指標檔時先確認它們指回 repository 根目錄（連結 worktree 看 git-dir 內的 `gitdir` 檔，submodule 看 `core.worktree`），再把不在 execution root 之下者加入唯讀範圍，執行紀錄的 `permission.read_roots` 會列出它們。部分執行環境的沙盒拒絕 git 切換目錄，沙盒內的 git 也會把 repository 判為他人擁有而拒絕使用，因此入口依型態對 Codex 行程設定下表的環境變數。解析或驗證失敗時入口印出警告，照常啟動。
 
 | execution root | 加入唯讀範圍 | 環境變數 |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ execution root 的 git 資料常位於 execution root 之外：連結 worktree �
 | 主 checkout 的子目錄 | 主 checkout 的 `.git` | `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_0`、`GIT_CONFIG_VALUE_0`，把主 checkout 根目錄設為 `safe.directory` |
 | 連結 worktree 或 submodule 的子目錄 | 同其根目錄 | `GIT_DIR`、`GIT_WORK_TREE`，`GIT_WORK_TREE` 為其根目錄 |
 
-沙盒拒絕 git 切換目錄，execution root 底下的目錄也一樣，`git -C <目錄>` 因此不可用。設定 `GIT_DIR` 時，所有 git 命令都作用於 execution root 的 repository，對其他 repository（含 execution root 內的巢狀 repository）須以 `--git-dir=<git 目錄> --work-tree=<工作樹目錄>` 明確指定，prompt 多一行說明這件事。父行程已設定 `GIT_DIR` 或 `GIT_WORK_TREE` 時，入口印出警告，上表的環境變數一律不設定，唯讀範圍照常加入。已設定 `GIT_CONFIG_COUNT` 時，`safe.directory` 接在既有索引之後；預定使用的索引已有 `GIT_CONFIG_KEY_<n>` 或 `GIT_CONFIG_VALUE_<n>` 時，同樣印出警告且不設定環境變數。
+沙盒是否允許 git 切換目錄依執行環境而定（本機曾實測拒絕，codex-cli 0.179.0 實測允許），拒絕時 execution root 底下的目錄也一樣，`git -C <目錄>` 會失敗。設定 `GIT_DIR` 時，所有 git 命令都作用於 execution root 的 repository，`git -C <目錄>` 即使成功也只改變工作目錄，對其他 repository（含 execution root 內的巢狀 repository）須以 `--git-dir=<git 目錄> --work-tree=<工作樹目錄>` 明確指定，prompt 多一行說明這件事。父行程已設定 `GIT_DIR` 或 `GIT_WORK_TREE` 時，入口印出警告，上表的環境變數一律不設定，唯讀範圍照常加入。已設定 `GIT_CONFIG_COUNT` 時，`safe.directory` 接在既有索引之後；預定使用的索引已有 `GIT_CONFIG_KEY_<n>` 或 `GIT_CONFIG_VALUE_<n>` 時，同樣印出警告且不設定環境變數。
 
 execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以外的已追蹤內容與歷史，機密樣式的拒絕規則不涵蓋 git 物件。
 

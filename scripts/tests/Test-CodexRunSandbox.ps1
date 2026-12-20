@@ -234,7 +234,8 @@ try {
             $cached = Invoke-SandboxProbe -Fixture $wtFixture -Command @('git', 'diff', '--cached', '--name-only') -Name 'git-wt-diff-cached'
             Assert-Equal 0 $cached.ExitCode ('git diff --cached --name-only 失敗：' + $cached.Text)
         }
-        # submodule fixture：submodule 的 core.worktree 使 git 必須 chdir，沙盒拒絕 chdir；GIT_DIR 與 GIT_WORK_TREE 讓 git 不必 chdir。
+        # submodule fixture：submodule 的 core.worktree 使 git 必須 chdir，部分執行環境的沙盒拒絕 chdir；GIT_DIR 與 GIT_WORK_TREE 讓 git 不必 chdir。
+        # codex-cli 0.179.0 實測時沙盒允許切換到存在的目錄，此時只開放唯讀範圍也能成功；本檔不以沙盒拒絕或允許切換目錄為前提。
         $superRoot = Join-Path $gitBase 'super'
         $null = New-Item -ItemType Directory -Path $superRoot -Force
         $null = Invoke-TestGit -WorkingDirectory $superRoot -Argument @('init', '-q', '-b', 'main')
@@ -259,7 +260,9 @@ try {
             Assert-True (-not $control.Text.Contains($subHead)) '輸出不應含 HEAD 的 SHA'
             $onlyReadRoot = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($subFixture.ExtraRead) }
             $partial = Invoke-SandboxProbe -Fixture $onlyReadRoot -Command @('git', 'rev-parse', 'HEAD') -Name 'git-sub-head-readroot-only'
-            Assert-True ($partial.ExitCode -ne 0) ('只開放唯讀範圍而不設環境變數時 git 應仍失敗（沙盒拒絕 chdir）：' + $partial.Text)
+            Write-Host ('  [觀察] 只開放唯讀範圍、不設 GIT_DIR 與 GIT_WORK_TREE 時 submodule 內的 git rev-parse HEAD：exit=' + $partial.ExitCode + '；輸出：' + (($partial.Text -replace '\s+', ' ').Trim()))
+            # 沙盒拒絕 chdir 時這裡會失敗；允許 chdir 時 git 依 core.worktree 找到工作樹，成功時只會回傳 submodule 自己的 HEAD。
+            if ($partial.ExitCode -eq 0) { Assert-True $partial.Text.Contains($subHead) ('只開放唯讀範圍而成功時應回傳 submodule 的 HEAD：' + $partial.Text) }
         }
 
         # repository 子目錄 fixture：主 repo 有 sub\a.txt 兩個 commit；linked worktree 在這些 commit 之後建立，子目錄 sub 同樣被追蹤。
@@ -335,18 +338,18 @@ try {
             Assert-True ($control.ExitCode -ne 0) ('預期失敗但結束碼為 0：' + $control.Text)
             Assert-True (-not $control.Text.Contains($sdRev2)) '輸出不應含 HEAD 的 SHA'
         }
-        # 設定 GIT_DIR 與 GIT_WORK_TREE 後，沙盒內的 git 命令預設都作用於 execution root 的 repository；沙盒拒絕 git 切換目錄（本機實測連 execution root 內的子目錄也被拒），
-        # 而且 git -C 本來就不改變 GIT_DIR 選定的 repository，因此不能用來查詢其他 repository。prompt 的 git 環境說明改為要求以 --git-dir 與 --work-tree 明確指定。這裡以另一個 repository（主 repo）實測。
+        # 設定 GIT_DIR 與 GIT_WORK_TREE 後，沙盒內的 git 命令預設都作用於 execution root 的 repository；部分執行環境的沙盒拒絕 git 切換目錄（本機曾實測拒絕），codex-cli 0.179.0 實測允許，
+        # 不論何者，git -C 都不改變 GIT_DIR 選定的 repository，因此不能用來查詢其他 repository。prompt 的 git 環境說明改為要求以 --git-dir 與 --work-tree 明確指定。這裡以另一個 repository（主 repo）實測。
         $crossFixture = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($subFixture.ExtraRead) + @($sdRepo.Root); Environment = $subFixture.Environment }
-        Test-Case 'SANDBOX-GIT-CROSS-REPO 設定 GIT_DIR 後，預設的 git 命令回傳 execution root 的 HEAD、git -C 其他目錄被沙盒拒絕切換；以 --git-dir 與 --work-tree 明確指定才回傳另一個 repository 自己的 HEAD 與差異' {
+        Test-Case 'SANDBOX-GIT-CROSS-REPO 設定 GIT_DIR 後，預設的 git 命令回傳 execution root 的 HEAD、git -C 其他目錄不會回傳另一個 repository 的 HEAD（沙盒拒絕切換則失敗，允許切換則只回傳 execution root 的 HEAD）；以 --git-dir 與 --work-tree 明確指定才回傳另一個 repository 自己的 HEAD 與差異' {
             Assert-True ($subHead -cne $sdRev2) '前置條件：兩個 repository 的 HEAD 必須不同'
             Assert-True ($subFixture.Environment.ContainsKey('GIT_DIR') -and $subFixture.Environment.ContainsKey('GIT_WORK_TREE')) '前置條件：fixture 應設有 GIT_DIR 與 GIT_WORK_TREE'
             $default = Invoke-SandboxProbe -Fixture $crossFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-cross-default'
             Assert-Equal 0 $default.ExitCode ('預設的 git rev-parse HEAD 失敗：' + $default.Text)
             Assert-True ($default.Text.Contains($subHead) -and -not $default.Text.Contains($sdRev2)) ('預設應回傳 execution root 的 HEAD：' + $default.Text)
             $changeDir = Invoke-SandboxProbe -Fixture $crossFixture -Command @('git', '-C', $sdRepo.Root, 'rev-parse', 'HEAD') -Name 'git-cross-C'
-            Assert-True ($changeDir.ExitCode -ne 0) ('git -C 其他目錄應被沙盒拒絕切換目錄：' + $changeDir.Text)
-            Assert-True (-not $changeDir.Text.Contains($sdRev2)) 'git -C 其他目錄不應回傳另一個 repository 的 HEAD'
+            Assert-True (-not $changeDir.Text.Contains($sdRev2)) ('git -C 其他目錄不應回傳另一個 repository 的 HEAD：' + $changeDir.Text)
+            if ($changeDir.ExitCode -eq 0) { Assert-True $changeDir.Text.Contains($subHead) ('git -C 其他目錄成功時應回傳 execution root 的 HEAD：' + $changeDir.Text) }
             $otherGitDir = Join-Path $sdRepo.Root '.git'
             $explicit = Invoke-SandboxProbe -Fixture $crossFixture -Command @('git', ('--git-dir=' + $otherGitDir), ('--work-tree=' + $sdRepo.Root), 'rev-parse', 'HEAD') -Name 'git-cross-explicit'
             Assert-Equal 0 $explicit.ExitCode ('--git-dir 與 --work-tree 明確指定失敗：' + $explicit.Text)
@@ -356,7 +359,7 @@ try {
             Assert-True $explicitDiff.Text.Contains('sub/a.txt') ('明確指定的 diff 應列出另一個 repository 的檔案：' + $explicitDiff.Text)
         }
         # execution root 內的巢狀 repository：GIT_DIR 與 GIT_WORK_TREE 選定派遣 repository，git -C <巢狀> 只改變工作目錄，不改變所選定的 repository。
-        # 本機 MXC 取證中，git -C 對巢狀 repository 與一般子目錄都以結束碼 128（Permission denied）失敗；本案例不以沙盒允許切換目錄為前提。
+        # 部分執行環境的 MXC 沙盒讓 git -C 對巢狀 repository 與一般子目錄都以結束碼 128（Permission denied）失敗，codex-cli 0.179.0 實測允許切換；本案例不以沙盒拒絕或允許切換目錄為前提。
         # 斷言只限兩項：若 git -C 成功，也只會回傳派遣 repository 的 HEAD；以 --git-dir 與 --work-tree 明確指定才取得巢狀 repository 的 HEAD 與檔案。
         $nestedHolder = Join-Path $subExec 'nested-holder'
         $nestedRepo = New-TestGitRepository -Directory $nestedHolder
@@ -365,7 +368,7 @@ try {
         $null = Invoke-TestGit -WorkingDirectory $nestedRepo.Root -Argument @('commit', '-q', '-m', 'nested-second')
         $nestedHead = [string](@(Invoke-TestGit -WorkingDirectory $nestedRepo.Root -Argument @('rev-parse', 'HEAD'))[0]).Trim()
         $nestedFixture = [pscustomobject]@{ Exec = $subExec; OutParent = $gitBase; Out = $gitOutDir; Base = $gitBase; Report = $gitReportDir; Ai = $aiAgentsRoot; ExtraRead = @($subFixture.ExtraRead); Environment = $subFixture.Environment }
-        Test-Case 'SANDBOX-GIT-NESTED-REPO execution root 內的巢狀 repository：git -C <巢狀> 不會回傳巢狀 repository 的 HEAD（本機沙盒拒絕切換目錄；若允許切換則只會回傳派遣 repository 的 HEAD），以 --git-dir 與 --work-tree 明確指定才回傳巢狀 repository 自己的 HEAD 與檔案' {
+        Test-Case 'SANDBOX-GIT-NESTED-REPO execution root 內的巢狀 repository：git -C <巢狀> 不會回傳巢狀 repository 的 HEAD（沙盒拒絕切換目錄則失敗；允許切換則只會回傳派遣 repository 的 HEAD），以 --git-dir 與 --work-tree 明確指定才回傳巢狀 repository 自己的 HEAD 與檔案' {
             Assert-True ($nestedHead -cne $subHead) '前置條件：巢狀 repository 與派遣 repository 的 HEAD 必須不同'
             $default = Invoke-SandboxProbe -Fixture $nestedFixture -Command @('git', 'rev-parse', 'HEAD') -Name 'git-nested-default'
             Assert-Equal 0 $default.ExitCode ('預設的 git rev-parse HEAD 失敗：' + $default.Text)
@@ -373,7 +376,7 @@ try {
             $changeDir = Invoke-SandboxProbe -Fixture $nestedFixture -Command @('git', '-C', $nestedRepo.Root, 'rev-parse', 'HEAD') -Name 'git-nested-C'
             Write-Host ('  [觀察] git -C <巢狀 repository> rev-parse HEAD：exit=' + $changeDir.ExitCode + '；回傳派遣 repository 的 HEAD=' + $changeDir.Text.Contains($subHead) + '；回傳巢狀 repository 的 HEAD=' + $changeDir.Text.Contains($nestedHead) + '；輸出：' + (($changeDir.Text -replace '\s+', ' ').Trim()))
             Assert-True (-not $changeDir.Text.Contains($nestedHead)) 'git -C <巢狀> 不應回傳巢狀 repository 的 HEAD（GIT_DIR 仍選定派遣 repository）'
-            # 本機 MXC 實測 git 切換目錄一律被拒（結束碼 128、Permission denied）；若沙盒日後允許切換，git -C 成功時也只會回傳派遣 repository 的 HEAD。
+            # 沙盒拒絕切換時結束碼為 128（Permission denied）；允許切換時 git -C 成功，也只會回傳派遣 repository 的 HEAD。
             if ($changeDir.ExitCode -eq 0) { Assert-True $changeDir.Text.Contains($subHead) 'git -C <巢狀> 成功時應回傳派遣 repository 的 HEAD' }
             # 對照：execution root 內不含 .git 的一般子目錄，記錄沙盒是否允許 git 切換進去。
             $plainDir = Join-Path $subExec 'plain-dir'

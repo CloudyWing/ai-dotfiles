@@ -93,7 +93,7 @@ function Get-RunGitSandboxSetting {
 
     # 沙盒內的 git 在下列三種執行目錄會失敗，入口在沙盒外解出所需的唯讀範圍與環境變數，由呼叫端併入權限計畫與子行程環境。
     #   linked worktree 根目錄：.git 是指標檔，git-dir 與 common-dir 位於執行目錄之外，開放兩者為唯讀即可。
-    #   submodule：除了開放 .git\modules\<name>，沙盒還拒絕 git 依 core.worktree 做的 chdir，需以 GIT_DIR 與 GIT_WORK_TREE 明確指定，git 才不必 chdir。
+    #   submodule：除了開放 .git\modules\<name>，部分執行環境的沙盒還拒絕 git 依 core.worktree 做的 chdir，需以 GIT_DIR 與 GIT_WORK_TREE 明確指定，git 才不必 chdir。
     #   repository 的子目錄：沙盒內找不到 repository，開放工作樹根目錄的 .git 後又因目錄擁有者不符被判為 dubious ownership，
     #     以環境變數只對工作樹根目錄設定 safe.directory；只設 GIT_DIR 不可行，git 會把子目錄當成工作樹根，pathspec 與 HEAD:./path 都不對。
     #   linked worktree 的子目錄：工作樹根目錄的 .git 指標檔在執行目錄之外，git 的目錄探索讀不到它，同 submodule 以 GIT_DIR 與 GIT_WORK_TREE 明確指定（不需 safe.directory）。
