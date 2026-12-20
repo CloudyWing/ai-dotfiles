@@ -30,11 +30,15 @@ policy.allow_implicit_invocation: true
 - 使用 `~/.ai-agents/templates/adr/0000-template.md` 的 frontmatter，`status` 為 `accepted` 或 `superseded`，`date` 填決定日，格式為 `yyyy-MM-dd`。補記既有決定時填決定日，並在來源註明是補記。尚未決定的事不成文。
 - 未被推翻的 ADR 刪除 frontmatter 的 `superseded-by` 欄，不保留空值。
 - 正文的 `Context`、`Decision` 與 `Consequences` 各以 1 至 3 句話完成，清單項目不計入句數。`Decision` 寫選了什麼、沒選什麼、為什麼，被捨棄的選項以清單列出，每項一句。欄位名稱、門檻數值、函式名稱與表格不寫入，改以路徑指向規則檔、skill 或程式。
-- ADR 採追加式寫入，不覆寫或重排既有 ADR。若舊決策被推翻，建立新序號的 ADR，並只更動舊 ADR 的 frontmatter：`status` 標為 `superseded`，`superseded-by` 填入新 ADR 的四位數序號，正文維持原樣。
+- ADR 是否已發佈依下列順序判定，命中即停止。
+  1. repo 有遠端（`git remote` 有輸出）且 ADR 進版控時，執行 `git log -1 --format=%H --remotes --follow -- <ADR 路徑>`。有輸出為已發佈，沒有輸出為尚未發佈；命令以非零結束碼失敗時視為已發佈。
+  2. repo 沒有遠端、ADR 為本機 ADR（`git check-ignore` 結束碼 0），或專案不是 Git 專案時，本 Session 建立的 ADR 為尚未發佈，其餘為已發佈。
+- 尚未發佈的 ADR，決策在發佈前改變時直接修改該 ADR，不另建推翻它的新 ADR，也不另外取得使用者同意。`date` 改為新的決定日；修改後的內容仍須通過「寫入門檻」與本節的格式規定，被捨棄的選項同樣附決定當時的來源。
+- 已發佈的 ADR 採追加式寫入，不覆寫或重排。若已發佈的決策被推翻，建立新序號的 ADR，並只更動舊 ADR 的 frontmatter：`status` 標為 `superseded`，`superseded-by` 填入新 ADR 的四位數序號，正文維持原樣。
 
 ## 驗證
 
 - 確認新檔案序號未與既有 ADR 衝突。
 - 確認 frontmatter 有 `status` 與 `date`，且正文每個區段符合 1 至 3 句話限制。
 - 確認 `Decision` 的被捨棄選項與理由都有決定當時的來源，且已寫出維護者可能做出的違反修改。
-- 確認既有 ADR 的正文未被改寫，推翻關係由新 ADR 的正文與舊 ADR 的 `superseded-by` 雙向表達。
+- 確認已發佈的 ADR 的正文未被改寫，推翻關係由新 ADR 的正文與舊 ADR 的 `superseded-by` 雙向表達。
