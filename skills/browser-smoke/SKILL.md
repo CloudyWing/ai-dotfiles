@@ -14,7 +14,7 @@ policy.allow_implicit_invocation: true
 
 | 工作 | 執行端 | 標註 |
 | --- | --- | --- |
-| 建置專案（需要建置命令時依派工判準選派），啟動或沿用本機服務並確認頁面可由瀏覽器開啟 | 建置由選派入口選出的 Claude 執行者承接；啟動由主 Agent 以背景進程執行，驗證結束後依 `instructions.md` §1.4「背景進程清理」關閉 | 建置 `-Type test -Tags build-test`，啟動不派 |
+| 建置專案（需要建置命令時依派工判準選派），啟動或沿用本機服務並確認頁面可由瀏覽器開啟 | 建置由選派入口選出的 Claude 執行者承接；啟動由主 Agent 以背景進程執行，沿用前依「驗證流程」第 2 步確認來源，驗證結束後依 `instructions.md` §1.4「背景進程清理」關閉 | 建置 `-Type test -Tags build-test`，啟動不派 |
 | 以 Playwright MCP 開啟頁面、執行操作流程（含以測試帳號登入）、擷取截圖與 console、network 證據 | 由外部測試取證執行者承接（順序見 `candidates`）；沒有可用的外部執行者時由選派入口選出的 Claude 執行者承接 | `-Type test -Tags browse`，以選派結果的 `executor.entry` 發動：`scripts/Invoke-AgyRun.ps1` 見 `agy-dispatch` skill `references/run.md`，`scripts/Invoke-CodexRun.ps1` 見 `codex-dispatch` skill `references/run.md`「測試取證（test）的 Codex 入口」。派遣檔與回收依 `dispatch-common` skill `references/run.md`「測試取證（test）」 |
 | 判讀截圖與證據是否符合預期、決定是否進入修正迴圈、產出報告 | Claude 端 | 不派 |
 
@@ -40,8 +40,15 @@ policy.allow_implicit_invocation: true
    - 若未提供，從本次 diff、路由設定或 README 找出受影響頁面。
    - 若無法判斷入口頁，回報需要使用者提供 URL 或啟動方式。
 2. **啟動或沿用本機服務**：
-   - 優先沿用已執行的 dev server。
-   - 若需啟動服務，使用專案既有 script，例如 `npm run dev`、`pnpm dev`、`yarn dev`、`dotnet run`。
+   - 目標 port 已有行程監聽時，先確認該行程屬於當前 work-root 才沿用；沒有監聽者時直接啟動本流程的服務。
+   - Windows 的確認方式：
+     1. 以 `Get-NetTCPConnection -State Listen -LocalPort <port>` 取得 `OwningProcess`。
+     2. 以 `Get-CimInstance Win32_Process -Filter "ProcessId=<pid>"` 取得該行程的 `ExecutablePath`、`CommandLine` 與 `ParentProcessId`，並以同一命令再取父行程一層。
+     3. 把 work-root 轉為完整路徑並補上結尾 `\`。兩個行程的 `ExecutablePath` 或 `CommandLine` 內任一路徑以此字串開頭（不分大小寫）時為相符。結尾分隔符號使 `<repo>\` 不會比中 `<repo>.wt\<slug>\` 這類共用字首的線 worktree。
+   - macOS 與 Linux 的確認方式：以 `lsof -a -p <pid> -d cwd -Fn` 取得行程的工作目錄，與 work-root 相同或位於其下時為相符。
+   - 取不到行程資訊、兩個欄位都不含路徑，或路徑不相符時，一律視為不符。
+   - 不符時不沿用，也不關閉既有服務。改用未被占用的 port 啟動本流程專屬的服務，指定 port 的方式依專案既有命令，例如 `dotnet run --urls http://127.0.0.1:<port>`、`npm run dev -- --port <port> --strictPort`；驗證結束依 `instructions.md` §1.4「背景進程清理」關閉。驗證報告的「URL / 頁面」寫實際 port 與「沿用」或「自行啟動」。
+   - 需啟動服務時，使用專案既有 script，例如 `npm run dev`、`pnpm dev`、`yarn dev`、`dotnet run`。
    - 不新增套件、不改 `.env`，也不讀取 `.env` 內容。若缺少帳號、測試資料或外部服務，明確回報阻塞條件。
 3. **使用瀏覽器檢查頁面**：
    - 優先使用當前環境提供的 Browser / browser-use / in-app browser 工具。這一步派給執行者時，工具範圍依「派遣分界」與 `executor-selection` skill「Claude 測試取證者派生契約」。
@@ -121,7 +128,7 @@ policy.allow_implicit_invocation: true
 
 ```text
 瀏覽器驗證：
-- URL / 頁面：
+- URL / 頁面（含 port 與「沿用」或「自行啟動」）：
 - 檢查項目：
 - 結果：
 - 修正迴圈：
