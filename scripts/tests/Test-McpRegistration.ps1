@@ -140,7 +140,7 @@ function New-UserMcpFile {
     $path = Join-Path (New-TestDirectory) 'claude.json'
     $existing = New-ExistingRegistrations -Template $script:template
     if ($IncludeFixedStdio) {
-        $existing['playwright'] = [ordered]@{ type = 'stdio'; command = 'cmd'; args = @('/c', 'npx', '-y', '@playwright/mcp@latest'); env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $PlaywrightDir } }
+        $existing['playwright'] = [ordered]@{ type = 'stdio'; command = 'cmd'; args = @('/c', 'npx', '-y', '@playwright/mcp@latest', '--isolated', '--caps=storage'); env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $PlaywrightDir } }
         $existing['flaui-mcp'] = [ordered]@{ type = 'stdio'; command = $FlaUICommand; args = @(); env = [ordered]@{} }
     }
     foreach ($name in $Exclude) { $existing.Remove($name) }
@@ -1197,7 +1197,7 @@ try {
     }
 
     # ---- Playwright MCP（Claude Code 使用者層） ----
-    $playwrightArguments = @('mcp', 'add', '-e', ('PLAYWRIGHT_MCP_OUTPUT_DIR=' + $testPlaywrightDir), '--transport', 'stdio', '--scope', 'user', 'playwright', '--', 'cmd', '/c', 'npx', '-y', '@playwright/mcp@latest')
+    $playwrightArguments = @('mcp', 'add', '-e', ('PLAYWRIGHT_MCP_OUTPUT_DIR=' + $testPlaywrightDir), '--transport', 'stdio', '--scope', 'user', 'playwright', '--', 'cmd', '/c', 'npx', '-y', '@playwright/mcp@latest', '--isolated', '--caps=storage')
     function Invoke-PlaywrightRegistration {
         param([string]$UserMcp, [string]$OutputDir = '', [string]$LocalAppData = $script:testLocalAppData, [switch]$WhatIfRun, [string[]]$Target = @('playwright'))
         $codex = New-CodexFixture -Text $baseConfig
@@ -1209,7 +1209,7 @@ try {
         $codex = New-CodexFixture -Text $baseConfig
         return (Invoke-Captured { Invoke-McpRegistrationCheck -Target @('playwright') -McpTemplatePath $mcpTemplatePath -UserMcpPath $UserMcp -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -PlaywrightOutputDir $OutputDir -LocalAppData $LocalAppData })
     }
-    Test-Case 'PW01 未登記時以假 claude 收到一次 mcp add：引數序逐項等於 mcp add -e PLAYWRIGHT_MCP_OUTPUT_DIR=<dir> --transport stdio --scope user playwright -- cmd /c npx -y @playwright/mcp@latest；沒有問題；不碰 Codex 設定檔' {
+    Test-Case 'PW01 未登記時以假 claude 收到一次 mcp add：引數序逐項等於 mcp add -e PLAYWRIGHT_MCP_OUTPUT_DIR=<dir> --transport stdio --scope user playwright -- cmd /c npx -y @playwright/mcp@latest --isolated --caps=storage；沒有問題；不碰 Codex 設定檔' {
         Reset-Stubs
         $userMcp = New-UserMcpFile -Exclude @('playwright')
         $captured = Invoke-PlaywrightRegistration -UserMcp $userMcp
@@ -1232,7 +1232,7 @@ try {
         foreach ($key in $variants.Keys) {
             $userMcp = New-UserMcpFile -Exclude @('playwright')
             $document = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($userMcp)) -AsHashTable
-            $entry = [ordered]@{ type = 'stdio'; command = 'cmd'; args = @('/c', 'npx', '-y', '@playwright/mcp@latest'); env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $testPlaywrightDir } }
+            $entry = [ordered]@{ type = 'stdio'; command = 'cmd'; args = @('/c', 'npx', '-y', '@playwright/mcp@latest', '--isolated', '--caps=storage'); env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $testPlaywrightDir } }
             & $variants[$key] $entry
             $document['mcpServers']['playwright'] = $entry
             [IO.File]::WriteAllText($userMcp, ($document | ConvertTo-Json -Depth 8), $utf8)
@@ -1357,12 +1357,15 @@ try {
         finally { $env:PATH = $savedPath }
         $noNpx.Result[0] -eq 0 -and (($noNpx.Info -join "`n") -match '備註：找不到 npx；Playwright MCP 啟動時會失敗。腳本不安裝 Node\.js')
     }
-    Test-Case 'PW12 漂移檢查：登記內容的 npx 引數（-y @playwright/mcp@latest）與登錄表 codex-test 的 playwright 設定相同；codex-test 的 playwright 仍有 PLAYWRIGHT_MCP_OUTPUT_DIR 環境變數' {
+    Test-Case 'PW12 漂移檢查：登記內容的套件規格（-y @playwright/mcp@latest）與登錄表 codex-test 的 playwright 設定相同，登記多出的引數恰為 --isolated 與 --caps=storage；codex-test 的 playwright 仍有 PLAYWRIGHT_MCP_OUTPUT_DIR 環境變數' {
         $registry = Get-Content -LiteralPath (Join-Path $repoRoot 'scripts\dispatch\executor-registry.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $codexTest = @($registry.executors | Where-Object { $_.id -ceq 'codex-test' })[0]
         $codexPlaywright = $codexTest.profileSettings.mcpServers.playwright
         $definition = Get-PlaywrightMcpDefinition -OutputDir $testPlaywrightDir
-        $definition.Args[1] -ceq $codexPlaywright.command -and (@($definition.Args | Select-Object -Skip 2) -join ' ') -ceq (@($codexPlaywright.args) -join ' ') -and @($codexPlaywright.envVars) -contains 'PLAYWRIGHT_MCP_OUTPUT_DIR' -and
+        $registeredPackageArguments = @($definition.Args | Select-Object -Skip 2)
+        $codexArguments = @($codexPlaywright.args)
+        $extraArguments = @($registeredPackageArguments | Select-Object -Skip $codexArguments.Count)
+        $definition.Args[1] -ceq $codexPlaywright.command -and (@($registeredPackageArguments | Select-Object -First $codexArguments.Count) -join ' ') -ceq ($codexArguments -join ' ') -and ($extraArguments -join ',') -ceq '--isolated,--caps=storage' -and @($codexPlaywright.envVars) -contains 'PLAYWRIGHT_MCP_OUTPUT_DIR' -and
         $definition.Command -ceq 'cmd' -and $definition.Args[0] -ceq '/c' -and $definition.Env['PLAYWRIGHT_MCP_OUTPUT_DIR'] -ceq $testPlaywrightDir
     }
     Test-Case 'PW13 範本不被改動：Read-ClaudeMcpTemplate 仍回傳 12 個伺服器且不含 playwright 與 flaui-mcp；Invoke-ClaudeMcpStep 的 Group 驗證集合仍是 mcp-lab、infra-lab' {
@@ -1605,7 +1608,7 @@ try {
         $outputDirectory = Join-Path $environment.Root 'pw-out'
         $run = Invoke-RegisterScript -Environment $environment -Arguments @('-Playwright', '-PlaywrightOutputDir', $outputDirectory)
         $calls = @(Get-Content -LiteralPath $environment.CallLog)
-        $expectedPattern = '^mcp add -e PLAYWRIGHT_MCP_OUTPUT_DIR=' + [regex]::Escape($outputDirectory) + ' --transport stdio --scope user playwright -- cmd /c npx -y @playwright/mcp@latest\s*$'
+        $expectedPattern = '^mcp add -e PLAYWRIGHT_MCP_OUTPUT_DIR=' + [regex]::Escape($outputDirectory) + ' --transport stdio --scope user playwright -- cmd /c npx -y @playwright/mcp@latest --isolated --caps=storage\s*$'
 
         $relativeEnvironment = New-ScriptEnvironment
         $relativeRun = Invoke-RegisterScript -Environment $relativeEnvironment -Arguments @('-Playwright', '-PlaywrightOutputDir', '.\rel-out') -WorkingDirectory $relativeEnvironment.Root
@@ -1627,7 +1630,7 @@ try {
         $before = Get-FileSnapshot -Directory $environment.Root
         $missing = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-Playwright', '-PlaywrightOutputDir', $outputDirectory)
         $missingUnchanged = $before -ceq (Get-FileSnapshot -Directory $environment.Root)
-        $registered = [ordered]@{ mcpServers = [ordered]@{ playwright = [ordered]@{ type = 'stdio'; command = 'cmd'; args = @('/c', 'npx', '-y', '@playwright/mcp@latest'); env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $outputDirectory } } } }
+        $registered = [ordered]@{ mcpServers = [ordered]@{ playwright = [ordered]@{ type = 'stdio'; command = 'cmd'; args = @('/c', 'npx', '-y', '@playwright/mcp@latest', '--isolated', '--caps=storage'); env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $outputDirectory } } } }
         [IO.File]::WriteAllText((Join-Path $environment.UserProfile '.claude.json'), ($registered | ConvertTo-Json -Depth 8), $utf8)
         $ok = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-Playwright', '-PlaywrightOutputDir', $outputDirectory)
         $missing.ExitCode -eq 1 -and $missingUnchanged -and $missing.StdOut -match '\[缺少\] playwright' -and $ok.ExitCode -eq 0 -and $ok.StdOut -match '\[符合\] playwright' -and -not (Test-Path -LiteralPath $environment.CallLog)

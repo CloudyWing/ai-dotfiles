@@ -18,7 +18,7 @@
 | `ai-sessions/screenshots/` | 測試取證後要留存的截圖 | 保留，刪除與否由你決定 |
 | `ai-sessions/style-baselines/` | 從專案掃描出的樣式基準與元件樣本頁，供畫面設計與 Demo 引用 | 保留，刪除與否由你決定 |
 | `ai-sessions/ui-demo/` | 先做 Demo 時產出的畫面 | 保留，刪除與否由你決定 |
-| `ai-sessions/test-context/` | 測試環境資料檔 `test-context.md`：受測程式的啟動方式、測試帳號與測試資料的重置方式。密碼由你自行填入 | 保留，不自動清理 |
+| `ai-sessions/test-context/` | 測試環境資料檔 `test-context.md`：受測程式的啟動方式、測試帳號與測試資料的重置方式。密碼由你自行填入。同目錄的 `auth-state.json` 是登入狀態檔，供 Claude 取證者載入，由 `wing-ai login-state` 以測試帳號登入後產生，內容等同登入憑證，不要複製到對話或文件 | 保留，不自動清理 |
 | `ai-sessions/report/coordination/` | 同時協調多條線時的跨線全貌文件 | 保留，刪除與否由你決定 |
 
 各類產物的落點規則見 [session-artifacts skill](../skills/session-artifacts/SKILL.md)，清理範圍見 `instructions.md` §1.4。

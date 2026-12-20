@@ -155,7 +155,7 @@ flowchart TD
 | 事實校閱 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 承接 |
 | 影像產生 | 外部執行者 |
 | UI Demo 起草 | 受理帶 `uiux` 標籤任務的外部執行者；沒有可用者時由 Claude subagent 承接。其他設計起草由 Claude 承接 |
-| 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUI.Mcp 承接 |
+| 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUI.Mcp 承接。需要登入時，外部執行者讀取測試環境資料檔的測試帳號；由 Claude subagent 承接時改為載入以 `wing-ai login-state` 產生的登入狀態檔 |
 
 功能線在 Claude Code 與 Analyst 討論需求即可，後續的設計、實作與審查由主 Agent 發動，不需手動切換平台。執行者的名單與順序由 `scripts/dispatch/executor-registry.json` 決定，規則見 `rules/claude/30-dispatch.md`。
 
@@ -283,6 +283,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 | `install` | 新電腦安裝的最後一步，提權執行 Setup 並把 `wing-ai` 加入使用者 PATH |
 | `update` | `git pull --rebase`，需要時提權重跑 Setup |
 | `mcp` | 以問答登記 MCP 伺服器，可加 `-Replace` 改用預期內容重新登記 |
+| `login-state` | 在受測程式以測試帳號登入並存下登入狀態檔（`.local/ai-sessions/test-context/auth-state.json`），供 Claude 取證者載入。網址優先取自專案的 `launchSettings.json`，可用 `-Url` 指定，`-WorkRoot` 指定專案根目錄。前置為 Node.js 20 以上、Playwright 與 Google Chrome，缺少時只列出安裝命令 |
 | `Register-McpServer`、`New-CodexDispatchAccount`、`Clear-CodexAccountHealth`、`Clear-AgyHealth`、`Get-LineCost`、`Get-ClaudeSessionUsage`、`Invoke-WorkOverviewCleanup`、`Get-MemoryInventory` | 原樣轉送到 `scripts/` 下同名腳本，參數與直接執行相同 |
 
 **安裝與設定**
@@ -299,6 +300,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 | --- | --- |
 | `Clear-CodexAccountHealth.ps1` | 清除派工帳號被暫時略過的記錄，重新訂閱後執行 |
 | `Clear-AgyHealth.ps1` | 清除 Antigravity 被暫時略過的記錄，額度提前恢復後執行 |
+| `Use-LoginState.ps1` | 供 Claude 取證者檢查、暫存與清除登入狀態檔，不輸出檔案內容 |
 
 其餘派工腳本（選派、執行、紀錄、額度查詢）供 Agent 使用，用法見 `dispatch-common`、`codex-dispatch`、`agy-dispatch` 與 `executor-selection` skill。
 

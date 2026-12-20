@@ -19,7 +19,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 - **跨 Session 脈絡紀錄**：耐久的環境前置作業與已知陷阱存入專案根目錄 `AGENTS.local.md` 的「環境前置作業與已知陷阱」節（分工見 `instructions.md` §1.4「專案本機資料的分工」）；覆寫備份存入 `<work-root>/.local/ai-sessions/history/<lineSlug>/`；改寫前的還原點依 `instructions.md` §1.4「腳本改寫安全」，Git 工作樹內為檢查點 ref，工作樹外為 `<work-root>/.local/ai-sessions/backups/`。
 - **專案規範**：換機器仍適用的 `AGENTS.md`、`CLAUDE.md`、`GLOSSARY.md` 與 `docs/adr/` 存放於專案原本的規範位置，不歸入 `.local/`。`docs/adr/` 是否進版控依專案 `.gitignore`，判定見 `adr` skill「建立規則」。
 - **過程性可棄**：一次性腳本、終端輸出、日誌與暫存下載存入 `<work-root>/.local/ai-sessions/scratch/`。
-- **需保留非交付**：整合任務素材、截圖、樣式基準、Demo 畫面與測試環境資料檔分別存入 `<work-root>/.local/ai-sessions/inputs/`、`screenshots/`、`style-baselines/`、`ui-demo/` 與 `test-context/test-context.md`。測試取證的截圖在派遣的輸出目錄內產生，收下後把需要保留的複製到 `screenshots/`。測試環境資料檔的建立與使用見「測試環境資料檔」。
+- **需保留非交付**：整合任務素材、截圖、樣式基準、Demo 畫面、測試環境資料檔與登入狀態檔分別存入 `<work-root>/.local/ai-sessions/inputs/`、`screenshots/`、`style-baselines/`、`ui-demo/`、`test-context/test-context.md` 與 `test-context/auth-state.json`。測試取證的截圖在派遣的輸出目錄內產生，收下後把需要保留的複製到 `screenshots/`。測試環境資料檔與登入狀態檔的建立與使用見「測試環境資料檔」。
 - **交付產物**：使用者預期交付的資料檔、程式碼與文件存放於專案原本的位置，不放入 `.local/ai-sessions/`。
 
 ## work-root 判定細則
@@ -40,13 +40,20 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 
 ## 測試環境資料檔
 
-本機 E2E 與測試取證需要登入時，兩端的執行者都讀專案層的 `<work-root>/.local/ai-sessions/test-context/test-context.md`。測試帳號跨線共用，壽命長於任何一條線，因此不放在線目錄。
+本機 E2E 與外部執行者的測試取證需要登入時，讀專案層的 `<work-root>/.local/ai-sessions/test-context/test-context.md`；Claude 取證者改載入本節後段的登入狀態檔。測試帳號跨線共用，壽命長於任何一條線，因此不放在線目錄。
 
 - 內容：受測程式的啟動方式與網址、測試帳號與密碼（含各帳號的角色與用途）、測試資料的重置方式、不可操作的資料範圍。骨架以 `templates/test-context.md.template` 為準。
 - 保留：屬保留性質，不在任務結束的自動清理範圍，位於 `.local/`，不進版控。
 - 外送：檔案內容會隨執行端讀取送到模型服務端，只放專為測試建立的帳號，不放正式環境或個人帳號。檔名不落在機密檔樣式內，專案自己的 `.env`、`*.pem`、`*.key`、`secrets.*` 仍不得列入派遣檔，也不得要求執行端讀取（Codex 由命令沙盒阻擋；agy 是否拒讀未實測）。
 - 建立：Agent 不自行建立帳號，也不把其他來源的帳密抄進來。需要登入而此檔不存在時，依範本在固定位置建立，把能從專案讀到的欄位（啟動命令、網址與連接埠、seed 資料中已有的測試帳號名稱）先填好，密碼欄留空，在對話以可點擊的檔案連結列出該檔與待填欄位後停止，等使用者直接編輯填入密碼並回覆已填妥，Agent 讀檔確認待填欄位都有值再繼續。密碼不經由對話提供。
-- 派工：`test` 派遣把此檔的絕對路徑填入派遣檔 `test_context_file`，見 `dispatch-common` skill `references/run.md`「測試取證（test）」。
+- 派工：`test` 派遣由外部執行者承接時，把此檔的絕對路徑填入派遣檔 `test_context_file`，見 `dispatch-common` skill `references/run.md`「測試取證（test）」。由 Claude 執行者承接的取證者不使用帳密，改載入下列登入狀態檔。
+
+登入狀態檔 `<work-root>/.local/ai-sessions/test-context/auth-state.json` 與測試環境資料檔同目錄，供 Claude 取證者載入。
+
+- 產生：使用者在 work-root 執行 `wing-ai login-state`，以測試帳號在開啟的瀏覽器登入。Agent 不自行產生，也不輸入帳密。
+- 保留：屬保留性質，不在任務結束的自動清理範圍，位於 `.local/`，不進版控。新的狀態檔取代舊檔，不留備份，因為狀態檔等同登入憑證，不增加副本。
+- 外送：內容等同登入憑證，不以 Read 或任何命令輸出，不送入對話、派遣檔與報告。Claude 取證者經 `scripts/Use-LoginState.ps1` 暫存到 Playwright MCP 輸出目錄的 `login-state/` 後以 `browser_set_storage_state` 載入，結束時清除暫存。外部執行者不載入此檔。
+- 檢查：`pwsh -NoProfile -File scripts/Use-LoginState.ps1 -Action Status -WorkRoot <work-root>` 輸出狀態（`valid`、`expired`、`invalid`、`missing`）與到期時間，不輸出內容。
 
 ## 線登記與 LineContext
 

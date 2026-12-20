@@ -24,7 +24,7 @@ wing-ai mcp -Replace mcp-lab
 - 已存在且內容與預期相同的登記會略過。內容不同時預設保留現有登記，只提示哪個欄位不同。加上 `-Replace` 才改用預期內容，它會先備份 `~\.claude.json`，再逐項移除舊登記並重新登記；重新登記失敗時，訊息附上備份檔路徑。`-Replace` 不能與 `-Check` 一起使用。
 - `-McpLabHost` 指定 mcp-lab 的主機位址，預設 `127.0.0.1`，埠號依範本。mcp-lab 跑在其他主機時使用，只能搭配 `-McpLab`，或沒有指定項目的 `-Check`。
 - `-FlaUI` 把執行檔路徑寫入 Codex 桌面版與各派工帳號的設定檔，並登記到 Claude Code 使用者層（名稱 `flaui-mcp`）。預設路徑為 `%LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe`，用 `-FlaUIPath` 指定其他路徑。
-- `-Playwright` 把 Playwright MCP 登記到 Claude Code 使用者層。前置需要 Node.js 20 以上（`npx`）與 Google Chrome。`wing-ai mcp playwright` 發現缺少時，會逐項詢問是否以 winget 安裝（`OpenJS.NodeJS.LTS`、`Google.Chrome`），安裝完成才登記；直接執行 `Register-McpServer.ps1 -Playwright` 不安裝前置。其他瀏覽器的安裝方式見 [Playwright MCP 的安裝說明](https://playwright.dev/mcp/installation)。
+- `-Playwright` 把 Playwright MCP 登記到 Claude Code 使用者層。前置需要 Node.js 20 以上（`npx`）與 Google Chrome。`wing-ai mcp playwright` 發現缺少時，會逐項詢問是否以 winget 安裝（`OpenJS.NodeJS.LTS`、`Google.Chrome`），安裝完成才登記；直接執行 `Register-McpServer.ps1 -Playwright` 不安裝前置。其他瀏覽器的安裝方式見 [Playwright MCP 的安裝說明](https://playwright.dev/mcp/installation)。登記的啟動引數含 `--isolated`（瀏覽器 profile 只存在記憶體，瀏覽器關閉後不保留 Cookie 與登入狀態）與 `--caps=storage`（啟用載入登入狀態檔的工具，登入狀態檔以 `wing-ai login-state` 產生）。已登記過 Playwright MCP 而引數不含這兩項時，執行 `wing-ai mcp -Replace playwright` 重新登記，並重新啟動 Claude Code 的 Session。
 - 加上 `-WhatIf` 預覽，不寫入任何東西。
 - 加上 `-Check` 唯讀檢查，缺少任一項時結束碼為 1。檢查 mcp-lab 時，沒有指定 `-McpLabHost` 就以已登記的主機為預期。
 

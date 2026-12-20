@@ -11,7 +11,7 @@
 -Replace    已登記但內容與預期不同的項目改用預期內容：先把 ~\.claude.json 備份到 -BackupRoot，再以 claude mcp remove 移除舊登記並重新登記。不能與 -Check 一起使用。
             取代失敗時訊息含備份檔路徑；舊登記已移除而新登記失敗時以結束碼 1 回報。沒有 -Replace 時已存在而不同的項目維持保留，只回報。
 -InfraLab   把 infra-lab 登記到 Claude Code 使用者層（已存在而不同時，加 -Replace 取代）。首次登記需要 -InfraLabDistro 與 -InfraLabWslRepo，值取自在 WSL 內執行 task mcp:config 印出的命令；登記後存於 ~\.claude.json，重跑不必再提供。
--Playwright 把 Playwright MCP（cmd /c npx -y @playwright/mcp@latest，與 Codex test 檔位相同）登記到 Claude Code 使用者層，名稱 playwright，已存在者預設不覆寫。
+-Playwright 把 Playwright MCP（cmd /c npx -y @playwright/mcp@latest --isolated --caps=storage；套件規格與 Codex test 檔位相同，--isolated 使瀏覽器 profile 只存在記憶體，--caps=storage 啟用載入登入狀態檔的工具）登記到 Claude Code 使用者層，名稱 playwright，已存在者預設不覆寫。
             以環境變數 PLAYWRIGHT_MCP_OUTPUT_DIR 設定輸出目錄，預設為 %LOCALAPPDATA%\ai-agents\playwright-mcp（這台電腦的所有專案共用），可用 -PlaywrightOutputDir 指定（相對路徑會先轉成絕對路徑）。
             預設值與目前的工作目錄、repo 或連結的 worktree 無關，從任何位置執行結果相同。只有未指定 -PlaywrightOutputDir 時才需要 %LOCALAPPDATA%，未設定時不登記並回報，改以 -PlaywrightOutputDir 指定即可登記。腳本不安裝 Node.js、Chrome 或 Playwright 瀏覽器。
 -FlaUI      把 FlaUI.Mcp 執行檔路徑寫入 Codex 桌面版設定檔（~\.codex\config.toml）的 [mcp_servers.flaui-mcp] 的 command，並同步更新 .local\machine.json 的 codex_accounts 登記的每個派工帳號的 config.toml；

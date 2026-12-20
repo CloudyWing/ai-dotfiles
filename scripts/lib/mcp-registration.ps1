@@ -541,7 +541,8 @@ function Get-FlaUIMachineCheckItem {
 }
 
 function Get-PlaywrightMcpDefinition {
-    # Playwright MCP 在 Claude Code 使用者層的登記內容（單一常數來源）。命令與引數與 Codex test 檔位（登錄表 codex-test 的 playwright）相同，沿用 @playwright/mcp@latest；
+    # Playwright MCP 在 Claude Code 使用者層的登記內容（單一常數來源）。套件規格與 Codex test 檔位（登錄表 codex-test 的 playwright）相同，沿用 @playwright/mcp@latest，另加 --isolated 與 --caps=storage：
+    # --isolated 使瀏覽器 profile 只存在記憶體，登入狀態檔載入的 Cookie 不寫入磁碟，瀏覽器關閉後即消失；--caps=storage 啟用 browser_set_storage_state，供 Claude 取證者載入 wing-ai login-state 產生的狀態檔；
     # 原生 Windows 的 npx 是批次檔，以 cmd /c 啟動使 CLI 不論是否直接啟動批次檔都能執行。輸出目錄以環境變數 PLAYWRIGHT_MCP_OUTPUT_DIR 設定，避免自動命名的檔案落在受測專案的根目錄。
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$OutputDir)
@@ -549,7 +550,7 @@ function Get-PlaywrightMcpDefinition {
     return [pscustomobject]@{
         Name         = 'playwright'
         Command      = 'cmd'
-        Args         = @('/c', 'npx', '-y', '@playwright/mcp@latest')
+        Args         = @('/c', 'npx', '-y', '@playwright/mcp@latest', '--isolated', '--caps=storage')
         Env          = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $OutputDir }
         CommandMatch = 'cmd-leaf'
         PathValues   = @($OutputDir)
@@ -779,7 +780,7 @@ function Invoke-McpRegistrationCheck {
         else {
             $definition = Get-PlaywrightMcpDefinition -OutputDir $resolved.Path
             $items.Add((Get-ClaudeFixedStdioCheckItem -Definition $definition -Registered $registeredFixed -Target 'playwright' -ItemName $playwrightName `
-                        -Expected ('stdio，經 cmd /c npx -y @playwright/mcp@latest 啟動，輸出目錄為 ' + $resolved.Path) -RegisterHint '執行 Register-McpServer.ps1 -Playwright 登記'))
+                        -Expected ('stdio，經 cmd /c npx -y @playwright/mcp@latest --isolated --caps=storage 啟動，輸出目錄為 ' + $resolved.Path) -RegisterHint '執行 Register-McpServer.ps1 -Playwright 登記'))
         }
         if ($null -eq (Get-Command -Name 'npx' -ErrorAction SilentlyContinue)) {
             $notes.Add('找不到 npx；Playwright MCP 啟動時會失敗。腳本不安裝 Node.js')

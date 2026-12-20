@@ -162,11 +162,11 @@ exit `$LASTEXITCODE
         Assert-Equal 'ExternalScript' $run.StdOut.Trim()
         $true
     }
-    Test-Case 'T-help wing-ai help 結束碼 0，列出 11 個子命令名稱' {
+    Test-Case 'T-help wing-ai help 結束碼 0，列出 12 個子命令名稱' {
         $child = "`$env:PATH = '$binDirectory;' + `$env:PATH`nwing-ai help`nexit `$LASTEXITCODE"
         $run = Invoke-TestChild -ScriptText $child
         Assert-Equal 0 $run.ExitCode $run.StdErr
-        foreach ($name in @('install', 'update', 'mcp', 'Register-McpServer', 'New-CodexDispatchAccount', 'Clear-CodexAccountHealth', 'Clear-AgyHealth', 'Get-LineCost', 'Get-ClaudeSessionUsage', 'Invoke-WorkOverviewCleanup', 'Get-MemoryInventory')) {
+        foreach ($name in @('install', 'update', 'mcp', 'login-state', 'Register-McpServer', 'New-CodexDispatchAccount', 'Clear-CodexAccountHealth', 'Clear-AgyHealth', 'Get-LineCost', 'Get-ClaudeSessionUsage', 'Invoke-WorkOverviewCleanup', 'Get-MemoryInventory')) {
             Assert-True ($run.StdOut -match ('(?m)^\s+' + [regex]::Escape($name) + '(\s|$)')) ('說明缺少 ' + $name + '：' + $run.StdOut)
         }
         $true
@@ -189,6 +189,21 @@ exit `$LASTEXITCODE
         $eof = Invoke-TestChild -ScriptText $eofChild
         Assert-Equal 0 $eof.ExitCode $eof.StdOut
         Assert-True ($eof.StdOut.Contains('沒有選擇任何項目')) $eof.StdOut
+        $true
+    }
+    Test-Case 'T-internal login-state 經分派器到達函式：work-root 在 Git 工作樹內但 .local 未被忽略時印出 work-root 並停止，結束碼 1，不執行 npx' {
+        $repoDirectory = Join-Path $tempBase 'login-state-repo'
+        $null = New-Item -ItemType Directory -Path $repoDirectory -Force
+        & git -C $repoDirectory init --quiet
+        Assert-Equal 0 $LASTEXITCODE 'git init 失敗'
+        $emptyConfig = Join-Path $tempBase 'empty-gitconfig'
+        [IO.File]::WriteAllText($emptyConfig, '')
+        # 使用者的全域 excludes 可能已忽略 .local，測試改用空的全域設定。
+        $child = "`$env:PATH = '$binDirectory;' + `$env:PATH`n`$env:GIT_CONFIG_GLOBAL = '$emptyConfig'`n`$env:GIT_CONFIG_NOSYSTEM = '1'`n`$env:XDG_CONFIG_HOME = '$tempBase'`nwing-ai login-state -WorkRoot '$repoDirectory'`nexit `$LASTEXITCODE"
+        $run = Invoke-TestChild -ScriptText $child
+        Assert-Equal 1 $run.ExitCode $run.StdOut
+        Assert-True ($run.StdOut.Contains('work-root: ' + $repoDirectory)) $run.StdOut
+        Assert-True ($run.StdOut.Contains('.local 未被 Git 忽略')) $run.StdOut
         $true
     }
     Test-Case 'T-internal install 與 update 經分派器到達函式：入口不在 <USERPROFILE>\.ai-agents 時印出「入口不在」並結束碼 1，不執行 git 與 Setup' {

@@ -24,9 +24,10 @@ $passThroughCommand = @(
     'Get-MemoryInventory'
 )
 $internalCommand = [ordered]@{
-    'install' = '在新電腦完成 Setup 與入口註冊（提權執行 Setup）'
-    'update'  = 'git pull --rebase 後以 Setup -Check 判定，需要時提權重跑 Setup'
-    'mcp'     = '以命令列問答登記 MCP 伺服器（mcp-lab、infra-lab、flaui、playwright）'
+    'install'     = '在新電腦完成 Setup 與入口註冊（提權執行 Setup）'
+    'update'      = 'git pull --rebase 後以 Setup -Check 判定，需要時提權重跑 Setup'
+    'mcp'         = '以命令列問答登記 MCP 伺服器（mcp-lab、infra-lab、flaui、playwright）'
+    'login-state' = '以 Playwright codegen 登入受測程式並存下登入狀態檔'
 }
 
 function Show-EntryUsage {
@@ -57,6 +58,7 @@ if ($internalMatch.Count -eq 1) {
         'install' { @(Invoke-EntryInstall @forward) }
         'update' { @(Invoke-EntryUpdate @forward) }
         'mcp' { @(Invoke-EntryMcpPrompt @forward) }
+        'login-state' { @(Invoke-EntryLoginState @forward) }
     }
     if (@($result).Count -eq 0 -or @($result)[-1] -isnot [int]) { exit 1 }
     exit @($result)[-1]
