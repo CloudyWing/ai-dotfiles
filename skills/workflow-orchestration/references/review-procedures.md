@@ -32,7 +32,7 @@
 
 | 必發清單項目 | `light` 處置 |
 | --- | --- |
-| 第 1 項 | 可不發。前提是主 Agent 已核對執行端回報的建置與測試命令原文與完整原始輸出（stdout、stderr、exit code），結果成功且與回報一致，且變更不含 `library` 公開 API 改動。任一前提不成立時恢復必發 |
+| 第 1 項 | 可不發。前提是主 Agent 已核對執行端回報的建置與測試命令原文與完整原始輸出（stdout、stderr、exit code），結果成功且與回報一致，變更不含 `library` 公開 API 改動，且實作驗收契約含「UI 互動」列時，互動驗證已收下且全部通過。任一前提不成立時恢復必發 |
 | 第 2 項 | 必發 |
 | 第 3、4 項 | 判定來源改為派工回報（含 Claude subagent 回報與主 Agent 自理時寫入 `exceptions.md` 的條目）中的「偏離設計」「替代方案」條目與「未解決項目」，命中即發 |
 | 第 5 項 | 必發，符合「重複條文移除例外」時不發；發動時審查者判定、審查者不得是改寫者與變更盤點前置維持不變 |
@@ -42,7 +42,7 @@
 ## Reviewer 派遣單與回收
 
 - 讀取範圍：Reviewer Agent 只讀取派遣檔、指定目標，以及 `required_reads` 指定的 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告（若有），依 `## 驗收條件` 逐條回報驗收結果。
-- 審查 Workflow 實作時，主 Agent 在 `required_reads` 同時列出 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告三份檔案的絕對路徑，供 Reviewer 執行需求對照核對。採 `convergence.md`「世代上限的整體檢視」的「只審修正」時，依該節列出 `required_reads`，不列 `design.md` 與 Developer 結案報告。
+- 審查 Workflow 實作時，主 Agent 在 `required_reads` 同時列出 `design.md`、同線 `requirement-summary.md` 與 Developer 結案報告三份檔案的絕對路徑，供 Reviewer 執行需求對照核對；同線 `report/<lineSlug>/interaction-verify.md` 存在時一併列入。採 `convergence.md`「世代上限的整體檢視」的「只審修正」時，依該節列出 `required_reads`，不列 `design.md` 與 Developer 結案報告。
 - 第二輪以後的審查：`Reviewer`、`Frontend Reviewer` 與 `Contract Auditor` 對同一條線的第二輪以後審查，`required_reads` 另列同一角色前輪報告的絕對路徑，審查者依其 `F-<三位數>` finding ID 判定閉合狀態。
 - 派遣輸入一律是派遣檔（`templates/dispatch/run-order.md`），各項內容見 `reviewer.md`「啟動流程」。外部審查者的發動與回收依 `external-review.md`「外部審查的發動與回收」與其派工 skill 的 `references/run.md`（對照見 `executor-selection` skill「承接者用語與入口對照」），其中各執行者的回收依 `dispatch-common` skill，Claude 審查者的發動依本檔「Claude 審查者的發動」。
 - 回收後：設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/requirement-summary.md` 原文裁決，裁決前依 `analyst.md` 的 context 完整性自我聲明確認依據來源。
@@ -138,6 +138,6 @@ Reviewer 派遣檔依下列規格標示審查循環，循環術語見 `convergen
 
 有效深度為 `light` 的線發動審查時，派遣單依下列規格撰寫。
 
-- `required_reads` 列出同線 `requirement-summary.md`、實作驗收契約、派工回報與前輪報告（若有）的絕對路徑，不列 `design.md` 與 Developer 結案報告。實作驗收契約依執行者而定：Claude subagent 為派生 prompt 中的 `acceptanceCriteria`，主 Agent 將其原文另存為檔案後列入；主 Agent 自理為完成回覆中逐列標註〔需求 #n〕的驗收列，同樣另存為檔案後列入。
+- `required_reads` 列出同線 `requirement-summary.md`、實作驗收契約、派工回報、`interaction-verify.md`（存在時）與前輪報告（若有）的絕對路徑，不列 `design.md` 與 Developer 結案報告。實作驗收契約依執行者而定：Claude subagent 為派生 prompt 中的 `acceptanceCriteria`，主 Agent 將其原文另存為檔案後列入；主 Agent 自理為完成回覆中逐列標註〔需求 #n〕的驗收列，同樣另存為檔案後列入。
 - Spec 基準為需求摘要與實作驗收契約的驗收列。`agents/shared/reviewer.md` 已規定未指定設計文件時依派遣檔 `## 任務` 與 `## 驗收條件` 執行。
 - 回收後的設計歧義由同線 `Analyst` 依需求摘要原文與實作驗收契約的驗收列裁決。

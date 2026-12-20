@@ -27,6 +27,7 @@ policy.allow_implicit_invocation: true
 - 使用者明確要求「用瀏覽器驗證」、「打開頁面檢查」、「看 console error」、「確認畫面是否正常」。
 - 本次修改影響 Web UI、路由、表單、互動、樣式、響應式版面或前端狀態管理。
 - SDD、一般直接修改或 Maintainer 線完成前端變更後，需要快速確認主要畫面可用。
+- Workflow 自動推進鏈的互動驗證站派出：`design.md` §6 含互動驗證子節，或 `light` 的實作驗收契約含「UI 互動」列時，由主 Agent 在實作回收後自動派出，子節格式與流程見 `workflow-orchestration` skill「互動驗證」。
 
 以下情境不強制套用：
 
@@ -115,7 +116,7 @@ policy.allow_implicit_invocation: true
 
 ## 共用規範
 
-**以 `integration-verify` 為單一來源的共用規範**（行為基準、結果驗證原則、主動詢問規範、步驟二判定執行環境、步驟六寫入回查 gate、資料異動安全規範、修正迴圈）：由 `integration-verify` 路由進入時已套用；獨立執行本 skill 時，先讀取上述各節並套用。
+**以 `integration-verify` 為單一來源的共用規範**（行為基準、結果驗證原則、主動詢問規範、步驟二判定執行環境、步驟六寫入回查 gate、資料異動安全規範、修正迴圈）：由 `integration-verify` 路由進入時已套用；獨立執行本 skill 時，先讀取上述各節並套用。由互動驗證站自動派出時，執行環境判定與寫入確認依 `workflow-orchestration` skill「互動驗證」的處置。
 
 ## 修正迴圈
 

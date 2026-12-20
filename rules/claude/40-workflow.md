@@ -76,7 +76,7 @@ Reviewer 回收後，設計歧義由同線 `Analyst` 依 `handoff/<lineSlug>/req
 
 ## Workflow 自動推進鏈與共同收斂契約
 
-Design 驗收通過後，主 Agent 依 `workflow-orchestration` skill「自動推進鏈」逐站推進 Developer 派生與回收、文件同步、Reviewer 判定、Analyst 需求意圖驗收與 Workflow 結案報告。各站的階段歸屬與交接檢查點時點見該節。回收並覆核後立即建立本機 commit（依 `generate-commit` skill「Commit 粒度」，線分支上為回收檢查點 commit），不等審查與需求意圖驗收；Workflow 直接在整合分支上進行時，commit 即落地，不需授權，須符合「授權分類」的落地條件。結案後的整理、落地、push 與發佈依「授權分類」與 `git-workflow` 註記模式。
+Design 驗收通過後，主 Agent 依 `workflow-orchestration` skill「自動推進鏈」逐站推進 Developer 派生與回收、互動驗證、文件同步、Reviewer 判定、Analyst 需求意圖驗收與 Workflow 結案報告。各站的階段歸屬與交接檢查點時點見該節。回收並覆核後立即建立本機 commit（依 `generate-commit` skill「Commit 粒度」，線分支上為回收檢查點 commit），不等審查與需求意圖驗收；Workflow 直接在整合分支上進行時，commit 即落地，不需授權，須符合「授權分類」的落地條件。結案後的整理、落地、push 與發佈依「授權分類」與 `git-workflow` 註記模式。
 
 自動推進鏈依「連續推進」逐站進行，停頓處置有兩類。
 
@@ -98,15 +98,16 @@ Design 驗收通過後，主 Agent 依 `workflow-orchestration` skill「自動�
 5. 修正需要改變 `requirement-summary.md` 的需求、範圍或 `design.md` 的已確認設計時停止，依升級兩道篩交由使用者拍板。
 6. 同一循環的 `round` 達到 6 輪時停止，不以「仍有進展」覆寫安全上限；回報未閉合問題、證據與替代方向，取得使用者確認後才繼續。同一 `target-key` 的循環世代將達 `c3`（第 3 個循環世代，即第二次另起循環，含 `Minor` 批次修正另發的審查）時停止，依 `workflow-orchestration` skill `references/convergence.md`「世代上限的整體檢視」取得使用者的決定；決定範圍內的後續世代不再停止；超出範圍，或修正需要改變需求或已確認設計時再次停止，後者與順序 5 合併為一次停止。Review 與實作修正循環的 `round` 以同一 `cycle_id` 的 `cycle_round` 計；Design、Demo、派遣回收與 Git 修正循環以各自循環保存的 `round` 計。
 
-**Review 修正與派遣回收循環的適用範圍**：這兩種循環不適用順序 2，改依「執行者轉移」。存在未閉合的 `Critical` 或 `Major` 而退回時，為目前的執行者計一次未完成並續行下一輪；累計達上限時轉給候選清單的下一位，選派入口回傳 `needs-user-decision` 時才停止並回報。審查派遣本身未完成（報告缺漏或未涵蓋範圍）時不計入實作者，依 `rules/claude/30-dispatch.md`「審查者的未完成」計入審查者。順序 1 與順序 3 至順序 6 照常適用。Design、Demo、文件同步與 Git 修正循環照常適用全部順序。目的是讓可由其他執行者解決的純技術問題不提早交給使用者；同區域反覆出現的問題與循環輪數不會因更換執行者而停止，因此順序 3 與 6 輪上限照常適用。
+**Review 修正與派遣回收循環的適用範圍**：這兩種循環與互動驗證修正循環（`workflow-orchestration` skill「互動驗證」第 6 步）不適用順序 2，改依「執行者轉移」。存在未閉合的 `Critical` 或 `Major` 而退回時，為目前的執行者計一次未完成並續行下一輪；累計達上限時轉給候選清單的下一位，選派入口回傳 `needs-user-decision` 時才停止並回報。審查派遣本身未完成（報告缺漏或未涵蓋範圍）時不計入實作者，依 `rules/claude/30-dispatch.md`「審查者的未完成」計入審查者。順序 1 與順序 3 至順序 6 照常適用。Design、Demo、文件同步與 Git 修正循環照常適用全部順序。目的是讓可由其他執行者解決的純技術問題不提早交給使用者；同區域反覆出現的問題與循環輪數不會因更換執行者而停止，因此順序 3 與 6 輪上限照常適用。
 
 ## 驗證分層與 integration-verify 掛載點
 
-Workflow 驗證四層（淺層探針、建置與測試 gate、缺陷審查、完整煙霧）的執行者、深度與時機見 `workflow-orchestration` skill「驗證分層」。
+Workflow 驗證五層（淺層探針、建置與測試 gate、互動驗證、缺陷審查、完整煙霧）的執行者、深度與時機見 `workflow-orchestration` skill「驗證分層」。
 
+- 互動驗證掛載點：實作回收後，由自動推進鏈依條件自動派出 `browser-smoke`，不等使用者觸發，條件與程序見 `workflow-orchestration` skill「互動驗證」。
 - `integration-verify` 掛載點：於交付節點（feature 整體完成、交付前）執行一次，由使用者手動觸發，不納入 Developer 結案自動流程。各項取證的執行者與受測程式的啟動與關閉見 `workflow-orchestration` skill「驗證分層」，判讀與修正迴圈決策留在 Claude 端。
 - Reviewer 不執行測試與動態驗證；Maintainer 不承擔常規驗證，`Support Engineer` 只執行計畫指定的驗證步驟。
 
-**需求意圖驗收不屬於上述四層。** 四層驗證比對程式碼是否正確、是否符合 `design.md`；需求意圖驗收比對交付結果是否仍是當初談定的那件事，兩者互不取代。此職責歸 `Analyst`，因為需求摘要與對話中達成的實作約束由 `Analyst` 產生並保管，其他 Agent 只拿得到轉述後的版本。執行方式見 `~/.ai-agents/agents/claude/analyst.md`。
+**需求意圖驗收不屬於上述五層。** 五層驗證比對程式碼是否正確、是否符合 `design.md`；需求意圖驗收比對交付結果是否仍是當初談定的那件事，兩者互不取代。此職責歸 `Analyst`，因為需求摘要與對話中達成的實作約束由 `Analyst` 產生並保管，其他 Agent 只拿得到轉述後的版本。執行方式見 `~/.ai-agents/agents/claude/analyst.md`。
 
-**結案前文件同步也不屬於上述四層。** 它比對使用者文件是否與改動後的行為一致、是否以讀者角度定稿，不取代 Reviewer 審查。受影響文件清單非空時，主 Agent 依 `workflow-orchestration` skill `references/doc-sync.md` 執行，`Analyst` 於需求意圖驗收核對其完成。
+**結案前文件同步也不屬於上述五層。** 它比對使用者文件是否與改動後的行為一致、是否以讀者角度定稿，不取代 Reviewer 審查。受影響文件清單非空時，主 Agent 依 `workflow-orchestration` skill `references/doc-sync.md` 執行，`Analyst` 於需求意圖驗收核對其完成。

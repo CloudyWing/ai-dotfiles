@@ -96,7 +96,7 @@ audience: agent
 - `[REWRITE]` Phase 的負向驗證必須**逐項對應 §4 的移除項目清單**，不得簡化為「舊功能已移除」一句話。
 - 提供可執行的指令或操作步驟，不接受空泛描述（如「確認功能正常」）。
 - 含使用者文件草稿 T-code 的 Phase，正向驗證為受影響段落含改動後的敘述，負向驗證為被取代的舊術語、舊檔名或舊命令以 Grep 搜尋無命中。
-- 本章節的動態驗證只到淺層探針等級，深度上限依 `workflow-orchestration` skill「驗證分層」；完整煙霧深度歸交付節點的 `integration-verify` skill。負向驗證（如 Grep 確認舊元素消失）屬靜態檢查，不受此上限約束。
+- 本章節的動態驗證只到淺層探針等級，深度上限依 `workflow-orchestration` skill「驗證分層」。Phase 變更影響 Web UI 互動（`browser-smoke`「啟動條件」第 2 項）時，另加互動驗證子節，格式見 `workflow-orchestration` skill「互動驗證」，由自動推進鏈派出，不受淺層探針上限約束。多情境寫入回查與持久化往返歸交付節點的 `integration-verify` skill。負向驗證（如 Grep 確認舊元素消失）屬靜態檢查，不受此上限約束。
 
 ### 7. 已知盲點與未涵蓋情境
 

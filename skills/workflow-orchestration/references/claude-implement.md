@@ -41,13 +41,14 @@ Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` �
 ## 收斂計數
 
 - `round`：初次派生為第 1 輪，審查者退回後的每次修正增加 1 輪，以同一 `cycle_id` 的 `cycle_round` 計。`max-rounds` 為 6，以 `cycle_id` 為單位，依 `convergence.md`「循環識別與重新起算」另起的新循環從零起算。
-- `problem-key`：驗證項目使用 `<lineSlug>-impl` 加 `design.md` §6 Checkpoint 項目序號；Review 沿用 `F-<三位數>`。`dispatch-return-count` 不適用（沒有 dispatch），Git 的 `return-count` 照常分開判定。
+- `problem-key`：驗證項目使用 `<lineSlug>-impl` 加 `design.md` §6 Checkpoint 項目序號；互動驗證項目使用 `<lineSlug>-iv-<Phase 編號>-<序號>`；Review 沿用 `F-<三位數>`。`dispatch-return-count` 不適用（沒有 dispatch），Git 的 `return-count` 照常分開判定。
 - 停止訊號與判定順序沿用 `rules/claude/40-workflow.md` 共同收斂契約，不因執行者為 Claude 而放寬。
 
 ## 審查與修正
 
 - 審查者依 `rules/claude/40-workflow.md`「審查者判定」，Claude 實作的變更由選派入口依層級選出的審查者審查，命中「外部審查條件」時另加外部審查。必發清單第 1 項因 diff 觸及程式碼檔而命中，不另設豁免。
 - 審查者退回的修正：各 finding 依小型修改例外重判。門檻內者由主 Agent 自理，或以「前輪未閉合 finding 處置」表與 Phase 範圍重新派生同一執行者；同一執行者無法完成時依 `implement-routing.md`「未完成與轉移」處理。
+- 互動驗證發現的缺陷沿用同一修正路徑：各缺陷依小型修改例外重判後，門檻內者由主 Agent 自理，或重新派生同一執行者，流程與計數見 `../SKILL.md`「互動驗證」第 6 步。
 
 ## 回收後的 commit
 

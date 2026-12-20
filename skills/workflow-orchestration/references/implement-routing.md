@@ -38,7 +38,7 @@
 有效深度為 `light` 的線沒有 `design.md` 與 Phase，實作工作依單一工作處理。
 
 - 執行者依 `rules/claude/30-dispatch.md` 派工判準以 `-Type edit` 呼叫選派入口選出，使用上節「單一工作的 Claude 承接契約」，或由主 Agent 依小型修改例外自理。
-- 契約的規格來源為同線 `requirement-summary.md`。`acceptanceCriteria` 列出其絕對路徑與相關「已確定的實作約束」所在位置，每列標註〔需求 #n〕，格式見 `../SKILL.md`「light 路徑」第 4 步。
+- 契約的規格來源為同線 `requirement-summary.md`。`acceptanceCriteria` 列出其絕對路徑與相關「已確定的實作約束」所在位置，每列標註〔需求 #n〕，格式見 `../SKILL.md`「light 路徑」第 4 步；變更影響 Web UI 互動時另含「UI 互動」列。
 - 隔離判定與回收核對沿用本檔「Claude 實作 subagent 隔離操作」與上節契約。
 
 ## Claude 實作 subagent 隔離操作
