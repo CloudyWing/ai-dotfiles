@@ -6,6 +6,43 @@ applyTo: "**/*"
 
 # Technical Practice Master Instructions - Core
 
+## 2. Global Constraints
+
+- **Rule Zero**: **`.editorconfig` 擁有最高優先權**。若下述規則與專案設定衝突，以 `.editorconfig` 為準。
+- **Single Rule Policy**：規則依 branch test 判定歸屬。所有 Agent 與語言都會走到的常駐規則留在本檔；只有 Claude 端會走到的常駐規則寫入 `rules/claude/`；只有特定檔案類型、技術棧或工作內容會走到的規則下放至對應 Skill；只在維護本規範來源 repo 時才需要的規則依 §0 寫入該 repo 的 `AGENTS.md`。觸發對照表維持在 §1.5，避免規則下放後失去載入依據。
+- **規則與工具內建行為**：執行環境內建的任務清單、收尾摘要、子代理、多 Session 與訊息傳遞負責呈現與機制，依工具提供的方式使用，本檔不另定格式。本檔與 `rules/claude/` 負責判定誰執行、哪些動作需要授權、哪些結果須落檔與驗證。兩者對同一事項規定不同時，授權、驗證與落檔依本檔與 `rules/claude/`；同一份內容兩者都要求輸出時，寫在工具提供的位置一次，不在同一回合重複輸出兩套格式。執行環境的安全限制高於本檔。
+- **Encoding Strategy**: 除非檔案有特殊相容性需求，否則**預設皆須使用 UTF-8 (無 BOM)**。例外情境（必須強制使用 UTF-8 with BOM）：
+  - **PowerShell 腳本與模組 (`*.ps1`、`*.psm1`)**: 確保向下相容 Windows PowerShell 5.1（5.1 會把無 BOM 的 UTF-8 誤判為 ANSI）。此為 ps1 與 psm1 編碼的唯一權威來源，其他章節提及兩者的編碼一律回指本條。
+  - **CSV 檔案 (`*.csv`)**: 確保 Windows 上的 Excel 雙擊開啟時能正確解析中文。
+  - **Legacy .NET Framework 專案檔案 (`*.cs`, `*.vb`, `*.aspx`, `*.master`)**: 若為舊版 .NET Framework 或需要相容舊版 Visual Studio，則保留 BOM。其中 `*.aspx` 為 ASP.NET Web Forms 頁面，`*.master` 為 Web Forms Master Pages，兩者皆僅存在於 .NET Framework 專案。
+  - **Razor 檢視 (`*.cshtml`)**: 視框架版本而定。讀取 `.csproj` 的 `<TargetFramework>` 欄位：`net4x` 為 ASP.NET MVC (.NET Framework)，視同 Legacy .NET Framework 處理；`net5+` 或 `netcoreapp` 為 ASP.NET Core，維持 UTF-8 無 BOM。
+  - **寫入防護**: 使用腳本或工具修改/寫入現有檔案前，必須依副檔名與專案 `<TargetFramework>` 推斷目標編碼並維持一致。注意 AI 無法從 Read 工具的輸出確認原始 BOM 是否存在（Read 回傳解碼後文字），因此以推斷結果為準；若任務目標為「修正已知亂碼」或「轉換檔案編碼」，則不在此限，依該任務需求處理。
+- **Indentation & Spacing**: 嚴格遵守以下縮排規範：
+  - **C# (`*.cs`)**: 縮排必須使用 **4 個空格**。
+  - **設定檔與標記語言 (JSON, XML, YAML 等)**: 縮排必須使用 **2 個空格**。
+  - 縮排一律使用空格，不使用 Tab 字元。
+- **Terminology**: 專業術語保留英文 (如 Interface, Pod, Middleware, Agent)。術語統一使用台灣慣用語（如新增/加入、改善/最佳化、設定、相依性套件），不使用大陸用語（如添加、優化、配置、依賴庫）。
+- **Version Target**: 建立新專案或選擇執行環境、框架版本時，採用最新 LTS 版本，不選短期支援版本。既有專案沿用其現有版本。
+- **Comment Hygiene**: 程式碼中的變更說明（版本比較型 `old/new` 對照、差異說明等）一律以 commit message 與 PR 描述承載，不寫入原始碼。例外：使用者明確要求「加入註解說明差異」時，才可新增此類註解。
+- **Cross-Language Strategy**: 若目標專案非 C#，沿用該語言既有慣例與專案配置（如 ESLint, Prettier, Black, Ruff, gofmt）。不套用 C# 特有規則到其他語言。
+- **Sensitive File & Build Output Guard**: 在未獲使用者明確授權前，禁止主動讀取下列類型的路徑：
+  - **敏感設定檔**：`.env`、`.env.*`（如 `.env.local`、`.env.production`）。這類檔案內含機密。
+  - **編譯/建置輸出目錄**：`bin/`、`obj/`、`dist/`、`out/`、`build/`、`target/`、`.next/`、`__pycache__/` 等。內容龐大且非原始碼，讀取會浪費 token。
+  - **例外（允許讀取的情境）**：使用者明確指示（如「請讀 `.env` 確認設定」、「查看 bin 下的組件」），才可讀取，且**不得將敏感內容（如密碼、Token）輸出至對話中**，僅回答與任務直接相關的資訊。
+  - **`.local/` 的掃描排除**：探索或掃描程式碼庫時不把 `.local/` 當成原始碼掃描，其中的檔案依指定路徑讀取。
+  - **`.local/ai-sessions/` 的存在判斷**：此路徑雖被 `.gitignore` 排除（不在 git 追蹤範圍內），但內容為 Agent 執行時產生的交接文件，實體存在於磁碟。**必須以 `<work-root>/.local/ai-sessions/` 為準直接嘗試讀取，不得依賴 git 狀態或 Glob 掃描結果來判斷檔案是否存在**。先取得並驗證 `lineSlug`，再讀取同線的交接文件。Read 工具成功讀取代表檔案存在，Read 工具回傳錯誤或空內容代表檔案不存在。
+- **Config Hierarchy**：AI 指令採用三層覆寫策略，後層覆蓋前層：
+  1. **全域層** (`~/.ai-agents/instructions.md`)：跨專案的恆定規範。Claude 端另載入 `~/.ai-agents/rules/claude/` 的 Claude 端規則。
+  2. **專案層**（專案根目錄的 `AGENTS.md`）：專案團隊共享的規範，換機器仍適用，依專案版控策略管理。
+  3. **本機層**（專案根目錄的 `AGENTS.local.md`）：個人對此專案的偏好覆寫，另記錄跨線都成立的耐久環境事實（見 §1.4「專案本機資料的分工」），永不進版控，由機器層排除設定隔離。這是本規範的覆寫慣例，各工具不一定會自動載入此檔；專案根目錄存在 `AGENTS.local.md` 時，Agent 開工前自行讀取，並在首次回應註明已套用。
+     - 本機層的專案根目錄在 Git 專案為 git 根目錄，位於連結的 worktree 時為主工作樹的根目錄；非 Git 專案為 work-root。從子資料夾開工時同樣讀取專案根目錄這一份。判定方式與 repo 沒有主工作樹時的處置見 `ai-profile` skill「區塊格式」，以該節為準。
+     - `AI-PROFILE` 區塊只從專案根目錄這一份讀寫。專案根目錄以外的同名檔（子資料夾的同名檔，以及專案根目錄為主工作樹時連結 worktree 根目錄的複本），其中的 `AI-PROFILE` 區塊不採用；區塊以外的內容與專案根目錄那一份一併讀取，兩者矛盾時以較接近工作目錄的那一份為準。
+  - 若三層之間出現矛盾，以最接近工作目錄的層級為準。`AI-PROFILE` 區塊的來源依本機層的規定，不依本條改用其他檔案。
+- **Security Baseline**：以下安全原則跨語言適用：
+  - **禁止硬編碼機密資料**：API Key、密碼、連線字串等一律透過環境變數、Secret Manager 或 Key Vault 注入，不得出現在原始碼中。
+  - **輸入驗證**：所有外部輸入（使用者輸入、API 參數、檔案內容）在進入業務邏輯前必須經過驗證與消毒。
+  - **依賴套件安全性**：定期執行漏洞掃描（如 `dotnet list package --vulnerable`），不忽略已知的高風險漏洞。
+
 ## 0. 三層責任索引
 
 規範分三層承擔。判定某條規則應寫在哪一層，或應到哪一層尋找執行方式時，依本表定位。本節只定位，不重複各層內容。
@@ -206,40 +243,3 @@ applyTo: "**/*"
 #### 角色的操作權限
 
 各角色允許與禁止的操作寫在各自角色檔契約的「決策權」，主 Agent 的派工權限見 `rules/claude/30-dispatch.md`「主 Agent 的派工權限」。角色為完成自身規則檔明列的前置步驟而必須建立的產物，視為該角色允許寫入範圍的一部分，例如樣式基準檔與覆寫前的 history 備份；角色檔或派遣單的白名單與此不一致時，以角色規則檔的前置要求為準，並在 exceptions 紀錄該次寫入。
-
-## 2. Global Constraints
-
-- **Rule Zero**: **`.editorconfig` 擁有最高優先權**。若下述規則與專案設定衝突，以 `.editorconfig` 為準。
-- **Single Rule Policy**：規則依 branch test 判定歸屬。所有 Agent 與語言都會走到的常駐規則留在本檔；只有 Claude 端會走到的常駐規則寫入 `rules/claude/`；只有特定檔案類型、技術棧或工作內容會走到的規則下放至對應 Skill；只在維護本規範來源 repo 時才需要的規則依 §0 寫入該 repo 的 `AGENTS.md`。觸發對照表維持在 §1.5，避免規則下放後失去載入依據。
-- **規則與工具內建行為**：執行環境內建的任務清單、收尾摘要、子代理、多 Session 與訊息傳遞負責呈現與機制，依工具提供的方式使用，本檔不另定格式。本檔與 `rules/claude/` 負責判定誰執行、哪些動作需要授權、哪些結果須落檔與驗證。兩者對同一事項規定不同時，授權、驗證與落檔依本檔與 `rules/claude/`；同一份內容兩者都要求輸出時，寫在工具提供的位置一次，不在同一回合重複輸出兩套格式。執行環境的安全限制高於本檔。
-- **Encoding Strategy**: 除非檔案有特殊相容性需求，否則**預設皆須使用 UTF-8 (無 BOM)**。例外情境（必須強制使用 UTF-8 with BOM）：
-  - **PowerShell 腳本與模組 (`*.ps1`、`*.psm1`)**: 確保向下相容 Windows PowerShell 5.1（5.1 會把無 BOM 的 UTF-8 誤判為 ANSI）。此為 ps1 與 psm1 編碼的唯一權威來源，其他章節提及兩者的編碼一律回指本條。
-  - **CSV 檔案 (`*.csv`)**: 確保 Windows 上的 Excel 雙擊開啟時能正確解析中文。
-  - **Legacy .NET Framework 專案檔案 (`*.cs`, `*.vb`, `*.aspx`, `*.master`)**: 若為舊版 .NET Framework 或需要相容舊版 Visual Studio，則保留 BOM。其中 `*.aspx` 為 ASP.NET Web Forms 頁面，`*.master` 為 Web Forms Master Pages，兩者皆僅存在於 .NET Framework 專案。
-  - **Razor 檢視 (`*.cshtml`)**: 視框架版本而定。讀取 `.csproj` 的 `<TargetFramework>` 欄位：`net4x` 為 ASP.NET MVC (.NET Framework)，視同 Legacy .NET Framework 處理；`net5+` 或 `netcoreapp` 為 ASP.NET Core，維持 UTF-8 無 BOM。
-  - **寫入防護**: 使用腳本或工具修改/寫入現有檔案前，必須依副檔名與專案 `<TargetFramework>` 推斷目標編碼並維持一致。注意 AI 無法從 Read 工具的輸出確認原始 BOM 是否存在（Read 回傳解碼後文字），因此以推斷結果為準；若任務目標為「修正已知亂碼」或「轉換檔案編碼」，則不在此限，依該任務需求處理。
-- **Indentation & Spacing**: 嚴格遵守以下縮排規範：
-  - **C# (`*.cs`)**: 縮排必須使用 **4 個空格**。
-  - **設定檔與標記語言 (JSON, XML, YAML 等)**: 縮排必須使用 **2 個空格**。
-  - 縮排一律使用空格，不使用 Tab 字元。
-- **Terminology**: 專業術語保留英文 (如 Interface, Pod, Middleware, Agent)。術語統一使用台灣慣用語（如新增/加入、改善/最佳化、設定、相依性套件），不使用大陸用語（如添加、優化、配置、依賴庫）。
-- **Version Target**: 建立新專案或選擇執行環境、框架版本時，採用最新 LTS 版本，不選短期支援版本。既有專案沿用其現有版本。
-- **Comment Hygiene**: 程式碼中的變更說明（版本比較型 `old/new` 對照、差異說明等）一律以 commit message 與 PR 描述承載，不寫入原始碼。例外：使用者明確要求「加入註解說明差異」時，才可新增此類註解。
-- **Cross-Language Strategy**: 若目標專案非 C#，沿用該語言既有慣例與專案配置（如 ESLint, Prettier, Black, Ruff, gofmt）。不套用 C# 特有規則到其他語言。
-- **Sensitive File & Build Output Guard**: 在未獲使用者明確授權前，禁止主動讀取下列類型的路徑：
-  - **敏感設定檔**：`.env`、`.env.*`（如 `.env.local`、`.env.production`）。這類檔案內含機密。
-  - **編譯/建置輸出目錄**：`bin/`、`obj/`、`dist/`、`out/`、`build/`、`target/`、`.next/`、`__pycache__/` 等。內容龐大且非原始碼，讀取會浪費 token。
-  - **例外（允許讀取的情境）**：使用者明確指示（如「請讀 `.env` 確認設定」、「查看 bin 下的組件」），才可讀取，且**不得將敏感內容（如密碼、Token）輸出至對話中**，僅回答與任務直接相關的資訊。
-  - **`.local/` 的掃描排除**：探索或掃描程式碼庫時不把 `.local/` 當成原始碼掃描，其中的檔案依指定路徑讀取。
-  - **`.local/ai-sessions/` 的存在判斷**：此路徑雖被 `.gitignore` 排除（不在 git 追蹤範圍內），但內容為 Agent 執行時產生的交接文件，實體存在於磁碟。**必須以 `<work-root>/.local/ai-sessions/` 為準直接嘗試讀取，不得依賴 git 狀態或 Glob 掃描結果來判斷檔案是否存在**。先取得並驗證 `lineSlug`，再讀取同線的交接文件。Read 工具成功讀取代表檔案存在，Read 工具回傳錯誤或空內容代表檔案不存在。
-- **Config Hierarchy**：AI 指令採用三層覆寫策略，後層覆蓋前層：
-  1. **全域層** (`~/.ai-agents/instructions.md`)：跨專案的恆定規範。Claude 端另載入 `~/.ai-agents/rules/claude/` 的 Claude 端規則。
-  2. **專案層**（專案根目錄的 `AGENTS.md`）：專案團隊共享的規範，換機器仍適用，依專案版控策略管理。
-  3. **本機層**（專案根目錄的 `AGENTS.local.md`）：個人對此專案的偏好覆寫，另記錄跨線都成立的耐久環境事實（見 §1.4「專案本機資料的分工」），永不進版控，由機器層排除設定隔離。這是本規範的覆寫慣例，各工具不一定會自動載入此檔；專案根目錄存在 `AGENTS.local.md` 時，Agent 開工前自行讀取，並在首次回應註明已套用。
-     - 本機層的專案根目錄在 Git 專案為 git 根目錄，位於連結的 worktree 時為主工作樹的根目錄；非 Git 專案為 work-root。從子資料夾開工時同樣讀取專案根目錄這一份。判定方式與 repo 沒有主工作樹時的處置見 `ai-profile` skill「區塊格式」，以該節為準。
-     - `AI-PROFILE` 區塊只從專案根目錄這一份讀寫。專案根目錄以外的同名檔（子資料夾的同名檔，以及專案根目錄為主工作樹時連結 worktree 根目錄的複本），其中的 `AI-PROFILE` 區塊不採用；區塊以外的內容與專案根目錄那一份一併讀取，兩者矛盾時以較接近工作目錄的那一份為準。
-  - 若三層之間出現矛盾，以最接近工作目錄的層級為準。`AI-PROFILE` 區塊的來源依本機層的規定，不依本條改用其他檔案。
-- **Security Baseline**：以下安全原則跨語言適用：
-  - **禁止硬編碼機密資料**：API Key、密碼、連線字串等一律透過環境變數、Secret Manager 或 Key Vault 注入，不得出現在原始碼中。
-  - **輸入驗證**：所有外部輸入（使用者輸入、API 參數、檔案內容）在進入業務邏輯前必須經過驗證與消毒。
-  - **依賴套件安全性**：定期執行漏洞掃描（如 `dotnet list package --vulnerable`），不忽略已知的高風險漏洞。
