@@ -138,6 +138,48 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\`、`.local\ai-sessions\report\<lineSlug>\` 與 `.local\ai-sessions\history\<lineSlug>\` 複製回主 checkout 同路徑，`.local\ai-sessions\backups\` 下的各時間戳目錄複製到主 checkout 的 `backups\` 下（存在者才複製）。這些目錄屬保留性質，第 5 步移除 worktree 時會一併刪除。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`；`backups\` 下已有同名時間戳目錄時停止回報，不覆蓋。複製後逐檔比對 SHA-256。檢查點 ref 為 repo 共用，不需歸還。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
 5. 執行 `git worktree remove "<路徑>"`（不加 `--force`，有未提交內容時 git 會拒絕，此時停止回報），再執行 `git branch -d feature/<lineSlug>`。
 
+## 刪除已合併與臨時分支
+
+符合本節條件的分支，刪除不需授權（`rules/claude/20-coordination.md`「授權分類」第三列）。條件不符的分支、需要 `git branch -D` 的刪除與標籤，仍須使用者當輪授權。整理分支與備份分支依 `references/history-rewrite.md` 第一層「刪除重整建立的分支」，線分支（`feature/<lineSlug>`，且 `.local/ai-sessions/handoff/<lineSlug>/line.json` 存在）依「落地程序」第 5 步，三者不適用本節。
+
+本節只在 `git-workflow` 註記為 `trunk` 或 `release-flow`，且「主分支判定」得出主分支時適用。註記缺少或無效、專案以 PR 協作，或主分支無法判定時，刪除須當輪授權。
+
+遠端的預設分支以 `git symbolic-ref --short refs/remotes/origin/HEAD` 取得並去掉 `origin/` 前綴，命令失敗時以主分支為預設分支。遠端的核對一律先執行 `git fetch --prune --no-prune-tags origin`，失敗時停止回報；`--no-prune-tags` 使 `fetch.pruneTags` 設定不會刪除尚未推送的本機標籤。
+
+### 已合併分支
+
+可刪的分支限名稱以「分支 type whitelist」的 `feature/`、`fix/`、`refactor/`、`hotfix/` 或 `release/` 開頭者。`release/*` 與 `hotfix/*` 另須 `git rev-parse --verify -q refs/tags/<版號>` 有輸出，版號取自分支名稱；剛建立、尚無 commit 的 release 分支同樣是主分支的祖先，以標籤區分。其他名稱（例如 `staging`、`production`）不適用本節。
+
+本機分支在下列條件全部成立時刪除。
+
+1. 確認名稱符合上列限制、不是主分支，且 `git worktree list --porcelain` 沒有列出 `branch refs/heads/<名稱>`。
+2. 確認 `git merge-base --is-ancestor refs/heads/<名稱> refs/heads/<基準>` 的 exit code 為 `0`。基準為主分支；`release-flow` 另含本機尚未打版本標籤的 release 與 hotfix 分支，即線分支落地的目標。
+3. 以 `git rev-parse refs/heads/<名稱>` 記下刪除前的 SHA，再執行 `git branch -d <名稱>`。git 拒絕時保留該分支並回報，不改用 `git branch -D`。
+
+遠端分支在下列條件全部成立時刪除。
+
+1. 確認名稱符合上列限制，不是主分支，也不是遠端的預設分支。
+2. 確認 `git merge-base --is-ancestor refs/remotes/origin/<名稱> refs/remotes/origin/<主分支>` 的 exit code 為 `0`。遠端沒有主分支時不刪除。
+3. 以 `git rev-parse refs/remotes/origin/<名稱>` 記下刪除前的 SHA，依「遠端刪除命令」刪除。
+
+### 臨時遠端分支
+
+本流程為暫時用途推送的遠端分支（例如驗證、交接或備份用）不要求已合併，下列條件全部成立時刪除。
+
+1. 確認來源與用途：同線交接檔或報告記有該分支是臨時分支、它的用途與本流程最後推送的完整 SHA，本 Session 推送臨時分支時當下記入。沒有這筆紀錄的分支不刪除，本 Session 推送的分支也一樣。
+2. 確認不是主分支、遠端的預設分支或模式檔的整合分支。
+3. 確認 `git rev-parse refs/remotes/origin/<名稱>` 等於紀錄中的 SHA。不相等表示有人另外推送，不刪除。
+4. 確認 `git for-each-ref --contains <SHA> refs/heads refs/tags` 有輸出，即本機有分支或標籤包含該 SHA，刪除後不會被 gc 清除，可以推回。
+5. 依「遠端刪除命令」刪除。
+
+### 遠端刪除命令
+
+執行 `git push --no-follow-tags --recurse-submodules=check --force-with-lease=refs/heads/<名稱>:<SHA> origin --delete refs/heads/<名稱>`，`<SHA>` 為核對時記下的值。目標寫完整的 `refs/heads/<名稱>`，避免簡稱解析到遠端同名的標籤。遠端已被更新而被拒時停止回報，不重試，也不改用 `--force`。這項 push 只刪除分支，不改寫歷史，不屬「改寫與 force push 邊界」，也不需「push 授權請求」。
+
+### 回報
+
+每個被刪的分支列出名稱、本機或遠端、刪除前的 SHA 與還原命令。本機的還原命令為 `git branch <名稱> <SHA>`，遠端為 `git push --no-follow-tags --recurse-submodules=check origin <SHA>:refs/heads/<名稱>`；遠端的還原屬 push，依「push 授權請求」取得授權。
+
 ## Pull Request 規範
 
 本節為使用 PR 協作的專案適用的通用章節。`trunk` 與 `release-flow` 不使用 PR。
@@ -240,13 +282,13 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 | 線分支 rebase | 可 | 須先建備份分支，一遇衝突就停下；解衝突須新的當輪授權，使用者直接回覆或新的轉述皆可，rebase 的轉述授權不涵蓋解衝突 |
 | 線分支的整理、整合分支上整理範圍全部尚未推送時的整理、整合分支落地（含 `merge --ff-only` 與直接在整合分支的 commit） | 不適用 | 本身不需授權。整理範圍是否全部尚未推送，依 `references/history-rewrite.md`「整理流程」第 1 步判定；`release-flow` 尚無版本標籤時 `main` 的壓縮改依 `references/release-flow.md`「遠端分支判定」。含已推送的 commit 時依「改寫與 force push 邊界」。落地須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。需求摘要另有授權要求時，使用者須在執行端當輪直接授權 |
 | 發佈（`release/*`、`hotfix/*` 合併進 `main` 與打標籤，含初次發佈）、force push | 不可 | 使用者須在執行端當輪直接授權 |
-| push | 不可 | 使用者須在執行端直接指示，依「push 授權請求」 |
+| push | 不可 | 使用者須在執行端直接指示，依「push 授權請求」；依「刪除已合併與臨時分支」刪除遠端分支的 push 不需授權 |
 
 「commit 類」授權中，只有線分支本機 commit 適用轉述。
 
 ### push 授權請求
 
-- 每次 push 都要有使用者在本 Session 的直接指示，授權不跨分支。使用者主動指示 push 時依 `rules/claude/20-coordination.md`「授權分類」push 條的「指示即推送」，條件全部成立時不提出請求，推送後回報本節請求所附的內容；其餘情況提出授權請求。
+- 每次 push 都要有使用者在本 Session 的直接指示，授權不跨分支。依「刪除已合併與臨時分支」刪除遠端分支的 push 除外。使用者主動指示 push 時依 `rules/claude/20-coordination.md`「授權分類」push 條的「指示即推送」，條件全部成立時不提出請求，推送後回報本節請求所附的內容；其餘情況提出授權請求。
 - 請求附變更摘要（待推送範圍的「commit 粒度檢查」主題表，每筆 commit 一列，下方附主題對比對；一併推送標籤時另列每個標籤的名稱與 `git rev-parse --verify refs/tags/<標籤>` 取得的物件 ID）、審查結論（審查者、輪數、結論與報告路徑；依 Reviewer 必發清單不需審查時附不發理由；命中 `rules/claude/40-workflow.md`「外部審查條件」的主題另列條件編號、外部審查者與結論或略過原因，以及外部審查再評估一行）、驗證結果（建置與測試命令及其結果；專案沒有可執行的測試或驗證手段時明寫「無可執行測試」）、整理結果（各 commit 的去向；沒有整理時註明），以及未解事項（範圍與重複時的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條；沒有時寫「無」）。
 - 「commit 粒度檢查」不通過時不提出請求，也不依指示推送，依該節第 6 步處置。主題收完才提出請求與推送後修正的處置依 `rules/claude/20-coordination.md`「授權分類」的 push 條。
 - 提出請求前須完成的審查與整理依模式檔。
