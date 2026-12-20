@@ -161,7 +161,7 @@ flowchart TD
 
 ### 狀態看板
 
-plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示「工作總覽」，主畫面顯示需要你處理的事項、執行者狀態、Session 與派工、進行中的工作線與停擺的線，派工歷史、已結束的線、工作目錄與各帳號額度在子畫面查看，工作總覽的更新不耗用模型 token。Setup 會安裝並啟用它，各區塊的行為、更新頻率與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
+plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示「工作總覽」，主畫面顯示需要你處理的事項、執行者狀態、Session 與派工、進行中的工作線與停擺的線，派工歷史、已結束的線、工作目錄與各帳號額度在子畫面查看，工作總覽的更新不耗用模型 token。摘要條另顯示目前 Session 的快取命中率，進行中與停擺的工作線顯示各線的派工 token。Setup 會安裝並啟用它，各區塊的行為、更新頻率與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
 
 ---
 

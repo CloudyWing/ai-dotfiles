@@ -4,6 +4,9 @@ export const REFRESH_MS = 60000
 // 額度查詢的週期，以 60 秒計時器的觸發次數計算。
 export const QUOTA_REFRESH_MS = 600000
 export const QUOTA_EVERY_TICKS = QUOTA_REFRESH_MS / REFRESH_MS
+// Session 用量（快取命中率）的查詢週期，以 60 秒計時器的觸發次數計算。
+export const USAGE_EVERY_TICKS = 5
+export const USAGE_TIMEOUT_MS = 30000
 export const BAR_WIDTH = 48
 export const BAR_HEIGHT = 4
 export const HOVER_BG = '#80808026'

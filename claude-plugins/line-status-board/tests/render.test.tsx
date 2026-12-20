@@ -18,7 +18,7 @@ const section = (rows: BoardRow[] = [{ ...row }]) => ({ rows, total: rows.length
 const endedItem = (name: string, abnormal = false, runCount = 1) => ({ row: { ...row, name }, abnormal, runCount })
 const endedOf = (items = [endedItem('ended-row', false, 3)]) => ({ items, totalRuns: items.reduce((sum, item) => sum + item.runCount, 0), abnormalRuns: items.filter(item => item.abnormal).reduce((sum, item) => sum + item.runCount, 0), note: null, errorMessage: null })
 const snapshot: Board = {
-  summary: { attention: 0, attentionTone: null, runningSessions: 1, runningDispatches: 0, executors: { usable: 1, total: 1, codexAllDown: false, recoveryMs: null } },
+  summary: { attention: 0, attentionTone: null, runningSessions: 1, runningDispatches: 0, executors: { usable: 1, total: 1, codexAllDown: false, recoveryMs: null }, cacheHitPercent: null },
   attention: [],
   sections: {
     running: section([{ ...row, dot: 'success', tag: 'line-one', right: '剛剛' }]),
@@ -36,7 +36,7 @@ const snapshot: Board = {
   dispatchDetail: null,
   errorMessage: null
 }
-const snapshotAnswer = (value: Board | null, shape = 'snapshot-11') => ({ value: { value: { shape, value }, version: 1 } })
+const snapshotAnswer = (value: Board | null, shape = 'snapshot-12') => ({ value: { value: { shape, value }, version: 1 } })
 const sectionKey = 'section-state'
 const expandAll: Record<string, SectionState> = { [sectionKey]: { running: false, lines: false, stalledLines: false, executors: false } }
 type Mounted = Awaited<ReturnType<Engine['ui']['mount']>>
@@ -557,6 +557,34 @@ test('Z5 the summary bar hides its caption row below the narrow-pane threshold',
     await ui.unmount()
   }
 })
+test('P7 the fourth summary cell shows the cache hit rate or no data and never prints 0.0% for missing data', async ($, on) => {
+  mock.store(on)
+  let current: Board = { ...snapshot, summary: { ...snapshot.summary, cacheHitPercent: 80 } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(current) : next(e))
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '快取命中' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '80.0%' })).not.toBe(undefined)
+  await ui.unmount()
+  current = { ...snapshot, summary: { ...snapshot.summary, cacheHitPercent: null } }
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '快取命中' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '無資料' })).not.toBe(undefined)
+  expect(await ui.find({ type: 'Text', text: '80.0%' })).toBe(undefined)
+  expect((await ui.findAll({ type: 'Text' })).some(item => String(item.text).includes('0.0%'))).toBe(false)
+  await ui.unmount()
+})
+test('P7 an active line row shows the dispatch token segment or the no-data text', async ($, on) => {
+  mock.store(on)
+  const withTokens: BoardRow = { ...row, name: 'line-token', extra: [{ text: '派工 token 輸入 1.2k・快取 800・輸出 50', tone: 'normal' }] }
+  const withoutTokens: BoardRow = { ...row, name: 'line-plain', extra: [{ text: '派工 token 無資料', tone: 'normal' }] }
+  const current: Board = { ...snapshot, sections: { ...snapshot.sections, lines: section([withTokens, withoutTokens]) } }
+  on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(current) : next(e))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const texts = (await ui.findAll({ type: 'Text' })).map(item => String(item.text))
+  expect(texts.some(text => text.includes('派工 token 輸入 1.2k・快取 800・輸出 50'))).toBe(true)
+  expect(texts.some(text => text.includes('派工 token 無資料'))).toBe(true)
+  await ui.unmount()
+})
 test('Z5 the loading card shows while the board is absent and cleanup is disabled', async ($, on) => {
   mock.store(on)
   for (const surface of ['desktop', 'terminal'] as const) {
@@ -701,7 +729,7 @@ test('Z5 the dispatch view lives only in the pane and is not written to the stor
 })
 
 type Call = { argv: readonly string[]; cwd?: string; timeoutMs?: number }
-type Fixture = { calls: Call[]; placed: boolean; cwd: string; failure: string; release?: () => void; active: number; peak: number; writes: number; sessions: object[]; sessionFailure?: boolean; self?: object | null; selfHang?: boolean; selfGate?: Promise<void>; document: object; porcelain?: string; branches: string; branchFailure?: 'exit' | 'reject'; clock?: ReturnType<typeof mock.clock>; store?: Map<string, unknown> }
+type Fixture = { calls: Call[]; placed: boolean; cwd: string; failure: string; release?: () => void; active: number; peak: number; writes: number; sessions: object[]; sessionFailure?: boolean; self?: object | null; selfHang?: boolean; selfGate?: Promise<void>; usage?: (argv: readonly string[]) => Promise<ReturnType<typeof result>>; document: object; porcelain?: string; branches: string; branchFailure?: 'exit' | 'reject'; clock?: ReturnType<typeof mock.clock>; store?: Map<string, unknown> }
 const options = { options: { workRoots: '', scriptPath: 'C:\\x\\Get-LineStatus.ps1' } }
 const result = (stdout: string, exitCode = 0, stderr = '') => ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 async function waitFor(predicate: () => boolean, calls: Call[]): Promise<void> {
@@ -731,6 +759,7 @@ function setup(on: On, profile = true, useStore = true): Fixture {
   on('fs.write', () => { state.writes++; return { value: undefined } })
   on('process.run', async (_, e) => {
     state.calls.push({ argv: e.argv, cwd: e.init?.cwd, timeoutMs: e.init?.timeoutMs })
+    if (state.usage && e.argv.some(item => String(item).endsWith('Get-ClaudeSessionUsage.ps1'))) return { value: await state.usage(e.argv) }
     if (e.argv.includes('rev-parse')) {
       if (state.failure === 'reject') throw new Error('timeout')
       if (state.failure === 'notRepo') return { value: result('', 128) }
@@ -1556,13 +1585,44 @@ test('board-session-scope the next refresh shows the panel session from the prev
   await ui.unmount()
 })
 
+test('F-003 the cache hit lookup does not hold back a board refresh and is added when it finishes', options, async ($, on) => {
+  const state = setup(on)
+  const guid = '11111111-2222-3333-4444-555555555555'
+  const usageCalls: string[][] = []
+  let finishUsage: () => void = () => undefined
+  const usageGate = new Promise<void>(resolve => { finishUsage = resolve })
+  state.self = { sessionId: `local_${guid}`, cwd: state.cwd, title: 'This one', isRunning: true, lastActivityAt: Date.now() }
+  state.sessions = [{ sessionId: 'local_other', cwd: state.cwd, title: 'Other one', isRunning: false, lastActivityAt: Date.now() }]
+  state.document = { scannedRoots: [state.cwd], lines: [], workRoots: [], quota: [], warnings: [] }
+  on('fs.stat', () => ({ value: { kind: 'file', size: 0, mtimeMs: 0, isLink: false } }))
+  state.usage = async argv => {
+    usageCalls.push([...argv])
+    await usageGate
+    return result(['transcript=C:\\t.jsonl', `session_id=${guid}`, 'main_status=ok', 'main_input_tokens=100', 'main_cache_write_tokens=100', 'main_cache_read_tokens=800', 'last_write_time_utc=2026-12-20T00:00:00Z'].join('\n'))
+  }
+  await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
+  await finish(state)
+  expect(scripts(state).filter(call => call.argv.some(item => String(item).endsWith('Get-LineStatus.ps1'))).length).toBe(1)
+  // 第二次更新時用量查詢仍未結束：面板照常發佈，命中率沒有資料，不重複啟動查詢。
+  await $.classic.CwdChanged({ old_cwd: state.cwd, new_cwd: state.cwd })
+  await waitFor(() => scripts(state).filter(call => call.argv.some(item => String(item).endsWith('Get-LineStatus.ps1'))).length >= 2 && state.active === 0, state.calls)
+  await settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: '無資料' })).not.toBe(undefined)
+  expect(usageCalls.length).toBe(1)
+  finishUsage()
+  await settle()
+  expect(await ui.find({ type: 'Text', text: '80.0%' })).not.toBe(undefined)
+  await ui.unmount()
+})
+
 type Feed = { value: Board | null; shape: string }
 const boardFeed = (on: On): Feed => {
-  const feed: Feed = { value: null, shape: 'snapshot-11' }
+  const feed: Feed = { value: null, shape: 'snapshot-12' }
   on('state.get', ($, e, next) => e.key === 'snapshot' ? snapshotAnswer(feed.value, feed.shape) : next(e))
   return feed
 }
-const withMountedBoard = async ($: Engine, feed: Feed, value: Board | null, surface: 'desktop' | 'terminal', body: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<void>, shape = 'snapshot-11') => {
+const withMountedBoard = async ($: Engine, feed: Feed, value: Board | null, surface: 'desktop' | 'terminal', body: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<void>, shape = 'snapshot-12') => {
   feed.value = value
   feed.shape = shape
   const ui = await $.ui.mount({ ...PANE, surface })
@@ -1746,7 +1806,7 @@ test('Z7-t a snapshot with the previous shape is treated as absent and the curre
   await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
     expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).toBe(undefined)
     expect(await ui.find({ type: 'Box', key: 'row-running-0' })).not.toBe(undefined)
-  }, 'snapshot-11')
+  }, 'snapshot-12')
   await withMountedBoard($, feed, snapshot, 'desktop', async ui => {
     expect(await ui.find({ type: 'Text', text: '正在取得工作總覽資料…' })).not.toBe(undefined)
     expect(await ui.find({ type: 'Box', key: 'row-running-0' })).toBe(undefined)

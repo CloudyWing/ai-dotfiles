@@ -89,19 +89,24 @@ test('board Z7-c the running title shows how many run now next to the total and 
   // 其他區塊不帶執行中數字，即使 counts 帶了 active 也沿用 countText。
   expect(sectionTitleParts('lines', { shown: 2, total: 2, active: 2 }, false)).toEqual({ name: '進行中的工作線', suffix: ' 2 條 ▾' })
 })
-const summaryOf = (fields: Partial<Parameters<typeof kpiText>[0]> = {}): Parameters<typeof kpiText>[0] => ({ attention: 0, attentionTone: null, runningSessions: 0, runningDispatches: 0, executors: null, ...fields })
+const summaryOf = (fields: Partial<Parameters<typeof kpiText>[0]> = {}): Parameters<typeof kpiText>[0] => ({ attention: 0, attentionTone: null, runningSessions: 0, runningDispatches: 0, executors: null, cacheHitPercent: null, ...fields })
 test('board kpiText follows the summary for each cell and the status badge', () => {
   const calm = kpiText(summaryOf())
-  expect(calm.cells.map(cell => [cell.label, cell.value, cell.caption, cell.muted])).toEqual([['待處理', '0', '沒有待處理', true], ['執行中', '0', '0 Session · 0 派工', true], ['執行者', '-', '沒有帳號資料', true]])
+  expect(calm.cells.map(cell => [cell.label, cell.value, cell.caption, cell.muted])).toEqual([['待處理', '0', '沒有待處理', true], ['執行中', '0', '0 Session · 0 派工', true], ['執行者', '-', '沒有帳號資料', true], ['快取命中', '無資料', '目前 Session', true]])
   const busy = kpiText(summaryOf({ attention: 3, attentionTone: 'warning', runningSessions: 2, runningDispatches: 1, executors: { usable: 1, total: 3, codexAllDown: false, recoveryMs: null } }))
-  expect(busy.cells.map(cell => [cell.value, cell.caption, cell.muted])).toEqual([['3', '需你介入', false], ['3', '2 Session · 1 派工', false], ['1 / 3', '部分可用', false]])
+  expect(busy.cells.map(cell => [cell.value, cell.caption, cell.muted])).toEqual([['3', '需你介入', false], ['3', '2 Session · 1 派工', false], ['1 / 3', '部分可用', false], ['無資料', '目前 Session', true]])
+  const hit = kpiText(summaryOf({ cacheHitPercent: 80 })).cells[3]
+  expect(hit).toMatchObject({ label: '快取命中', value: '80.0%', tone: null, muted: false })
+  expect(kpiText(summaryOf({ cacheHitPercent: 0 })).cells[3].value).toBe('0.0%')
+  expect(kpiText(summaryOf({ cacheHitPercent: 33.3 })).cells[3].value).toBe('33.3%')
+  expect(kpiText(summaryOf({ cacheHitPercent: null })).cells[3].value).not.toContain('0.0%')
   expect(kpiText(summaryOf({ executors: { usable: 0, total: 2, codexAllDown: true, recoveryMs: null } })).cells[2].caption).toBe('派工暫停')
   expect(kpiText(summaryOf({ executors: { usable: 2, total: 2, codexAllDown: false, recoveryMs: null } })).cells[2].caption).toBe('全部可用')
 })
-test('board Z7-b kpiText returns only the three cells and colours each value by what needs attention', () => {
+test('board Z7-b kpiText returns only the four cells and colours each value by what needs attention', () => {
   const result = kpiText(summaryOf())
   expect(Object.keys(result)).toEqual(['cells'])
-  expect(result.cells.length).toBe(3)
+  expect(result.cells.length).toBe(4)
   // 待處理：0 淡化，有錯誤項為紅，只有警告項為橘。
   expect(kpiText(summaryOf()).cells[0]).toMatchObject({ tone: null, muted: true })
   expect(kpiText(summaryOf({ attention: 2, attentionTone: 'error' })).cells[0]).toMatchObject({ tone: 'error', muted: false })
@@ -144,7 +149,7 @@ test('board buildBoard assembles every part of the board from one fixture', () =
   const entry: WaitingEntry = { key: 'waiting:s1:c1', sessionId: 's1', callId: 'c1', kind: 'question', tool: null, at: nowMs - 60000 }
   const board = build(document, [session('s1', { isRunning: true, lastActivityAt: ago(120000) }), session('s2')], [entry])
   expect(board.errorMessage).toBe(null)
-  expect(board.summary).toEqual({ attention: board.attention.length, attentionTone: 'error', runningSessions: 1, runningDispatches: 1, executors: { usable: 1, total: 2, codexAllDown: false, recoveryMs: null } })
+  expect(board.summary).toEqual({ attention: board.attention.length, attentionTone: 'error', runningSessions: 1, runningDispatches: 1, executors: { usable: 1, total: 2, codexAllDown: false, recoveryMs: null }, cacheHitPercent: null })
   expect(board.attention.map(item => item.category)).toEqual(['Session', '派工', '帳號', '目錄'])
   expect(board.waitingCount).toBe(1)
   // 執行中：Session 在前（等你的列、其餘），其後是開啟中的派工。
@@ -662,4 +667,24 @@ test('layout-3 the row limit still caps the listed sessions while the total coun
   const old = session('old', { title: 'old-idle', lastActivityAt: ago(4 * DAY) })
   const board = build(documentOf(), [...many, old])
   expect([board.sections.running.rows.length, board.sections.running.total]).toEqual([SESSION_LIMIT, SESSION_LIMIT + 4])
+})
+test('P7 buildBoard carries the cache hit rate and adds the dispatch token segment to listed lines only', () => {
+  const tokens = { inputTokens: 1234, cachedInputTokens: 800, outputTokens: 50, incomplete: true }
+  const document = documentOf({ lines: [
+    { LineSlug: 'with-tokens', WorkRoot: 'C:\\repo', CreatedUtc: ago(HOUR), dispatchTokens: tokens },
+    { LineSlug: 'null-tokens', WorkRoot: 'C:\\repo', CreatedUtc: ago(HOUR), dispatchTokens: null },
+    { LineSlug: 'missing-tokens', WorkRoot: 'C:\\repo', CreatedUtc: ago(HOUR) },
+    { LineSlug: 'bad-tokens', WorkRoot: 'C:\\repo', CreatedUtc: ago(HOUR), dispatchTokens: { inputTokens: 'x' } },
+    { LineSlug: 'closed-one', WorkRoot: 'C:\\repo', CreatedUtc: ago(HOUR), HasClosureReport: true, dispatchTokens: tokens }
+  ] })
+  const board = buildBoard({ ok: true, value: document }, { ok: true, value: [] }, now, null, new Set<string>(), [], null, true, 80)
+  expect(board.summary.cacheHitPercent).toBe(80)
+  const extraOf = (slug: string) => segmentsText(board.sections.lines.rows.find(item => item.name === slug)?.extra ?? null)
+  expect(extraOf('with-tokens')).toBe('派工 token 輸入 1.2k・快取 800・輸出 50（部分執行無用量）')
+  expect(extraOf('null-tokens')).toBe('派工 token 無資料')
+  expect(extraOf('missing-tokens')).toBe('派工 token 無資料')
+  expect(extraOf('bad-tokens')).toBe('派工 token 無資料')
+  expect(board.sections.closedLines.rows.map(item => item.extra)).toEqual([undefined])
+  expect(buildBoard({ ok: true, value: document }, { ok: true, value: [] }, now).summary.cacheHitPercent).toBe(null)
+  expect(errorBoard('boom').summary.cacheHitPercent).toBe(null)
 })

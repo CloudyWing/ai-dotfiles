@@ -20,7 +20,7 @@ export type BoardSection = { rows: BoardRow[]; total: number; errorMessage: stri
 export type EndedItem = { row: BoardRow; abnormal: boolean; runCount: number }
 export type EndedDispatchView = { items: EndedItem[]; totalRuns: number; abnormalRuns: number; note: string | null; errorMessage?: string | null }
 export type ExecutorSummary = { usable: number; total: number; codexAllDown: boolean; recoveryMs: number | null }
-export type BoardSummary = { attention: number; attentionTone: 'warning' | 'error' | null; runningSessions: number; runningDispatches: number; executors: ExecutorSummary | null }
+export type BoardSummary = { attention: number; attentionTone: 'warning' | 'error' | null; runningSessions: number; runningDispatches: number; executors: ExecutorSummary | null; cacheHitPercent: number | null }
 export type BoardAttentionItem = {
   id: string
   category: 'Session' | '派工' | '帳號' | '權限' | '目錄'

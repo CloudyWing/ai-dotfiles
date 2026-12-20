@@ -66,3 +66,20 @@ test('subviews-8 parseScriptOutput drops the reserved coordination line', () => 
   expect(parsed.ok).toBe(true)
   if (parsed.ok) expect(parsed.value.lines.map(item => item.LineSlug)).toEqual(['line-one', 'Coordination'])
 })
+
+test('P7 dispatchTokens is accepted as an object or null, a missing field is allowed and other types drop the line', () => {
+  const tokens = { inputTokens: 1, cachedInputTokens: 2, outputTokens: 3, incomplete: false }
+  const value = { ...doc, lines: [
+    { LineSlug: 'with', WorkRoot: root, dispatchTokens: tokens },
+    { LineSlug: 'null', WorkRoot: root, dispatchTokens: null },
+    { LineSlug: 'missing', WorkRoot: root },
+    { LineSlug: 'bad-string', WorkRoot: root, dispatchTokens: 'x' },
+    { LineSlug: 'bad-number', WorkRoot: root, dispatchTokens: 1 }
+  ] }
+  const parsed = parseScriptOutput(JSON.stringify(value))
+  expect(parsed.ok).toBe(true)
+  if (parsed.ok) {
+    expect(parsed.value.lines.map(item => item.LineSlug)).toEqual(['with', 'null', 'missing'])
+    expect(parsed.value.lines[0].dispatchTokens).toEqual(tokens)
+  }
+})

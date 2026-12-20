@@ -3,7 +3,7 @@ import type { Engine, Register, RenderSurface } from 'claude-code'
 import type { Board, BoardLogin, CleanupView, DispatchView, PaneView, QuotaStatus, SectionId, SectionState } from '../types'
 import { SECTION_KEY, buildBoard, errorBoard, normalizeSectionState, toggleSection } from './board/board'
 import { CLEANUP_DELETE_TIMEOUT_MS, CLEANUP_LIST_TIMEOUT_MS, parseCleanupOutput, closedLineArgument, normalizeClosedLines, toggleClosedLine } from './board/cleanup'
-import { QUOTA_EVERY_TICKS, REFRESH_MS, REFRESH_MS as CACHE_MAX_AGE_MS } from './board/common'
+import { QUOTA_EVERY_TICKS, REFRESH_MS, REFRESH_MS as CACHE_MAX_AGE_MS, USAGE_EVERY_TICKS, USAGE_TIMEOUT_MS } from './board/common'
 import type { Result } from './board/common'
 import { parseFeatureBranches } from './board/lines'
 import { agyUsageOf, mergeAgyUsage, includesQuota, lowestPrimary, mergeQuota, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY } from './board/quota'
@@ -12,6 +12,7 @@ import { parseScriptOutput, SCRIPT_BUDGET_MS, SCRIPT_CACHE_KEY, reusableScriptOu
 import type { Document } from './board/script'
 import { parseSessions, scopedSessions, finishedSessions, finishedToastText, SELF_SESSION_TIMEOUT_MS, parseSelfSession, parseSelfSessionId } from './board/sessions'
 import type { Session } from './board/sessions'
+import { cacheHitPercent, parseSessionUsage, usageSessionArguments } from './board/usage'
 import { WAITING_PREFIX, isWaitingExpired, newWaiting, parseWaiting, pickPermissionCall, prunableWaitingKeys, scopedWaiting, waitingKey, waitingKindForTool, waitingSessionPrefix, waitingToastText } from './board/waiting'
 import type { WaitingEntry, WaitingKind } from './board/waiting'
 import { GIT_TIMEOUT_MS, parseWorktreeList, resolveCurrentRepo, buildWorkRootArgument, buildForceWorkRootArgument, remainingBudgetMs, currentLabel } from './board/workroots'
@@ -21,7 +22,7 @@ import { renderPane } from './view'
 import type { PaneActions } from './view'
 
 const PANE = 'line-status-board'
-const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as Board | null, { shape: 'snapshot-11' })
+const snapshot = atom({ plugin: 'line-status-board', key: 'snapshot' } as const, null as Board | null, { shape: 'snapshot-12' })
 const collapsed = atom({ plugin: 'line-status-board', key: 'collapsed' } as const, null as SectionState | null, { shape: 'collapsed-2' })
 // 派工歷史的篩選與頁碼只存在於面板 Session，不寫入 store。
 const initialDispatchView: DispatchView = { filter: 'all', page: 1 }
@@ -288,7 +289,10 @@ async function scriptFileExists($: Engine, path: string): Promise<boolean> {
 }
 
 async function cleanupScriptPath($: Engine, options: BoardOptions): Promise<string> {
-  const filename = 'Invoke-WorkOverviewCleanup.ps1'
+  return siblingScriptPath($, options, 'Invoke-WorkOverviewCleanup.ps1')
+}
+// 與 Get-LineStatus.ps1 同一個 scripts 目錄下的腳本；解析方式與 Get-LineStatus.ps1 相同。
+async function siblingScriptPath($: Engine, options: BoardOptions, filename: string): Promise<string> {
   const configured = options.scriptPath?.trim()
   if (configured) {
     const separator = Math.max(configured.lastIndexOf('\\'), configured.lastIndexOf('/'))
@@ -395,6 +399,37 @@ export async function notify($: Engine, options: BoardOptions, script: Result<Do
   } catch { /* 額度提醒失敗不影響更新 */ }
 }
 
+// Session 用量（快取命中率）只供顯示：首次與每 USAGE_EVERY_TICKS 個計時次數查詢一次，transcript 未變更時沿用上次值；任何失敗都回傳 null，不影響其他區塊。
+// 查詢不阻擋面板更新，因此同一個 Session 的查詢尚未結束時，後續更新沿用同一個查詢，不重複啟動。
+const usageInFlight = new Map<string, Promise<number | null>>()
+async function sessionCacheHit($: Engine, options: BoardOptions, sessionId: string | null): Promise<number | null> {
+  try {
+    const parameters = usageSessionArguments(sessionId)
+    if (sessionId === null || parameters === null) return null
+    const previous = runtime.usageBySession.get(sessionId)
+    if (previous !== undefined && runtime.usageTicks < USAGE_EVERY_TICKS) return previous.percent
+    const running = usageInFlight.get(sessionId)
+    if (running !== undefined) return await running
+    runtime.usageTicks = 0
+    const query = queryCacheHit($, options, sessionId, parameters, previous).finally(() => { usageInFlight.delete(sessionId) })
+    usageInFlight.set(sessionId, query)
+    return await query
+  } catch { return null }
+}
+async function queryCacheHit($: Engine, options: BoardOptions, sessionId: string, parameters: string[], previous: { percent: number | null; lastWriteTimeUtc: string | null } | undefined): Promise<number | null> {
+  try {
+    const path = await siblingScriptPath($, options, 'Get-ClaudeSessionUsage.ps1')
+    const argv = ['pwsh', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path, ...parameters]
+    if (previous?.lastWriteTimeUtc) argv.push('-IfChangedSinceUtc', previous.lastWriteTimeUtc)
+    const result = await $.process.run(argv, { timeoutMs: USAGE_TIMEOUT_MS })
+    const usage = result.exitCode === 0 ? parseSessionUsage(result.stdout) : null
+    if (usage?.unchanged === true && previous !== undefined) return previous.percent
+    const percent = cacheHitPercent(usage)
+    runtime.usageBySession.set(sessionId, { percent, lastWriteTimeUtc: usage?.lastWriteTimeUtc ?? null })
+    return percent
+  } catch { return null }
+}
+
 async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChange = false, useCache = false, quota: QuotaMode = 'auto'): Promise<void> {
   if (runtime.isBusy) {
     if (isCwdChange && cwd) runtime.pendingCwd = cwd
@@ -420,6 +455,11 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     const located: { current: CurrentRepo | null; branches: Set<string> | null; dataAt: number | null } = { current: null, branches: null, dataAt: null }
     const generation = ++runtime.refreshSeq
     const selfAnswer = selfSession($).then(value => { if (value !== null) runtime.lastSelf = value; return value })
+    // Session 的識別已知時直接查詢用量；尚未取得時不等 get_session，待 lateSelf 取得識別後補查。
+    // 用量查詢不阻擋主資料：主資料先發佈（命中率先用上次的值），查詢完成後再補上。
+    const knownSelfId = runtime.selfId ?? runtime.lastSelf?.sessionId ?? null
+    const usage: UsageProgress = { settled: knownSelfId === null, percent: knownSelfId !== null ? runtime.usageBySession.get(knownSelfId)?.percent ?? null : null }
+    const usageAnswer = knownSelfId !== null ? sessionCacheHit($, options, knownSelfId).then(percent => { usage.settled = true; usage.percent = percent; return percent }) : Promise.resolve(null)
     const [fetched, sessions] = await Promise.all([
       (async () => {
         located.current = await locateCurrent($, cwd)
@@ -430,6 +470,7 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
       })(),
       sessionResult($)
     ])
+    const hitPercent = usage.percent
     // 不等 get_session：已回應就用新的，否則用上一次的；回應較晚時，發佈後再補上。
     const self = runtime.lastSelf
     if (located.dataAt !== null) await update($, refreshedAt, () => new Date(located.dataAt as number).toISOString())
@@ -441,7 +482,7 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     const waiting = await readWaiting($)
     void pruneWaiting($, waiting, sessions)
     let next: Board
-    try { next = buildBoard(script, sessions, new Date(), located.current, located.branches, waiting, self, includeQuota || runtime.lastQuota !== null) }
+    try { next = buildBoard(script, sessions, new Date(), located.current, located.branches, waiting, self, includeQuota || runtime.lastQuota !== null, hitPercent) }
     catch (error) { next = errorBoard(message(error), currentLabel(located.current)) }
     await update($, snapshot, () => next)
     await notify($, options, script, sessions, waiting, located.current, includeQuota && script.ok)
@@ -450,7 +491,9 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
       const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
       $.ui.status(statusText(running, script.ok ? lowestPrimary(script.value.quota) : null, next.waitingCount))
     } catch { /* 狀態列失敗不影響面板更新 */ }
-    void selfAnswer.then(late => lateSelf($, generation, late, self, { script, sessions, waiting, current: located.current, branches: located.branches, quotaKnown: includeQuota || runtime.lastQuota !== null }))
+    const published: PublishedInput = { script, sessions, waiting, current: located.current, branches: located.branches, quotaKnown: includeQuota || runtime.lastQuota !== null, cacheHitPercent: hitPercent, usageKnown: knownSelfId !== null }
+    void selfAnswer.then(late => lateSelf($, options, generation, late, self, published))
+    if (!usage.settled || usage.percent !== hitPercent) void usageAnswer.then(percent => lateUsage($, generation, percent, published))
   } finally {
     try {
       if (includeQuota) {
@@ -468,20 +511,34 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     }
   }
 }
-type PublishedInput = { script: Result<Document>; sessions: Result<Session[]>; waiting: WaitingEntry[]; current: CurrentRepo | null; branches: Set<string> | null; quotaKnown: boolean }
+type UsageProgress = { settled: boolean; percent: number | null }
+type PublishedInput = { script: Result<Document>; sessions: Result<Session[]>; waiting: WaitingEntry[]; current: CurrentRepo | null; branches: Set<string> | null; quotaKnown: boolean; cacheHitPercent: number | null; usageKnown: boolean }
 function sameSelf(a: Session | null, b: Session | null): boolean {
   return a === b || (a !== null && b !== null && a.sessionId === b.sessionId && a.isRunning === b.isRunning && a.lastActivityAt === b.lastActivityAt && a.title === b.title && a.name === b.name)
 }
-// 發佈之後才取得的自己：與發佈時用的不同就用同一批資料重建面板資料，不重跑腳本、不發提醒；期間已有新的更新時不覆寫。
-async function lateSelf($: Engine, generation: number, late: Session | null, used: Session | null, input: PublishedInput): Promise<void> {
+// 發佈之後才取得的自己：與發佈時用的不同就用同一批資料重建面板資料，不重跑腳本、不發提醒；期間已有新的更新時不覆寫。發佈時還不知道 Session 識別者，在此補查快取命中率。
+async function lateSelf($: Engine, options: BoardOptions, generation: number, late: Session | null, used: Session | null, input: PublishedInput): Promise<void> {
   try {
-    if (late === null || generation !== runtime.refreshSeq || sameSelf(late, used)) return
-    const next = buildBoard(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, late, input.quotaKnown)
+    if (late === null || generation !== runtime.refreshSeq) return
+    const percent = input.usageKnown ? input.cacheHitPercent : await sessionCacheHit($, options, late.sessionId ?? null)
+    if (generation !== runtime.refreshSeq || (sameSelf(late, used) && percent === input.cacheHitPercent)) return
+    const next = buildBoard(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, late, input.quotaKnown, percent)
+    input.cacheHitPercent = percent
     await update($, snapshot, () => next)
     const scoped = scopedSessions(input.script, input.sessions, input.current, late)
     const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
     $.ui.status(statusText(running, input.script.ok ? lowestPrimary(input.script.value.quota) : null, next.waitingCount))
   } catch { /* 補上自己失敗時維持已發佈的快照 */ }
+}
+// 發佈之後才查完的快取命中率：用同一批資料與目前已知的自己重建面板資料，不重跑腳本、不發提醒；期間已有新的更新時不覆寫。
+async function lateUsage($: Engine, generation: number, percent: number | null, input: PublishedInput): Promise<void> {
+  try {
+    if (generation !== runtime.refreshSeq || percent === input.cacheHitPercent) return
+    const self = runtime.lastSelf
+    const next = buildBoard(input.script, input.sessions, new Date(), input.current, input.branches, input.waiting, self, input.quotaKnown, percent)
+    input.cacheHitPercent = percent
+    await update($, snapshot, () => next)
+  } catch { /* 補上命中率失敗時維持已發佈的快照 */ }
 }
 async function refreshIfPlaced($: Engine, options: BoardOptions, cwd?: string, isCwdChange = false, useCache = false, quota: QuotaMode = 'auto'): Promise<void> {
   try {
@@ -505,6 +562,7 @@ export const register: Register = (on, pluginOptions = {}) => {
     if (opened.isPlaced) void refresh($, options, undefined, false, false, 'force')
     $.clock.every(REFRESH_MS, async () => {
       runtime.quotaTicks += 1
+      runtime.usageTicks += 1
       void refreshIfPlaced($, options, undefined, false, true, runtime.quotaTicks >= QUOTA_EVERY_TICKS ? 'force' : 'auto')
     })
     return result

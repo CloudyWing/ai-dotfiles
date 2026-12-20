@@ -7,6 +7,7 @@ import { STAGE_LABELS, classifyLines, isLanded, lineStage, lineTone, mapSessionT
 import type { LandedContext, MergedLine } from './lines'
 import { executorRows, executorSummary, quotaAccountRows } from './quota'
 import type { Document } from './script'
+import { dispatchTokenSegment, parseDispatchTokens } from './usage'
 import { SESSION_LIMIT, SESSION_RECENT_MS, filterSessions, scopedSessions, sessionDisplayName, sessionLink, sessionTone, sortSessionsByActivity, withSelfSession } from './sessions'
 import type { Session } from './sessions'
 import { scopedWaiting, staleWaitingText, waitingDiagnostics, waitingText } from './waiting'
@@ -107,7 +108,8 @@ export function kpiText(summary: BoardSummary): { cells: KpiCell[] } {
     cells: [
       { label: '待處理', value: String(summary.attention), caption: summary.attention > 0 ? '需你介入' : '沒有待處理', tone: summary.attention > 0 ? (summary.attentionTone === 'error' ? 'error' : 'warning') : null, muted: summary.attention === 0 },
       { label: '執行中', value: String(running), caption: `${summary.runningSessions} Session · ${summary.runningDispatches} 派工`, tone: running > 0 ? 'success' : null, muted: running === 0 },
-      { label: '執行者', value: executors === null ? '-' : `${executors.usable} / ${executors.total}`, caption: executorCaption, tone: executorTone, muted: executors === null }
+      { label: '執行者', value: executors === null ? '-' : `${executors.usable} / ${executors.total}`, caption: executorCaption, tone: executorTone, muted: executors === null },
+      { label: '快取命中', value: typeof summary.cacheHitPercent === 'number' ? `${summary.cacheHitPercent.toFixed(1)}%` : '無資料', caption: '目前 Session', tone: null, muted: typeof summary.cacheHitPercent !== 'number' }
     ]
   }
 }
@@ -115,7 +117,7 @@ const emptySection = (errorMessage: string | null = null): BoardSection => ({ ro
 const sectionOf = (rows: BoardRow[], limit = rows.length): BoardSection => ({ rows: rows.slice(0, limit), total: rows.length, errorMessage: null })
 export function errorBoard(message: string, label: string | null = null): Board {
   return {
-    summary: { attention: 0, attentionTone: null, runningSessions: 0, runningDispatches: 0, executors: null },
+    summary: { attention: 0, attentionTone: null, runningSessions: 0, runningDispatches: 0, executors: null, cacheHitPercent: null },
     attention: [],
     sections: { running: emptySection(message), lines: emptySection(message), stalledLines: emptySection(message), executors: emptySection(message), quotaAccounts: emptySection(message), closedLines: emptySection(message), workRoots: emptySection(message) },
     ended: { items: [], totalRuns: 0, abnormalRuns: 0, note: null, errorMessage: message },
@@ -126,7 +128,7 @@ export function errorBoard(message: string, label: string | null = null): Board 
     errorMessage: message
   }
 }
-export function buildBoard(script: Result<Document>, sessions: Result<Session[]>, now: Date, current: CurrentRepo | null = null, branches: ReadonlySet<string> | null = null, waiting: WaitingEntry[] = [], self: Session | null = null, quotaKnown = true): Board {
+export function buildBoard(script: Result<Document>, sessions: Result<Session[]>, now: Date, current: CurrentRepo | null = null, branches: ReadonlySet<string> | null = null, waiting: WaitingEntry[] = [], self: Session | null = null, quotaKnown = true, cacheHitPercent: number | null = null): Board {
   if (!script.ok) return errorBoard(script.error, currentLabel(current))
   const data = script.value
   const nowMs = now.getTime()
@@ -167,7 +169,7 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   const landedContext: LandedContext = { rawLines: data.lines, workRoots: data.workRoots, currentRoots: current?.roots ?? [], branches }
   const landed = new Set(merged.filter(line => isLanded(line.record, landedContext)).map(line => line.slug))
   const classified = classifyLines(merged, { nowMs, running, dispatch, landed })
-  const lineRow = (line: MergedLine): BoardRow => {
+  const lineRow = (line: MergedLine, withTokens = false): BoardRow => {
     if (line.error) return row(`${line.slug} · ${line.error}`, { tone: 'error', dot: 'error' })
     const stage = lineStage(line, { branches, latestRun: latestLineRun(line.slug, dispatch), hasOpenReview: lineHasOpenReview(line.slug, dispatch), landed: landed.has(line.slug) })
     const when = relativeTime(line.lastActivityMs, now)
@@ -175,7 +177,8 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
       dot: lineTone({ hasError: false, isRunning: running.has(line.slug) }),
       right: when ? `${STAGE_LABELS[stage]} · ${when}` : STAGE_LABELS[stage],
       detail: line.semanticLabel ? [{ text: line.semanticLabel, tone: 'normal' }] : null,
-      badge: lineDispatchBadge(line.slug, dispatch, now)
+      badge: lineDispatchBadge(line.slug, dispatch, now),
+      ...(withTokens ? { extra: [dispatchTokenSegment(parseDispatchTokens(line.record.dispatchTokens))] } : {})
     })
   }
   const roots = orderWorkRoots(data.workRoots, current).map(root => {
@@ -191,16 +194,16 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   // 筆數以執行者計，與主畫面「執行者狀態」一致；Antigravity 依群組列出多列時仍算一個執行者。
   quotaAccounts.total = executors.total
   if (!quotaKnown) quotaAccounts.warning = QUOTA_PENDING_TEXT
-  const closedLines = sectionOf(classified.closed.map(lineRow))
+  const closedLines = sectionOf(classified.closed.map(line => lineRow(line)))
   closedLines.note = CLOSED_LINES_NOTE
   const attention = buildAttention({
     waiting: activeWaiting.map(item => ({ item, title: displayTitle(item.session), link: sessionLink(item.session), lineSlug: mapSessionToLine(item.session, data) })),
     dispatch, quota: data.quota, roots: orderWorkRoots(data.workRoots, current), now
   })
   return {
-    summary: { attention: attention.length, attentionTone: attention.some(item => item.tone === 'error') ? 'error' : attention.length > 0 ? 'warning' : null, runningSessions, runningDispatches, executors: executorSummary(data.quota, dispatch, now) },
+    summary: { attention: attention.length, attentionTone: attention.some(item => item.tone === 'error') ? 'error' : attention.length > 0 ? 'warning' : null, runningSessions, runningDispatches, executors: executorSummary(data.quota, dispatch, now), cacheHitPercent },
     attention,
-    sections: { running: runningSection, lines: sectionOf(classified.active.map(lineRow)), stalledLines: sectionOf(classified.stalled.map(lineRow)), executors, quotaAccounts, closedLines, workRoots: sectionOf(roots) },
+    sections: { running: runningSection, lines: sectionOf(classified.active.map(line => lineRow(line, true))), stalledLines: sectionOf(classified.stalled.map(line => lineRow(line, true))), executors, quotaAccounts, closedLines, workRoots: sectionOf(roots) },
     ended: endedView(dispatch, now),
     currentLabel: currentLabel(current),
     scannedRoots: data.scannedRoots,

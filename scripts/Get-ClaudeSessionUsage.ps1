@@ -5,7 +5,10 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Id')][string]$SessionId,
     [Parameter(Mandatory, ParameterSetName = 'Latest')][string]$WorkRoot,
     [Parameter(Mandatory, ParameterSetName = 'Latest')][switch]$Latest,
-    [Parameter(ParameterSetName = 'Id')][Parameter(ParameterSetName = 'Latest')][string]$ProjectsRoot = (Join-Path $env:USERPROFILE '.claude\projects')
+    [Parameter(Mandatory, ParameterSetName = 'Desktop')][string]$DesktopSessionId,
+    [Parameter(ParameterSetName = 'Desktop')][string]$DesktopSessionsRoot = (Join-Path $env:APPDATA 'Claude\claude-code-sessions'),
+    [Parameter(ParameterSetName = 'Id')][Parameter(ParameterSetName = 'Latest')][Parameter(ParameterSetName = 'Desktop')][string]$ProjectsRoot = (Join-Path $env:USERPROFILE '.claude\projects'),
+    [string]$IfChangedSinceUtc
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -65,10 +68,33 @@ function Get-UsageGroup([string[]]$Paths, [bool]$IsNone) {
     return $result
 }
 
+function Exit-DesktopSessionError([string]$Code) {
+    [Console]::Out.WriteLine("error=$Code")
+    exit 1
+}
+
+function Resolve-DesktopCliSessionId([string]$Id, [string]$Root) {
+    if ($Id -notmatch '^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { Exit-DesktopSessionError 'desktop-session-invalid' }
+    $found = @()
+    if (Test-Path -LiteralPath $Root -PathType Container) {
+        $found = @(Get-ChildItem -LiteralPath $Root -Directory | ForEach-Object {
+            Get-ChildItem -LiteralPath $_.FullName -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Filter "$Id.json" }
+        })
+    }
+    if ($found.Count -eq 0) { Exit-DesktopSessionError 'desktop-session-not-found' }
+    if ($found.Count -gt 1) { Exit-DesktopSessionError 'desktop-session-ambiguous' }
+    try { $cli = Get-PropertyValue ([System.IO.File]::ReadAllText($found[0].FullName) | ConvertFrom-Json) 'cliSessionId' } catch { Exit-DesktopSessionError 'desktop-session-invalid' }
+    if ($cli -isnot [string] -or $cli -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { Exit-DesktopSessionError 'desktop-session-invalid' }
+    return $cli
+}
+
 try {
+    if ($PSCmdlet.ParameterSetName -eq 'Desktop') {
+        $SessionId = Resolve-DesktopCliSessionId $DesktopSessionId $DesktopSessionsRoot
+    }
     switch ($PSCmdlet.ParameterSetName) {
         'Path' { $file = Get-Item -LiteralPath $TranscriptPath }
-        'Id' {
+        { $_ -in 'Id', 'Desktop' } {
             if ($SessionId -notmatch '^[A-Za-z0-9_-]+$') { throw 'Invalid session ID.' }
             $transcripts = @(Get-ChildItem -LiteralPath $ProjectsRoot -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Filter "$SessionId.jsonl" })
             if ($transcripts.Count -ne 1) { throw "Expected one transcript for session ID; found $($transcripts.Count)." }
@@ -88,6 +114,15 @@ try {
     if (Test-Path -LiteralPath $subdir -PathType Container) {
         $subfiles = @(Get-ChildItem -LiteralPath $subdir -File | Where-Object { $_.Name -like 'agent-*.jsonl' -and $_.Extension -eq '.jsonl' })
         [Array]::Sort($subfiles, [System.Collections.Generic.Comparer[object]]::Create([System.Comparison[object]]{ param($a, $b) [string]::CompareOrdinal($a.Name, $b.Name) }))
+    }
+    if (-not [string]::IsNullOrWhiteSpace($IfChangedSinceUtc)) {
+        $since = [datetime]::Parse($IfChangedSinceUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
+        $latestWrite = $file.LastWriteTimeUtc
+        foreach ($subfile in $subfiles) { if ($subfile.LastWriteTimeUtc -gt $latestWrite) { $latestWrite = $subfile.LastWriteTimeUtc } }
+        if ($latestWrite -le $since) {
+            "transcript=$($file.FullName)"; "session_id=$session"; "last_write_time_utc=$($file.LastWriteTimeUtc.ToString('o'))"; 'unchanged=true'
+            exit 0
+        }
     }
     $main = Get-UsageGroup @($file.FullName) $false
     $sub = Get-UsageGroup @($subfiles | ForEach-Object { $_.FullName }) ($subfiles.Count -eq 0)

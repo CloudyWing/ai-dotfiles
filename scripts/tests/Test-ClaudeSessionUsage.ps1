@@ -60,6 +60,41 @@ try {
     $r = Invoke-Usage @('-TranscriptPath', (Join-Path $project 'missing.jsonl'))
     Assert-Equal $r.code 1 'missing exit'
     if ($r.values.ContainsKey('main_status')) { throw 'Missing file emitted main status.' }
+    # -DesktopSessionId：以 Claude Desktop 狀態檔的 cliSessionId 對應 transcript
+    $cliId = [guid]::NewGuid().ToString()
+    $desktopRoot = Join-Path $root 'desktop-sessions'
+    $desktopId = 'local_' + [guid]::NewGuid().ToString()
+    $desktopDirA = Join-Path $desktopRoot 'account-a\org-a'
+    $desktopDirB = Join-Path $desktopRoot 'account-a\org-b'
+    New-Item -ItemType Directory -Path $desktopDirA, $desktopDirB -Force | Out-Null
+    Write-Lines (Join-Path $project ($cliId + '.jsonl')) @(('{"type":"assistant","message":{"id":"d","usage":{' + $u + '8}}}'))
+    Write-Lines (Join-Path $desktopDirA ($desktopId + '.json')) @(('{"sessionId":"' + $desktopId + '","title":"fixture","cliSessionId":"' + $cliId + '"}'))
+    $r = Invoke-Usage @('-DesktopSessionId', $desktopId, '-DesktopSessionsRoot', $desktopRoot, '-ProjectsRoot', $root)
+    Assert-Equal $r.code 0 'desktop found exit'; Assert-Equal $r.values.session_id $cliId 'desktop found session'; Assert-Equal $r.values.main_output_tokens '8' 'desktop found output'
+    $desktopStamp = $r.values.last_write_time_utc
+    $desktopTranscript = $r.values.transcript
+    $missingId = 'local_' + [guid]::NewGuid().ToString()
+    $r = Invoke-Usage @('-DesktopSessionId', $missingId, '-DesktopSessionsRoot', $desktopRoot, '-ProjectsRoot', $root)
+    Assert-Equal $r.code 1 'desktop not found exit'; Assert-Equal $r.values.error 'desktop-session-not-found' 'desktop not found error'
+    $dupId = 'local_' + [guid]::NewGuid().ToString()
+    Write-Lines (Join-Path $desktopDirA ($dupId + '.json')) @(('{"cliSessionId":"' + $cliId + '"}'))
+    Write-Lines (Join-Path $desktopDirB ($dupId + '.json')) @(('{"cliSessionId":"' + $cliId + '"}'))
+    $r = Invoke-Usage @('-DesktopSessionId', $dupId, '-DesktopSessionsRoot', $desktopRoot, '-ProjectsRoot', $root)
+    Assert-Equal $r.code 1 'desktop ambiguous exit'; Assert-Equal $r.values.error 'desktop-session-ambiguous' 'desktop ambiguous error'
+    $badId = 'local_' + [guid]::NewGuid().ToString()
+    Write-Lines (Join-Path $desktopDirA ($badId + '.json')) @('{"cliSessionId":"..\\..\\escape"}')
+    $r = Invoke-Usage @('-DesktopSessionId', $badId, '-DesktopSessionsRoot', $desktopRoot, '-ProjectsRoot', $root)
+    Assert-Equal $r.code 1 'desktop invalid exit'; Assert-Equal $r.values.error 'desktop-session-invalid' 'desktop invalid error'
+    # -IfChangedSinceUtc：未變更時只輸出識別欄位，已變更時照常輸出
+    $r = Invoke-Usage @('-DesktopSessionId', $desktopId, '-DesktopSessionsRoot', $desktopRoot, '-ProjectsRoot', $root, '-IfChangedSinceUtc', $desktopStamp)
+    Assert-Equal $r.code 0 'unchanged exit'; Assert-Equal $r.values.unchanged 'true' 'unchanged flag'
+    if ($r.values.ContainsKey('main_status')) { throw 'Unchanged output must not include usage fields.' }
+    $older = ([datetime]::Parse($desktopStamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).AddHours(-1)).ToString('o')
+    $r = Invoke-Usage @('-TranscriptPath', $desktopTranscript, '-IfChangedSinceUtc', $older)
+    Assert-Equal $r.code 0 'changed exit'; if ($r.values.ContainsKey('unchanged')) { throw 'Changed transcript must not report unchanged.' }; Assert-Equal $r.values.main_output_tokens '8' 'changed output'
+    # 子代理檔案比 transcript 新時視為已變更
+    $r = Invoke-Usage @('-TranscriptPath', $main, '-IfChangedSinceUtc', $result.values.last_write_time_utc)
+    Assert-Equal $r.code 0 'subagent newer exit'; if ($r.values.ContainsKey('unchanged')) { throw 'Newer subagent files must not report unchanged.' }
     Write-Output 'PASS: Claude session usage fixtures'
     exit 0
 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }

@@ -238,3 +238,10 @@ test('subviews-8 isListedLine rejects only the reserved slug', () => {
   expect(isListedLine(line('coordination-notes'))).toBe(true)
   expect(isListedLine(line('line-one'))).toBe(true)
 })
+test('P7 isLine accepts dispatchTokens as an object, null or missing and rejects other types', () => {
+  expect(isLine(line('a'))).toBe(true)
+  expect(isLine(line('a', { dispatchTokens: null }))).toBe(true)
+  expect(isLine(line('a', { dispatchTokens: { inputTokens: 1, cachedInputTokens: 2, outputTokens: 3, incomplete: false } }))).toBe(true)
+  expect(isLine({ ...line('a'), dispatchTokens: 'x' })).toBe(false)
+  expect(isLine({ ...line('a'), dispatchTokens: 5 })).toBe(false)
+})

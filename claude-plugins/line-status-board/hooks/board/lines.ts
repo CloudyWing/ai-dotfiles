@@ -7,9 +7,10 @@ import type { Root } from './workroots'
 export function lineTone(state: { hasError: boolean; isRunning: boolean }): DotTone {
   return state.hasError ? 'error' : state.isRunning ? 'success' : 'inactive'
 }
-export type Line = { LineSlug: string; WorkRoot: string; Kind?: string | null; SemanticLabel?: string | null; CheckpointType?: string | null; CheckpointUpdatedUtc?: string | null; NextStepSummary?: string | null; CreatedUtc?: string | null; HasRequirementSummary?: boolean | null; HasDesign?: boolean | null; ReportUpdatedUtc?: string | null; HasClosureReport?: boolean | null; Error?: string | null }
+export type Line = { LineSlug: string; WorkRoot: string; Kind?: string | null; SemanticLabel?: string | null; CheckpointType?: string | null; CheckpointUpdatedUtc?: string | null; NextStepSummary?: string | null; CreatedUtc?: string | null; HasRequirementSummary?: boolean | null; HasDesign?: boolean | null; ReportUpdatedUtc?: string | null; HasClosureReport?: boolean | null; Error?: string | null; dispatchTokens?: Record<string, unknown> | null }
 export function isLine(value: unknown): value is Line {
   return isRecord(value) && typeof value.LineSlug === 'string' && typeof value.WorkRoot === 'string'
+    && (value.dispatchTokens === undefined || value.dispatchTokens === null || isRecord(value.dispatchTokens))
     && ['Kind', 'SemanticLabel', 'CheckpointType', 'CheckpointUpdatedUtc', 'NextStepSummary', 'CreatedUtc', 'ReportUpdatedUtc', 'Error'].every(key => optional(value[key], 'string'))
     && ['HasRequirementSummary', 'HasDesign', 'HasClosureReport'].every(key => optional(value[key], 'boolean'))
 }

@@ -18,6 +18,10 @@ codex-account-health.json 中未過期的記錄。記錄分兩種顯示：帳號
 派工紀錄帶有 processes（派工程式與子行程的身分）時，讀取端以 OwnerLiveness 與 ChildLiveness（alive、gone、unknown）推導 State，
 推導規則在 run-common\15-liveness.ps1。沒有 processes 的舊紀錄，以及機器或行程身分無法比對（unknown）的紀錄，沿用時限判定。
 
+lines[] 的每個項目另有 dispatchTokens，為該線派工 token 合計 { inputTokens, cachedInputTokens, outputTokens, incomplete } 或 null，
+取自同層 Get-LineCost.ps1 的 codex.totals（經 line-status\70-usage.ps1 在同一行程內呼叫），只供面板顯示。線已結案、Get-LineCost.ps1 缺檔或失敗、
+沒有帶用量的派工、任一 token 欄位為 null，或帶 -SkipUsage 時為 null。
+
 另有 Platform 為 antigravity 的項目（Name 為 agy），Platform 為 codex 的項目是 Codex 帳號。Antigravity 項目在本機已安裝 agy
 時固定加入，未安裝時不加入；安裝判定與 Setup -Check 的 agy-cli 相同（PATH 上有 agy，或預設安裝位置存在），
 不為判定安裝而啟動 agy，也不檢查登入狀態。沒有任何紀錄時項目的 Last* 為 null、Unsupported 為空陣列。最近一次結果取 executor_platform 為 antigravity 的執行紀錄
@@ -60,6 +64,9 @@ machine.json 路徑，讀取其中的 codex_accounts。
 .PARAMETER SkipQuota
 不查詢 Codex 額度，也不執行 agy usage。
 
+.PARAMETER SkipUsage
+不彙整各線的派工 token：所有 lines[] 項目的 dispatchTokens 為 null，且不呼叫 Get-LineCost.ps1。
+
 .PARAMETER AsJson
 輸出 JSON，供面板或其他工具讀取。
 #>
@@ -74,6 +81,8 @@ param(
     [switch]$WithCheckpointOnly,
 
     [switch]$SkipQuota,
+
+    [switch]$SkipUsage,
 
     [switch]$AsJson,
 
@@ -213,6 +222,14 @@ if ($MyInvocation.InvocationName -ne '.') {
                 error               = '派工紀錄無法彙整，請按「重新整理」再試一次'
                 errorDetail         = (($_.Exception.Message -split "`r?`n", 2)[0])
             }
+        }
+
+        foreach ($lineRecord in $lineRecords) {
+            $dispatchTokens = $null
+            if (-not $SkipUsage) {
+                $dispatchTokens = Get-LineDispatchToken -Root $lineRecord.WorkRoot -LineSlug $lineRecord.LineSlug -Closed ([bool]$lineRecord.HasClosureReport)
+            }
+            Add-Member -InputObject $lineRecord -NotePropertyName dispatchTokens -NotePropertyValue $dispatchTokens -Force
         }
 
         $sortedLines = @($lineRecords | Sort-Object -Property @(

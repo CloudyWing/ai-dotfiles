@@ -23,7 +23,7 @@ function Test-Case {
 }
 
 function Copy-LineStatusBundle {
-    # 將 Get-LineStatus.ps1 與它必要的檔案（line-status\、lib\ascii-json.ps1、lib\codex-account-health.ps1）複製到隔離目錄，回傳複製後的腳本路徑。
+    # 將 Get-LineStatus.ps1 與它必要的檔案（line-status\、lib\ascii-json.ps1、lib\codex-account-health.ps1）及派工 token 彙整用的 Get-LineCost.ps1 與其相依的 Get-ClaudeSessionUsage.ps1 複製到隔離目錄，回傳複製後的腳本路徑。
     param([Parameter(Mandatory)][string]$Destination)
 
     $scriptsDirectory = Split-Path -Parent $scriptPath
@@ -31,6 +31,9 @@ function Copy-LineStatusBundle {
     $copiedScript = Join-Path $Destination 'Get-LineStatus.ps1'
     Copy-Item -LiteralPath $scriptPath -Destination $copiedScript
     Copy-Item -LiteralPath (Join-Path $scriptsDirectory 'line-status') -Destination (Join-Path $Destination 'line-status') -Recurse
+    foreach ($costScript in @('Get-LineCost.ps1', 'Get-ClaudeSessionUsage.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $scriptsDirectory $costScript) -Destination (Join-Path $Destination $costScript)
+    }
     foreach ($library in @('ascii-json.ps1', 'codex-account-health.ps1')) {
         Copy-Item -LiteralPath (Join-Path $scriptsDirectory ('lib\' + $library)) -Destination (Join-Path $Destination ('lib\' + $library))
     }
@@ -111,7 +114,7 @@ try {
     $lineStatusFiles = @((Resolve-Path $scriptPath).Path) + @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent (Resolve-Path $scriptPath).Path) 'line-status') -Filter '*.ps1' | Sort-Object -Property Name | ForEach-Object { $_.FullName })
     $text = (@($lineStatusFiles | ForEach-Object { [IO.File]::ReadAllText($_) })) -join "`n"
     Test-Case C01 {
-        $ok = $lineStatusFiles.Count -eq 8
+        $ok = $lineStatusFiles.Count -eq 9
         foreach ($file in $lineStatusFiles) {
             $bytes = [IO.File]::ReadAllBytes($file)
             $tokens = $null; $errors = $null
@@ -191,13 +194,13 @@ try {
     $nImplementOnly = New-SignalLine -Slug 'n-implement' -LineJson '{"line-slug":"n-implement"}' -ReportFiles @{ 'implement-closure-report.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
     $nRunsOnly = New-SignalLine -Slug 'n-runsonly' -LineJson '{"line-slug":"n-runsonly"}' -RunFiles @{ 'closure-report.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
     $nBrokenClosure = New-SignalLine -Slug 'n-brokenclosure' -LineJson '{ not json' -ReportFiles @{ 'closure-report.md' = [DateTime]::new(2026, 11, 2, 0, 0, 0, [DateTimeKind]::Utc) }
-    $nRaw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $nRoot -SkipQuota -AsJson
+    $nRaw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $scriptPath -WorkRoot $nRoot -SkipQuota -SkipUsage -AsJson
     $nJson = ($nRaw -join "`n") | ConvertFrom-Json
     $nJsonFull = @($nJson.lines | Where-Object { $_.LineSlug -eq 'n-full' })
     Test-Case N01 {
         $nFull.HasRequirementSummary -eq $true -and $nFull.HasDesign -eq $true -and $nSummaryOnly.HasRequirementSummary -eq $true -and $nSummaryOnly.HasDesign -eq $false -and $nBare.HasRequirementSummary -eq $false -and $nBare.HasDesign -eq $false -and
         $nFull.HasRequirementSummary -is [bool] -and $nBare.HasDesign -is [bool] -and
-        $nJsonFull.Count -eq 1 -and (($nJsonFull[0].PSObject.Properties.Name -join ',') -eq 'LineSlug,Kind,SemanticLabel,WorkRoot,CheckpointType,NextStop,NextStepSummary,CheckpointUpdatedUtc,CreatedUtc,HasRequirementSummary,HasDesign,ReportUpdatedUtc,HasClosureReport,Error') -and $nJsonFull[0].HasDesign -eq $true
+        $nJsonFull.Count -eq 1 -and (($nJsonFull[0].PSObject.Properties.Name -join ',') -eq 'LineSlug,Kind,SemanticLabel,WorkRoot,CheckpointType,NextStop,NextStepSummary,CheckpointUpdatedUtc,CreatedUtc,HasRequirementSummary,HasDesign,ReportUpdatedUtc,HasClosureReport,Error,dispatchTokens') -and $nJsonFull[0].HasDesign -eq $true
     }
     Test-Case N02 { $nFull.ReportUpdatedUtc -ceq '2026-11-03T04:05:06Z' -and ([DateTime]$nJsonFull[0].ReportUpdatedUtc).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') -ceq '2026-11-03T04:05:06Z' }
     Test-Case N03 { $null -eq $nBare.ReportUpdatedUtc -and $null -eq $nSummaryOnly.ReportUpdatedUtc }
@@ -359,7 +362,7 @@ try {
     Test-Case C21 {
         $tokens = $null; $errors = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath).Path, [ref]$tokens, [ref]$errors)
-        (($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ',') -eq 'WorkRoot,MachineConfigPath,ForceWorkRoot,WithCheckpointOnly,SkipQuota,AsJson,IncludeDefaultWorkRoot' -and $ast.ParamBlock.Parameters[2].StaticType -eq [string[]]
+        (($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ',') -eq 'WorkRoot,MachineConfigPath,ForceWorkRoot,WithCheckpointOnly,SkipQuota,SkipUsage,AsJson,IncludeDefaultWorkRoot' -and $ast.ParamBlock.Parameters[2].StaticType -eq [string[]]
     }
 
     # 預設 work-root 清單改由 git worktree list 動態取得，測試以暫存 USERPROFILE 內的 .ai-agents 夾具驗證。
@@ -579,6 +582,60 @@ exit 0
         $codexItems = @($bundleJson.dispatch.accounts | Where-Object { $_.Platform -eq 'codex' })
         $agyItem = @($bundleJson.dispatch.accounts | Where-Object { $_.Platform -eq 'antigravity' })
         $result.Code -eq 0 -and $codexItems.Count -eq 2 -and @($codexItems | Where-Object { ($_.PSObject.Properties.Name -join ',') -ne $codexKeys }).Count -eq 0 -and $agyItem.Count -eq 1 -and (@($agyItem[0].PSObject.Properties.Name) -contains 'PermissionStatus') -and $null -eq $agyItem[0].PermissionStatus -and @($bundleJson.dispatch.warnings) -contains 'Antigravity 權限設定無法檢查，未標示權限狀態'
+    }
+    # 各線派工 token：dispatchTokens 取自同層 Get-LineCost.ps1 的 codex.totals，只供顯示。
+    $usageRoot = Join-Path $tempRoot 'usage-root'
+    foreach ($usageSlug in @('tok-line', 'none-line', 'fail-line', 'closed-line', 'real-line')) {
+        $usageHandoff = Join-Path $usageRoot ".local\ai-sessions\handoff\$usageSlug"
+        New-Item -ItemType Directory -Force -Path $usageHandoff | Out-Null
+        [IO.File]::WriteAllText((Join-Path $usageHandoff 'line.json'), ('{{"line-slug":"{0}"}}' -f $usageSlug), (New-Object Text.UTF8Encoding($false)))
+    }
+    $usageClosedReport = Join-Path $usageRoot '.local\ai-sessions\report\closed-line'
+    New-Item -ItemType Directory -Force -Path $usageClosedReport | Out-Null
+    [IO.File]::WriteAllText((Join-Path $usageClosedReport 'closure-report.md'), 'x', (New-Object Text.UTF8Encoding($false)))
+    $usageBundle = Join-Path $tempRoot 'bundle-usage'
+    $usageScriptCopy = Copy-LineStatusBundle -Destination $usageBundle
+    $fakeCostLines = @(
+        'param([string]$WorkRoot, [string]$LineSlug)',
+        'Add-Content -LiteralPath (Join-Path $PSScriptRoot ''cost-calls.log'') -Value $LineSlug',
+        'if ($LineSlug -eq ''tok-line'') {',
+        '    ''{"codex":{"run_count":3,"totals":{"runs_with_usage":2,"input_tokens":1200,"cached_input_tokens":800,"output_tokens":50,"usage_incomplete":true}}}''',
+        '    exit 0',
+        '}',
+        'if ($LineSlug -eq ''none-line'') {',
+        '    ''{"codex":{"run_count":1,"totals":{"runs_with_usage":0,"input_tokens":null,"cached_input_tokens":null,"output_tokens":null,"usage_incomplete":false}}}''',
+        '    exit 0',
+        '}',
+        'exit 1'
+    )
+    [IO.File]::WriteAllText((Join-Path $usageBundle 'Get-LineCost.ps1'), ($fakeCostLines -join "`r`n"), (New-Object Text.UTF8Encoding($true)))
+    $usageRaw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $usageScriptCopy -WorkRoot $usageRoot -SkipQuota -AsJson
+    $usageCode = $LASTEXITCODE
+    $usageJson = ($usageRaw -join "`n") | ConvertFrom-Json
+    $usageByLine = @{}
+    foreach ($usageLine in @($usageJson.lines)) { $usageByLine[$usageLine.LineSlug] = $usageLine }
+    $usageCalls = @(Get-Content -LiteralPath (Join-Path $usageBundle 'cost-calls.log'))
+    Test-Case TOK01 {
+        $tokens = $usageByLine['tok-line'].dispatchTokens
+        $usageCode -eq 0 -and $tokens.inputTokens -eq 1200 -and $tokens.cachedInputTokens -eq 800 -and $tokens.outputTokens -eq 50 -and $tokens.incomplete -eq $true
+    }
+    Test-Case TOK02 {
+        $null -eq $usageByLine['none-line'].dispatchTokens -and $null -eq $usageByLine['fail-line'].dispatchTokens -and $null -eq $usageByLine['closed-line'].dispatchTokens -and $usageCalls -notcontains 'closed-line'
+    }
+    $skipRaw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $usageScriptCopy -WorkRoot $usageRoot -SkipQuota -SkipUsage -AsJson
+    $skipCode = $LASTEXITCODE
+    $skipJson = ($skipRaw -join "`n") | ConvertFrom-Json
+    Test-Case TOK03 {
+        $skipCode -eq 0 -and @($skipJson.lines).Count -eq 5 -and @($skipJson.lines | Where-Object { $null -ne $_.dispatchTokens }).Count -eq 0 -and @(Get-Content -LiteralPath (Join-Path $usageBundle 'cost-calls.log')).Count -eq $usageCalls.Count
+    }
+    # 隔離目錄的真正 Get-LineCost.ps1 對沒有派工紀錄的線輸出 run_count 0，dispatchTokens 為 null 且彙整不失敗。
+    $realBundle = Join-Path $tempRoot 'bundle-usage-real'
+    $realScript = Copy-LineStatusBundle -Destination $realBundle
+    $realRaw = & $hostPath -NoProfile -ExecutionPolicy Bypass -File $realScript -WorkRoot $usageRoot -SkipQuota -AsJson
+    $realCode = $LASTEXITCODE
+    $realJson = ($realRaw -join "`n") | ConvertFrom-Json
+    Test-Case TOK04 {
+        $realCode -eq 0 -and @($realJson.lines).Count -eq 5 -and @($realJson.lines | Where-Object { $null -ne $_.dispatchTokens }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $realBundle 'Get-LineCost.ps1'))
     }
     # 派工執行紀錄彙整（Invoke-CodexRun.ps1 的 runs\*.record.json）
     $dispatchNow = [DateTime]::new(2026, 11, 16, 12, 0, 0, [DateTimeKind]::Utc)

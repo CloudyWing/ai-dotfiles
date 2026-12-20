@@ -23,6 +23,10 @@ export type BoardRuntime = {
   writtenKeys: Set<string>
   sessionStartedAt: number
   lastWaiting: Set<string> | null
+  // 距離上一次 Session 用量查詢經過的 60 秒計時次數；只由計時器累加，查詢時歸零。
+  usageTicks: number
+  // 各 Session 最近一次的快取命中率與 transcript 最後寫入時間，只存在於記憶體，不寫入跨 Session 共用的 store。
+  usageBySession: Map<string, { percent: number | null; lastWriteTimeUtc: string | null }>
 }
 
 export const runtime: BoardRuntime = {
@@ -41,7 +45,9 @@ export const runtime: BoardRuntime = {
   pendingCalls: new Map<string, PendingCall>(),
   writtenKeys: new Set<string>(),
   sessionStartedAt: 0,
-  lastWaiting: null
+  lastWaiting: null,
+  usageTicks: 0,
+  usageBySession: new Map<string, { percent: number | null; lastWriteTimeUtc: string | null }>()
 }
 
 /** session.start 開始時重設：記下啟動時間並清掉上一次取得的自己的 Session。 */
