@@ -98,7 +98,7 @@ try {
             Assert-Equal 6 ($permissionArgs.Count)
             Assert-Equal @('-c', '-c', '-c') @($permissionArgs | Where-Object { $_ -ceq '-c' })
         }
-        Test-Case 'PERM-FILESYSTEM filesystem 含執行目錄 read、ai-agents read、輸出目錄 write 與五個 deny 樣式' {
+        Test-Case 'PERM-FILESYSTEM filesystem 含執行目錄 read、ai-agents read、輸出目錄 write 與六個 deny 樣式' {
             Assert-True $filesystem.Contains("'" + $execRoot + "'=`"read`"") 'execution_root read'
             Assert-True $filesystem.Contains("'" + $aiRoot + "'={`".`"=`"read`", `"**/.env`"=`"deny`"") 'ai-agents read（子表，附 deny 樣式）'
             Assert-True $filesystem.Contains("'" + $outDir + "'=`"write`"") '輸出目錄 write'
@@ -106,11 +106,11 @@ try {
             Assert-True $filesystem.Contains('":minimal"="read"') ':minimal'
             Assert-True $filesystem.Contains('glob_scan_max_depth=6') 'glob_scan_max_depth'
             Assert-True $filesystem.Contains('":workspace_roots"={"."="read"') ':workspace_roots'
-            foreach ($pattern in @('**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/secrets.*')) {
+            foreach ($pattern in @('**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/secrets.*', '**/auth-state.json')) {
                 Assert-True $filesystem.Contains('"' + $pattern + '"="deny"') ($pattern + ' deny')
             }
-            # 工作目錄的 :workspace_roots 與兩個工作目錄之外的可讀根目錄子表各一組，共 15 個 deny。
-            Assert-Equal 15 (([regex]::Matches($filesystem, '="deny"')).Count)
+            # 工作目錄的 :workspace_roots 與兩個工作目錄之外的可讀根目錄子表各一組，共 18 個 deny。
+            Assert-Equal 18 (([regex]::Matches($filesystem, '="deny"')).Count)
         }
         Test-Case 'PERM-REPORT-ROOT-UNDER-EXEC report_line_root 在執行目錄之下時不重複加 read，但仍列入權限計畫的 read_roots' {
             $underReport = Join-Path $execRoot 'report\line-a'
@@ -152,7 +152,7 @@ try {
             $planWithReport = Get-RunPermissionPlan -ExecutionRoot $execRoot -OutputDirectory $outDir -AiAgentsRoot $aiRoot -ReportLineRoot $reportRoot
             Assert-Equal @($execRoot, $aiRoot, $reportRoot) @($planWithReport.read_roots)
             Assert-Equal @($outDir) @($plan.write_roots)
-            Assert-Equal 5 (@($plan.deny_patterns).Count)
+            Assert-Equal 6 (@($plan.deny_patterns).Count)
         }
         Test-Case 'PERM-INVALID 磁碟根目錄、相對路徑與含單引號的路徑以 RunPermissionArgumentInvalid 拒絕' {
             foreach ($bad in @('C:\', 'relative\dir', "C:\a'b")) {
@@ -191,7 +191,7 @@ try {
             $extraFs = [string]($extraArgs | Where-Object { $_.StartsWith('permissions.dispatch_review.filesystem=', [StringComparison]::Ordinal) })
             Assert-True $extraFs.Contains("'" + $extra + "'={`".`"=`"read`", `"**/.env`"=`"deny`"") ('ExtraReadRoot 子表：' + $extraFs)
             Assert-True (-not $extraFs.Contains("'" + $extra + "'=`"write`"")) 'ExtraReadRoot 不應可寫'
-            Assert-Equal 20 (([regex]::Matches($extraFs, '="deny"')).Count) '多一個可讀根目錄子表，deny 多 5 個'
+            Assert-Equal 24 (([regex]::Matches($extraFs, '="deny"')).Count) '多一個可讀根目錄子表，deny 多 6 個'
             $plan = Get-RunPermissionPlan -ExecutionRoot $execRoot -OutputDirectory $outDir -AiAgentsRoot $aiRoot -ReportLineRoot $reportRoot -ExtraReadRoot @($extra)
             Assert-Equal @($execRoot, $aiRoot, $reportRoot, $extra) @($plan.read_roots)
             Assert-Equal @($outDir) @($plan.write_roots)

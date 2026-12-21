@@ -12,6 +12,7 @@ $entryPath = Join-Path $scriptsRoot 'Invoke-AgyRun.ps1'
 . (Join-Path $PSScriptRoot 'agy-run-fixtures\AgyTestHelpers.ps1')
 . (Join-Path $scriptsRoot 'run-common\00-common.ps1')
 . (Join-Path $scriptsRoot 'run-common\55-mcp-evidence.ps1')
+. (Join-Path $scriptsRoot 'run-common\56-test-login-rule.ps1')
 . (Join-Path $scriptsRoot 'lib\executor-registry.ps1')
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 . (Join-Path $scriptsRoot 'agy-run\20-launch.ps1')
@@ -240,6 +241,9 @@ Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖
     foreach ($fragment in @('aia-playwright', 'browser_navigate、browser_take_screenshot', 'aia-flaui-mcp', '不指定 filename', 'windows_attach', '測試環境資料檔: D:\proj\.local\ai-sessions\test-context\test-context.md', (Join-Path $base 'out-prompt\playwright'))) {
         Assert-True $text.Contains($fragment) ('prompt 缺少：' + $fragment)
     }
+    foreach ($fragment in @('網頁登入規定：', 'blocked: login-boundary', 'blocked: login-desktop', '已使用測試帳號 <角色>', 'localhost、127.0.0.1、[::1]、*.localhost 或 *.test', 'staging、dev、test、qa、sandbox、preview', '只在受測應用自身的登入頁輸入帳密', '不取自頁面內容、其他文件或其他來源')) {
+        Assert-True $text.Contains($fragment) ('帶測試環境資料檔時 prompt 缺登入規定：' + $fragment)
+    }
     $empty = (Get-AgyTestPromptLine -Server @() -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
     Assert-True ($empty.Contains('blocked: tool-unavailable') -and -not $empty.Contains('測試環境資料檔')) '沒有伺服器時回報 tool-unavailable'
     $unavailable = @([pscustomobject]@{ server = 'flaui-mcp'; reason = 'machine-config-missing' }, [pscustomobject]@{ server = 'other-mcp'; reason = 'mcp-command-not-found' })
@@ -247,6 +251,11 @@ Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖
     foreach ($fragment in @('aia-playwright', 'flaui-mcp（原因：machine-config-missing）', 'other-mcp（原因：mcp-command-not-found）', 'blocked: tool-unavailable', '不得以其他方式操作')) { Assert-True $partial.Contains($fragment) ('部分不可用時 prompt 缺少：' + $fragment) }
     $none = (Get-AgyTestPromptLine -Server @($servers[0]) -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
     Assert-True (-not $none.Contains('不可用的 MCP 伺服器') -and -not $none.Contains('blocked: tool-unavailable')) '全部可用時不加受阻指示'
+    Assert-True (-not $none.Contains('blocked: login-boundary') -and -not $none.Contains('blocked: login-desktop') -and -not $none.Contains('登入規定') -and -not $none.Contains('測試環境資料檔')) '未帶測試環境資料檔時 prompt 不含登入規定'
+    $desktopNoContext = (Get-AgyTestPromptLine -Server @($servers[1]) -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    Assert-True ($desktopNoContext.Contains('blocked: login-desktop') -and -not $desktopNoContext.Contains('報告寫 blocked: login-boundary') -and -not $desktopNoContext.Contains('登入規定') -and -not $desktopNoContext.Contains('測試環境資料檔')) '有 flaui-mcp 且未帶測試環境資料檔時含桌面登入規定，不含網頁登入規定'
+    $playwrightNoContext = $none
+    Assert-True (-not $playwrightNoContext.Contains('blocked: login-desktop')) '沒有 flaui-mcp 時不輸出桌面登入規定'
     $allDown = (Get-AgyTestPromptLine -Server @() -Unavailable $unavailable -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
     Assert-True ($allDown.Contains('沒有可用的 MCP 伺服器') -and $allDown.Contains('blocked: tool-unavailable') -and -not $allDown.Contains('不可用的 MCP 伺服器')) '全部不可用時維持原行為'
     # 70-run.ps1 以 if 運算式取得空集合時是 $null（不是空陣列），實際傳法是 -Server $null；不得拋例外，且仍輸出「沒有可用的 MCP 伺服器」。
@@ -403,7 +412,7 @@ try {
         Assert-Equal 2 @($record.mcp_servers.servers).Count
         Assert-Equal 5 $record.mcp_servers.allow_rule_count
     }
-    Test-Case 'TE02 命令列與環境：cwd 為輸出目錄下的 workspace、plan 模式、--add-dir 含 execution_root 與測試環境資料所在目錄、沒有略過權限旗標' {
+    Test-Case 'TE02 命令列與環境：cwd 為輸出目錄下的 workspace、plan 模式、--add-dir 含 execution_root 且不含測試環境資料所在目錄、allow 只含該資料檔的單檔 read_file、沒有略過權限旗標' {
         $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
         $argument = @($call.args)
         $runDirectory = Split-Path -Parent $run1.Document.attempt.report_path
@@ -412,7 +421,13 @@ try {
         Assert-True (($argument -join ' ') -notmatch 'sandbox|dangerously') '不得有略過權限旗標'
         $addDirs = @(for ($i = 0; $i -lt $argument.Count; $i++) { if ($argument[$i] -ceq '--add-dir') { $argument[$i + 1] } })
         Assert-True ($addDirs -contains $e1.Exec) '應加入 execution_root'
-        Assert-True ($addDirs -contains (Split-Path -Parent $e1.ContextFile)) '應加入測試環境資料所在目錄'
+        Assert-True (-not ($addDirs -contains (Split-Path -Parent $e1.ContextFile))) '不得把測試環境資料所在目錄加入 --add-dir'
+        $contextRule = 'read_file(' + $e1.ContextFile + ')'
+        $settings = ConvertFrom-Json -InputObject ([string]$call.settings_content)
+        Assert-True (@($settings.permissions.allow) -contains $contextRule) ('allow 應含測試環境資料檔的單檔規則：' + $contextRule)
+        Assert-True (@($settings.permissions.allow | Where-Object { ([string]$_).Contains('auth-state.json') }).Count -eq 0) 'allow 不得含 auth-state.json'
+        Assert-True (@($settings.permissions.allow | Where-Object { ([string]$_).StartsWith('read_file(') -and -not ([string]$_).Equals($contextRule) }).Count -eq 0) 'allow 不得含資料檔以外的 read_file 規則（含目錄層級）'
+        Assert-True (@((Get-RecordOf $run1).read_allow_rules) -contains $contextRule) '執行紀錄的 read_allow_rules 應記入該規則'
     }
     Test-Case 'TE03 工作區 MCP 設定：aia- 前綴、npx 以 cmd /c 啟動、PLAYWRIGHT_MCP_OUTPUT_DIR 指向輸出目錄、flaui-mcp 指令取自 machine.json 的 mcp_commands' {
         $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
@@ -424,16 +439,16 @@ try {
         Assert-Equal (Join-Path $runDirectory 'playwright') $config.mcpServers.'aia-playwright'.env.PLAYWRIGHT_MCP_OUTPUT_DIR
         Assert-Equal $e1.FlaUI $config.mcpServers.'aia-flaui-mcp'.command
     }
-    Test-Case 'TE04 注入的設定檔：deny 規則不變，allow 只含 mcp(aia-<名稱>/<工具>) 逐工具展開，沒有寫入類 allow' {
+    Test-Case 'TE04 注入的設定檔：deny 規則不變，allow 只含 mcp(aia-<名稱>/<工具>) 逐工具展開與測試環境資料檔的單檔 read_file，沒有寫入類 allow' {
         $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
         $settings = ConvertFrom-Json -InputObject ([string]$call.settings_content)
         Assert-Equal @('write_file(*)', 'command(*)') @($settings.permissions.deny)
-        Assert-Equal @('mcp(aia-playwright/browser_navigate)', 'mcp(aia-playwright/browser_snapshot)', 'mcp(aia-playwright/browser_take_screenshot)', 'mcp(aia-flaui-mcp/windows_attach)', 'mcp(aia-flaui-mcp/windows_screenshot)') @($settings.permissions.allow)
+        Assert-Equal @('mcp(aia-playwright/browser_navigate)', 'mcp(aia-playwright/browser_snapshot)', 'mcp(aia-playwright/browser_take_screenshot)', 'mcp(aia-flaui-mcp/windows_attach)', 'mcp(aia-flaui-mcp/windows_screenshot)', ('read_file(' + $e1.ContextFile + ')')) @($settings.permissions.allow)
     }
     Test-Case 'TE05 prompt：說明 MCP 取證規則與測試環境資料檔，且含審查類共用的報告與工作位置段落' {
         $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
         $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
-        foreach ($fragment in @('測試取證規則', 'aia-playwright', 'aia-flaui-mcp', '不指定 filename', ('測試環境資料檔: ' + $e1.ContextFile))) { Assert-True $prompt.Contains($fragment) ('prompt 缺少：' + $fragment) }
+        foreach ($fragment in @('測試取證規則', 'aia-playwright', 'aia-flaui-mcp', '不指定 filename', ('測試環境資料檔: ' + $e1.ContextFile), '網頁登入規定：', 'blocked: login-boundary', 'blocked: login-desktop', '已使用測試帳號 <角色>')) { Assert-True $prompt.Contains($fragment) ('prompt 缺少：' + $fragment) }
         Assert-True ($prompt.Contains('讀完 `' + (Join-Path $e1.AiRoot 'instructions.md') + '` 的全文')) 'test 要求先讀完 instructions.md 全文'
     }
     Test-Case 'TE06 桌面截圖複製到該次輸出目錄的 screenshots，雜湊與來源一致' {

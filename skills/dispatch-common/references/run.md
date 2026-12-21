@@ -14,7 +14,7 @@
 - `execution_root` 填線工作樹根目錄。`report_line_root` 填 `<work-root>/.local/ai-sessions/report/<lineSlug>`，該目錄必須已存在。
 - `report_name` 填報告檔名，只含檔名，各類型的值見「依 task_type 的差異」。
 - `targets` 列出目標物件的絕對路徑，目錄以結尾反斜線標示。`required_reads` 列出必讀檔，例如 `design.md`、`requirement-summary.md`、結案報告與前輪審查報告。
-- 路徑不得指向 `.env`、`.env.*`、`*.pem`、`*.key`、`secrets.*`，可讀範圍由各入口限制，見各派工 skill。`execution_root`、`report_line_root` 與 `report_name` 不得含 `&`、`|`、`<`、`>`、`^`、`%` 與雙引號。
+- 路徑不得指向 `.env`、`.env.*`、`*.pem`、`*.key`、`secrets.*` 與登入狀態檔 `auth-state.json`，可讀範圍由各入口限制，見各派工 skill。`execution_root`、`report_line_root` 與 `report_name` 不得含 `&`、`|`、`<`、`>`、`^`、`%` 與雙引號。
 - `## 驗收條件` 逐條寫出可判定的條件。需要審查者核對的既有證據，把命令原文與原始輸出檔的路徑寫進該條，並把輸出檔列入 `required_reads`。
 - `cycle` 填循環標示（審查以外的類型可省略），`## 任務` 章節第一行另寫 `循環：<cycle_id> 第 <cycle_round> 輪（cycle_role=review）`。第 2 輪以上把前輪審查報告與修正報告列入 `required_reads`，寫法見 `workflow-orchestration` skill `references/review-procedures.md`。
 
@@ -34,11 +34,11 @@
 
 測試取證分兩段。建置、還原套件、啟動受測程式與執行可重跑的測試專案（含 `dotnet test` 的 FlaUI 與 Playwright 測試）由 Claude 端在沙盒外完成，不派給外部執行者；外部測試取證執行者只以 MCP 工具臨場操作已啟動的受測對象並取證。網頁用 `playwright`，桌面用 `flaui-mcp`。
 
-- 派工前準備（Claude 端）：確認受測對象已啟動且可由 MCP 工具到達（網頁已能開啟，桌面程式視窗已顯示）；需要登入時確認測試環境資料檔存在。入口不檢查受測對象是否已啟動。
+- 派工前準備（Claude 端）：確認受測對象已啟動且可由 MCP 工具到達（網頁已能開啟，桌面程式視窗已顯示）；需要登入時確認測試環境資料檔存在，並依 `executor-selection` skill「登入測試邊界」核對受測網址的主機，不成立時不派出。入口不檢查受測對象是否已啟動，也不核對主機。
 - 派遣檔：`role_file` 填派遣檔本身。受測對象寫在 `## 任務`，網頁寫網址，桌面寫視窗標題與行程識別碼（`windows_attach` 用行程識別碼附加，不列舉其他視窗）。`targets` 只列要比對變動的來源檔或目錄，不含 `bin`、`obj`、記錄檔等受測程式執行時會寫入的位置，否則 `source_changed` 會被誤觸發。
-- `test_context_file`：選填，測試環境資料檔的絕對路徑，固定為 `<work-root>/.local/ai-sessions/test-context/test-context.md`（建立與格式見 `session-artifacts` skill「測試環境資料檔」）。入口檢查路徑形態、檔案存在，並以檔案單位唯讀開放（執行紀錄 `permission.read_files`），不開放其所在目錄，也不受可讀根目錄限制。
+- `test_context_file`：選填，測試環境資料檔的絕對路徑，固定為 `<work-root>/.local/ai-sessions/test-context/test-context.md`（建立與格式見 `session-artifacts` skill「測試環境資料檔」）。入口檢查路徑形態、檔案存在，並只開放這一個檔案的唯讀（Codex 入口記在執行紀錄 `permission.read_files`，agy 入口為單檔 `read_file` 放行規則），不開放其所在目錄，因為同目錄的登入狀態檔 `auth-state.json` 等同登入憑證；也不受可讀根目錄限制。填入此鍵時，入口在 prompt 帶入外部執行者的登入規定（主機條件、帳密只取自此檔、報告只寫角色、不在第三方身分提供者的登入頁輸入、不成立時回報 `blocked: login-boundary`），內容依 `executor-selection` skill「登入測試邊界」。桌面程式回報 `blocked: login-desktop` 的規定不依此鍵，入口對每個桌面 `test` 派遣都帶入。
 - 紀錄與結果：執行紀錄與結果欄位另含 `mcp_tool_calls`（`completed`、`failed` 次數與用到的伺服器）、`artifacts`（輸出目錄內報告以外的檔案，相對路徑）與 `mcp_stray_output`（MCP 伺服器寫到輸出目錄以外的殘留檔，偵測方式見各派工 skill）。不做報告格式檢查，`review_report_check` 為 `null`。
-- 回收：讀 `report_path` 全文，逐條核對派遣檔 `## 驗收條件`，並以 `mcp_tool_calls.completed` 與 `artifacts` 核對報告宣稱的操作與截圖確實存在；`completed` 為 0 表示沒有實際操作，退回重跑。判讀是否符合預期與修正迴圈決策留在 Claude 端。`source_changed` 與 `mcp_stray_output.exists` 為 `true` 的處置同審查。收下後把輸出目錄內需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
+- 回收：讀 `report_path` 全文，逐條核對派遣檔 `## 驗收條件`，並以 `mcp_tool_calls.completed` 與 `artifacts` 核對報告宣稱的操作與截圖確實存在；`completed` 為 0 表示沒有實際操作，退回重跑；報告寫 `blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）或 `blocked: tool-unavailable` 時屬環境成因，不退回重跑也不計未完成次數，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理。派遣含 `test_context_file` 時確認報告沒有帳號與密碼，只以角色指稱測試帳號；含帳密時不轉錄報告內容，依回收三態退回。執行端的事件串流（Codex 的 `<runKey>.events.jsonl`、agy 的輸出檔）保存 MCP 工具的輸入參數，可能含輸入的帳密，回收時不把 MCP 工具參數輸出到對話、報告與其他檔案。判讀是否符合預期與修正迴圈決策留在 Claude 端。`source_changed` 與 `mcp_stray_output.exists` 為 `true` 的處置同審查。收下後把輸出目錄內需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
 - 資料異動：寫入資料的操作依 `integration-verify` 的資料異動安全規範，Claude 端確認後在 `## 任務` 寫明可操作的資料範圍。
 
 ## 執行紀錄的狀態

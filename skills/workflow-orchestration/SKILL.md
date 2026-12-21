@@ -186,7 +186,7 @@ Implement 回收之後，改動影響 Web UI 互動時，主 Agent 自動派出 
 
 1. 啟動服務與來源確認。主 Agent 依 `browser-smoke`「驗證流程」第 2 步啟動或沿用受測服務，沿用前確認行程來源屬於當前 work-root，驗證結束依 `instructions.md` §1.4「背景進程清理」關閉自行啟動的服務。
 2. 執行環境判定與寫入確認。依 `integration-verify`「步驟二：判定執行環境」判定，每條線每個 Session 判定一次，依據與結論寫入報告。判定為本機環境才繼續；落入「主動詢問」分流（含團隊共用的 dev 或 staging、下游目標不明）時向使用者詢問，只暫停互動驗證，文件同步與審查照常推進，使用者的回覆只在該 Session 有效。子節的「寫入」欄不是「無」時，把全部寫入步驟彙整為一次確認，依 `integration-verify`「資料異動安全規範」取得使用者確認；未確認的步驟不執行，記為未驗證項目。
-3. 選派與登入。以 `-Type test -Tags browse` 呼叫選派入口，輸出的 `dispatchLine` 為判定行。子節「登入」為「需要」時依選派結果處理。
+3. 選派與登入。以 `-Type test -Tags browse` 呼叫選派入口，輸出的 `dispatchLine` 為判定行。子節「登入」為「需要」時，先依 `executor-selection` skill「登入測試邊界」核對入口網址的主機，不成立時依第 5 步處置；成立時依選派結果處理。
    - 選出外部執行者：派遣檔填 `test_context_file`，登入方式依 `browser-smoke`「登入與測試帳號」。
    - 選出 Claude 執行者：先執行 `pwsh -NoProfile -File scripts/Use-LoginState.ps1 -Action Status -WorkRoot <work-root>`。`status` 不是 `valid` 時，依 `browser-smoke`「登入與測試帳號」以 Terminal 面板發動 `wing-ai login-state` 並等使用者完成，再依 `executor-selection` skill「瀏覽器與桌面操作」的登入狀態路徑派生取證者。
 4. 回收與判讀。回收核對依 `executor-selection` skill「瀏覽器與桌面操作」，回收三態依 `dispatch-common` skill `references/collect.md`。判讀依 `browser-smoke`「驗證流程」第 4、5、7 步與子節列出的極端條件，並逐條核對子節各步驟的預期。每個 finding 判定與本次改動的關聯：相關者為缺陷，進入第 6 步；與本次改動無關的既有問題寫入未解事項清單，依 `rules/claude/20-coordination.md`「範圍外問題的處置」處理，不進修正循環。嚴重度以主要流程無法完成、寫入非預期資料為 `Critical`，與本次改動相關的 console error、主要功能的 4xx 或 5xx、步驟預期不符為 `Major`，局部的版面或回饋問題為 `Minor`。

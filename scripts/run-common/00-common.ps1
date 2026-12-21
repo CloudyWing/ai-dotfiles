@@ -166,7 +166,7 @@ function Get-RunDenyPattern {
     param()
 
     # 檔名樣式。權限設定的 deny 鍵與來源雜湊、啟動前檢查共用同一份。
-    return [string[]]@('.env', '.env.*', '*.pem', '*.key', 'secrets.*')
+    return [string[]]@('.env', '.env.*', '*.pem', '*.key', 'secrets.*', 'auth-state.json')
 }
 
 function Test-RunDenyPatternName {

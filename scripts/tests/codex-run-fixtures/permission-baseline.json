@@ -14,7 +14,8 @@
       ".env.*",
       "*.pem",
       "*.key",
-      "secrets.*"
+      "secrets.*",
+      "auth-state.json"
     ],
     "glob_scan_max_depth": 6
   },
@@ -34,7 +35,8 @@
       ".env.*",
       "*.pem",
       "*.key",
-      "secrets.*"
+      "secrets.*",
+      "auth-state.json"
     ],
     "glob_scan_max_depth": 6
   },
@@ -44,7 +46,7 @@
     "-c",
     "default_permissions=\"dispatch_review\"",
     "-c",
-    "permissions.dispatch_review.filesystem={\":minimal\"=\"read\", glob_scan_max_depth=6, 'C:\\work\\exec'=\"read\", 'C:\\work\\ai'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}, 'C:\\work\\report'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}, 'C:\\work\\report\\runs\\x-1'=\"write\", \":workspace_roots\"={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}}"
+    "permissions.dispatch_review.filesystem={\":minimal\"=\"read\", glob_scan_max_depth=6, 'C:\\work\\exec'=\"read\", 'C:\\work\\ai'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}, 'C:\\work\\report'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}, 'C:\\work\\report\\runs\\x-1'=\"write\", \":workspace_roots\"={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}}"
   ],
   "exec": [
     "--cd",
@@ -56,7 +58,7 @@
     "-c",
     "default_permissions=\"dispatch_review\"",
     "-c",
-    "permissions.dispatch_review.filesystem={\":minimal\"=\"read\", glob_scan_max_depth=6, 'C:\\work\\exec'=\"read\", 'C:\\work\\ai'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}, 'C:\\work\\report'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}, 'C:\\work\\report\\runs\\x-1'=\"write\", \":workspace_roots\"={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}}",
+    "permissions.dispatch_review.filesystem={\":minimal\"=\"read\", glob_scan_max_depth=6, 'C:\\work\\exec'=\"read\", 'C:\\work\\ai'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}, 'C:\\work\\report'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}, 'C:\\work\\report\\runs\\x-1'=\"write\", \":workspace_roots\"={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}}",
     "exec",
     "--json",
     "--output-last-message",
@@ -75,7 +77,7 @@
     "-c",
     "default_permissions=\"dispatch_review\"",
     "-c",
-    "permissions.dispatch_review.filesystem={\":minimal\"=\"read\", glob_scan_max_depth=6, 'C:\\work\\exec'=\"read\", 'C:\\work\\ai'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}, 'C:\\work\\report'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}, 'C:\\h\\generated_images'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}, 'C:\\work\\report\\runs\\x-1'=\"write\", \":workspace_roots\"={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\"}}",
+    "permissions.dispatch_review.filesystem={\":minimal\"=\"read\", glob_scan_max_depth=6, 'C:\\work\\exec'=\"read\", 'C:\\work\\ai'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}, 'C:\\work\\report'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}, 'C:\\h\\generated_images'={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}, 'C:\\work\\report\\runs\\x-1'=\"write\", \":workspace_roots\"={\".\"=\"read\", \"**/.env\"=\"deny\", \"**/.env.*\"=\"deny\", \"**/*.pem\"=\"deny\", \"**/*.key\"=\"deny\", \"**/secrets.*\"=\"deny\", \"**/auth-state.json\"=\"deny\"}}",
     "--search",
     "exec",
     "--skip-git-repo-check",

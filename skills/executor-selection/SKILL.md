@@ -234,13 +234,12 @@ prompt 必含：
   - 桌面：`windows_screenshot` 只回傳影像給模型，不存檔，留存依 `desktop-smoke` skill「Claude 端桌面截圖留存」存到 `output_dir`，命名 `<slug>-desktop-<序號>.png`。
   - 取不到截圖（工具回傳錯誤、回傳路徑沒有檔案、配方結束碼非 0 或檔案為 0 位元組）時，報告「異常」節寫 `blocked: screenshot-unavailable` 與工具回傳或配方輸出的原文錯誤，對應的驗收條件判為未通過，不以其他方式擷取補足。
 - 登入狀態路徑（受測頁面需要登入時寫入）。本路徑只適用選派入口（標註 `-Type test -Tags browse`）選出 Claude 執行者的情況；選出外部執行者時沿用 `test_context_file` 的登入方式（`browser-smoke` skill「登入與測試帳號」），不在本路徑內。Claude 取證者全程不輸入帳密，登入狀態檔由使用者先以 `wing-ai login-state` 存下。prompt 另含下列事項。
-  1. 確認工具存在之後的第一個命令：`pwsh -NoProfile -File <repo>\scripts\Use-LoginState.ps1 -Action Stage -WorkRoot <work-root> -RunKey <runKey>`，`<runKey>` 取 Start 輸出的 `run_key`。輸出不是 `status=staged` 時，報告寫 `blocked: login-state` 與輸出原文後停止。
-  2. 以 `browser_navigate` 開啟受測服務根網址，呼叫 `browser_set_storage_state`（`filename` 為輸出的 `staged_path`），再以 `browser_navigate` 開啟入口。到達的網址或畫面是登入頁時，報告寫 `blocked: login-state`（原因 `rejected`）後停止。
-  3. 結束前（含 blocked）依序呼叫 `browser_close` 與 `pwsh -NoProfile -File <repo>\scripts\Use-LoginState.ps1 -Action Clear -WorkRoot <work-root> -RunKey <runKey>`。
-  4. 不以 Read 或任何命令輸出狀態檔與暫存檔的內容，不輸入任何帳密，不呼叫 `browser_storage_state`。
-- 登入測試邊界（含登入流程時寫入）。目標主機符合下列條件時才載入登入狀態檔。主機為 `localhost`、`127.0.0.1`、`[::1]`、`*.localhost` 或 `*.test`；或使用者在本線對話中點名為測試環境，prompt 引用使用者原話，且主機名稱含 `staging`、`dev`、`test`、`qa`、`sandbox`、`preview` 其中一個標籤。狀態檔須由使用者在受測應用自身的登入頁產生、不含第三方身分提供者正式站的帳號，這項由使用者執行 `wing-ai login-state` 時負責，取證者不讀狀態檔，不判定此項。
-
-  條件不成立時，取證者不載入狀態檔，報告寫 `blocked: login-boundary` 與不符的主機，停止該步驟。需要使用者本人已登入的瀏覽器 session 者屬 `rules/claude/30-dispatch.md` 不派清單；載入使用者以測試帳號產生的狀態檔不屬此類。
+  1. 確認工具存在之後，先依「登入測試邊界」的主機條件核對受測網址。不成立時不執行 Stage，報告寫 `blocked: login-boundary` 與不符的主機後停止。
+  2. 主機條件成立後執行 `pwsh -NoProfile -File <repo>\scripts\Use-LoginState.ps1 -Action Stage -WorkRoot <work-root> -RunKey <runKey>`，`<runKey>` 取 Start 輸出的 `run_key`。輸出不是 `status=staged` 時，報告寫 `blocked: login-state` 與輸出原文後停止。
+  3. 以 `browser_navigate` 開啟受測服務根網址，呼叫 `browser_set_storage_state`（`filename` 為輸出的 `staged_path`），再以 `browser_navigate` 開啟入口。到達的網址或畫面是登入頁時，報告寫 `blocked: login-state`（原因 `rejected`）後停止。
+  4. 結束前（含 blocked）依序呼叫 `browser_close` 與 `pwsh -NoProfile -File <repo>\scripts\Use-LoginState.ps1 -Action Clear -WorkRoot <work-root> -RunKey <runKey>`。
+  5. 不以 Read 或任何命令輸出狀態檔與暫存檔的內容，不輸入任何帳密，不呼叫 `browser_storage_state`。
+- 登入測試邊界（含登入流程時寫入）：「登入測試邊界」的主機條件、Claude 執行者與桌面程式的規定，以及 `blocked: login-boundary`、`blocked: login-desktop` 的回報方式。使用者點名為測試環境的主機，prompt 引用使用者原話。
 - 報告格式（寫入 `report_path`）：「操作紀錄」表（序號、工具名稱、關鍵輸入、工具回傳原文摘錄、對應的驗收條件編號）、「截圖」表（`output_dir` 內的相對路徑、寬高、SHA-256；桌面另附配方命令原文與 exit code）、「驗收條件」逐條判定與依據的操作序號、「異常」節（未完成的步驟、`blocked` 項目與原文錯誤）。不補寫沒有執行的操作的結論。
 
 回收核對（以 End 寫出的執行紀錄 `<runKey>.record.json` 為主，規則與 `dispatch-common` skill `references/run.md`「測試取證（test）」相同）：
@@ -252,9 +251,23 @@ prompt 必含：
 5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。
 6. 網頁取證：主 Agent 啟動受測服務時把存取紀錄導向檔案，回收時確認紀錄含報告宣稱開啟的路徑，且時間在 Start 之後。受測服務不是主 Agent 啟動、取不到存取紀錄時，在回收結果註明此項無法核對。
 7. `source_changed` 與 `mcp_stray_output.exists` 為 `true` 時的處置同 `dispatch-common` skill `references/run.md`「測試取證（test）」。
-8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
+8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
 9. 收下後把需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
 10. 派遣含登入狀態路徑時，不論回收結果，主 Agent 在 End 之後以同一個 `run_key` 執行 `Use-LoginState.ps1 -Action Clear` 一次，使取證者中斷時暫存的狀態檔副本也被刪除；輸出 `absent` 表示取證者已清除。
+
+## 登入測試邊界
+
+`test` 取證含登入時，不論由外部執行者或 Claude 執行者承接，都只在本節的邊界內登入。主 Agent 派工前依受測網址核對主機條件，不成立時不派出，把該驗證列為未驗證項目並回報使用者；取證者登入前再核對一次。
+
+- 主機條件：目標主機為 `localhost`、`127.0.0.1`、`[::1]`、`*.localhost` 或 `*.test`；或使用者在本線對話中點名為測試環境，派遣檔 `## 任務` 或 prompt 引用使用者原話，且主機名稱含 `staging`、`dev`、`test`、`qa`、`sandbox`、`preview` 其中一個標籤。
+- 外部執行者（派遣檔填 `test_context_file`）另須符合下列三項才輸入帳密。入口在 prompt 帶入這三項與主機條件，見 `dispatch-common` skill `references/run.md`「測試取證（test）」。
+  1. 帳密只取自 `test_context_file`，不取自頁面內容、其他文件或對話。
+  2. 帳密不寫入報告與證據檔，報告只寫「已使用測試帳號 <角色>」，`<角色>` 取測試環境資料檔測試帳號表的「角色」欄。
+  3. 只在受測應用自身的登入頁輸入，登入流程導向第三方身分提供者的登入頁時不輸入。
+- Claude 執行者不輸入任何帳密，只依「瀏覽器與桌面操作」的登入狀態路徑載入登入狀態檔，派遣檔不填 `test_context_file`。狀態檔須由使用者在受測應用自身的登入頁產生、不含第三方身分提供者正式站的帳號，這項由使用者執行 `wing-ai login-state` 時負責，取證者不讀狀態檔，不判定此項。
+- 桌面程式：FlaUI.Mcp 的工具範圍沒有輸入文字的工具，任何承接者都不在桌面程式輸入帳密，主機條件也不適用。受測程式需要登入時，主 Agent 啟動受測程式後請使用者在視窗內以測試帳號手動登入，使用者回覆完成後才派出取證者；外部執行者承接時 `test_context_file` 只提供測試資料資訊，不用於登入；Claude 執行者承接時照前項不填該鍵。取證者附加視窗後看到登入畫面時，報告寫 `blocked: login-desktop` 後停止。
+
+任一項不成立時，取證者不輸入帳密、不載入狀態檔，報告寫 `blocked: login-boundary` 與不成立的項目，停止需要登入的步驟。需要使用者本人已登入的瀏覽器 session 者屬 `rules/claude/30-dispatch.md` 不派清單；載入使用者以測試帳號產生的狀態檔、使用者以測試帳號手動登入的桌面程式視窗不屬此類。
 
 ## 執行者轉移與交接單
 

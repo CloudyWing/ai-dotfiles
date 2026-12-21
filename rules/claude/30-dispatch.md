@@ -93,7 +93,7 @@
 
 1. 入口回報全數不可用（`Invoke-CodexRun.ps1` 的 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted`，`Invoke-AgyRun.ps1` 的結束碼 4）時，直接採用結果 JSON 的 `fallback.selection`，不必重新呼叫選派入口；`fallback` 為 `null` 時，把不可用的執行者以 `-Offline` 傳入重新呼叫。選派入口已因健康記錄略過該執行者時，依其選出的執行者處置，不另行派給它確認。下一次新的派工不帶 `-Offline`。
 2. 依選派入口選出的下一位處置，各類型的承接者與各狀態的處置見 `executor-selection` skill「離線與帳號判定」與「狀態處置」，處置前讀取。外部審查沒有可用的外部審查者時為 `omitted`，略過外部審查，不改由 Claude 補審。
-3. 依選派結果改由其他執行者承接，是登錄表比對的正常結果，不追加 exceptions；在報告或回報中註明實際執行者與原應承接者。主 Agent 不自行頂替，硬能力（影像產生）沒有替代者時停止並回報使用者。登入測試只在該契約的登入測試邊界內由 Claude 承接，超出邊界時停止並回報使用者。
+3. 依選派結果改由其他執行者承接，是登錄表比對的正常結果，不追加 exceptions；在報告或回報中註明實際執行者與原應承接者。主 Agent 不自行頂替，硬能力（影像產生）沒有替代者時停止並回報使用者。登入測試不論由外部執行者或 Claude 承接，都只在 `executor-selection` skill「登入測試邊界」內進行，超出邊界時停止並回報使用者。
 
 ### 事實查核
 

@@ -220,9 +220,9 @@ try {
         Assert-Equal 2 ($details.Count)
         Assert-Equal @('denied-pattern', 'denied-pattern') @($details | ForEach-Object { $_.reason })
     }
-    Test-Case 'ORDER-DENIED-PATTERN-NAMES 五種樣式的檔名判定' {
-        foreach ($name in @('.env', '.env.local', 'a.pem', 'b.key', 'secrets.json')) { Assert-True (Test-RunDenyPatternName -Name $name) ($name + ' 應被拒') }
-        foreach ($name in @('env.txt', 'readme.md', 'keys.md', 'secret.txt')) { Assert-True (-not (Test-RunDenyPatternName -Name $name)) ($name + ' 不應被拒') }
+    Test-Case 'ORDER-DENIED-PATTERN-NAMES 六種樣式的檔名判定' {
+        foreach ($name in @('.env', '.env.local', 'a.pem', 'b.key', 'secrets.json', 'auth-state.json')) { Assert-True (Test-RunDenyPatternName -Name $name) ($name + ' 應被拒') }
+        foreach ($name in @('env.txt', 'readme.md', 'keys.md', 'secret.txt', 'auth-state.md', 'my-auth-state.json')) { Assert-True (-not (Test-RunDenyPatternName -Name $name)) ($name + ' 不應被拒') }
     }
     Test-Case 'ORDER-UNSAFE-CHAR execution_root 含 & 時為 unsafe-char' {
         $unsafeRoot = Join-Path $root 'a&b'

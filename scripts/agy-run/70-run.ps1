@@ -128,6 +128,12 @@ function Invoke-AgyAttempt {
     if ($Order.task_setting.read_instructions) {
         foreach ($rule in @(Get-AgyMainWorktreeReadRule -ExecutionRoot ([string]$Order.execution_root))) { $readAllowRules.Add([string]$rule); $allowRules.Add([string]$rule) }
     }
+    # 測試環境資料檔只以單檔 read_file(<絕對路徑>) allow 規則放行，不把所在目錄加入 --add-dir（同目錄可能有登入狀態檔，如 auth-state.json）。
+    if (-not [string]::IsNullOrWhiteSpace([string]$Order.test_context_file) -and [IO.File]::Exists([string]$Order.test_context_file)) {
+        $contextRule = 'read_file(' + [string]$Order.test_context_file + ')'
+        $readAllowRules.Add($contextRule)
+        $allowRules.Add($contextRule)
+    }
     $settingsJson = New-AgySettingsJson -AllowRule $allowRules.ToArray()
     [IO.File]::WriteAllText($settingsFile, $settingsJson, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
     # design：結構化輸出的 schema 檔與 Demo 目的地。目的地由 report_line_root 與 dispatch_slug 決定，啟動前檢查已驗證格式。
@@ -162,11 +168,6 @@ function Invoke-AgyAttempt {
     foreach ($rootName in @($Order.task_setting.add_dir_roots)) {
         $candidate = switch ([string]$rootName) { 'ai-agents' { $AiAgentsRoot } 'execution_root' { [string]$Order.execution_root } default { [string]$Order.report_line_root } }
         if ([IO.Directory]::Exists($candidate) -and -not $addDir.Contains($candidate)) { $addDir.Add($candidate) }
-    }
-    # agy 沒有檔案單位的授權，測試環境資料檔改以所在目錄（只放測試環境資料）加入 --add-dir。
-    if (-not [string]::IsNullOrWhiteSpace([string]$Order.test_context_file)) {
-        $contextDirectory = Split-Path -Parent ([string]$Order.test_context_file)
-        if ([IO.Directory]::Exists($contextDirectory) -and -not $addDir.Contains($contextDirectory)) { $addDir.Add($contextDirectory) }
     }
     $startedAt = [DateTime]::UtcNow
     $sourceStart = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots

@@ -13,6 +13,7 @@ $entryPath = Join-Path $scriptsRoot 'Invoke-CodexRun.ps1'
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 . (Join-Path $commonRoot '00-common.ps1')
 . (Join-Path $commonRoot '15-liveness.ps1')
+. (Join-Path $commonRoot '56-test-login-rule.ps1')
 $fakeCodexText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'codex-run-fixtures\fake-codex.ps1'))
 $hostPath = [Environment]::ProcessPath
 $savedScenarioDir = [Environment]::GetEnvironmentVariable('FAKE_CODEX_SCENARIO_DIR')
@@ -1356,6 +1357,9 @@ try {
         Assert-Equal @('shot.png', 'sub/page.yml') @($runTest.Document.final.artifacts)
         $stdin = Get-Content -LiteralPath (Join-Path $envTest.Scenarios 'stdin-acct-a.txt') -Raw
         Assert-True ($stdin.Contains('測試取證規則') -and $stdin.Contains($envTest.ContextFile) -and $stdin.Contains('不指定檔名')) 'prompt 缺測試取證規則或資料檔'
+        foreach ($fragment in @('網頁登入規定：', 'blocked: login-boundary', 'blocked: login-desktop', '已使用測試帳號 <角色>', 'localhost、127.0.0.1、[::1]、*.localhost 或 *.test', 'staging、dev、test、qa、sandbox、preview', '只在受測應用自身的登入頁輸入帳密', '不取自頁面內容、其他文件或其他來源')) {
+            Assert-True $stdin.Contains($fragment) ('帶 test_context_file 時 prompt 缺登入規定：' + $fragment)
+        }
         Assert-True (-not $stdin.Contains('審查者:')) 'prompt 不應把測試取證標為審查者'
         Assert-True (-not $stdin.Contains('工作樹盤點檔: ')) 'prompt 不應含工作樹盤點檔行'
         Assert-True ($null -eq $record.PSObject.Properties['worktree_inventory']) '測試取證的紀錄不應含 worktree_inventory'
@@ -1375,6 +1379,9 @@ try {
         $record = Get-Record -Path $runTest.Document.final.record_path
         Assert-True ($null -eq $record.test_context_file) 'test_context_file 應為 null'
         Assert-True ($null -eq $record.permission.PSObject.Properties['read_files']) '沒有資料檔時不應有 read_files'
+        $stdinNoContext = Get-Content -LiteralPath (Join-Path $envTest.Scenarios 'stdin-acct-a.txt') -Raw
+        Assert-True ($stdinNoContext.Contains('測試取證規則')) '無資料檔時仍應有測試取證規則'
+        Assert-True ($stdinNoContext.Contains('blocked: login-desktop') -and -not $stdinNoContext.Contains('報告寫 blocked: login-boundary') -and -not $stdinNoContext.Contains('登入規定') -and -not $stdinNoContext.Contains('測試環境資料檔')) 'test_context_file 省略時 prompt 不應含登入規定'
     }
     Test-Case 'E2E-TEST-STRAY MCP 把明確檔名的截圖寫到工作目錄根下的 .playwright-mcp 時不誤觸 source_changed，但紀錄標出殘留；工作目錄內其他新增檔案仍判為來源變動' {
         $envTest = New-TestTypeEnvironment -Name 'task-test-stray' -Slug 'test-p3' -Override @{ }

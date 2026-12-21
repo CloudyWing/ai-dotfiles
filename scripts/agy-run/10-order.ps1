@@ -285,7 +285,7 @@ function Test-AgyPreStart {
     foreach ($target in @($Order.targets)) { $checkedPaths.Add([string]$target) }
     $checkedPaths.Add([string]$Order.dispatch_file_path)
     # 測試環境資料檔位於專案層固定位置（通常在主 checkout，線工作樹與 ~\.ai-agents 之外），不受可讀根目錄限制，改檢查固定的路徑形態。
-    # agy 沒有檔案單位的授權，入口把它所在的目錄（只放測試環境資料）加入 --add-dir，見 Invoke-AgyAttempt。
+    # agy 以單檔 read_file(<絕對路徑>) allow 規則放行這個檔案，不開放所在目錄，見 Invoke-AgyAttempt。
     if (-not [string]::IsNullOrWhiteSpace([string]$Order.test_context_file)) {
         $testContextPath = [string]$Order.test_context_file
         if (-not (Test-Absolute $testContextPath)) { Add-Problem $testContextPath 'not-absolute' }

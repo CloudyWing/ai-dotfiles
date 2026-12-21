@@ -18,7 +18,7 @@ policy.allow_implicit_invocation: true
 | 以 Playwright MCP 開啟頁面、執行操作流程（含以測試帳號登入）、擷取截圖與 console、network 證據 | 由外部測試取證執行者承接（順序見 `candidates`）；沒有可用的外部執行者時由選派入口選出的 Claude 執行者承接 | `-Type test -Tags browse`，以選派結果的 `executor.entry` 發動：`scripts/Invoke-AgyRun.ps1` 見 `agy-dispatch` skill `references/run.md`，`scripts/Invoke-CodexRun.ps1` 見 `codex-dispatch` skill `references/run.md`「測試取證（test）的 Codex 入口」。派遣檔與回收依 `dispatch-common` skill `references/run.md`「測試取證（test）」 |
 | 判讀截圖與證據是否符合預期、決定是否進入修正迴圈、產出報告 | Claude 端 | 不派 |
 
-需要使用者本人已登入的瀏覽器 session 時屬 `rules/claude/30-dispatch.md` 不派清單，由 Claude 端操作。Claude 執行者承接時依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」，登入流程限於該節的登入測試邊界。載入使用者以測試帳號產生的登入狀態檔不屬「帶使用者登入 session 的瀏覽器操作」，不在不派清單內，由選派結果承接，見「登入與測試帳號」。
+需要使用者本人已登入的瀏覽器 session 時屬 `rules/claude/30-dispatch.md` 不派清單，由 Claude 端操作。Claude 執行者承接時依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」，登入流程限於同 skill 的「登入測試邊界」。載入使用者以測試帳號產生的登入狀態檔不屬「帶使用者登入 session 的瀏覽器操作」，不在不派清單內，由選派結果承接，見「登入與測試帳號」。
 
 ## 啟動條件
 
@@ -99,11 +99,12 @@ policy.allow_implicit_invocation: true
 **外部執行者承接**：
 
 - 先讀測試環境資料檔 `<work-root>/.local/ai-sessions/test-context/test-context.md`。檔案不存在時依 `session-artifacts` skill「測試環境資料檔」建立並等使用者填妥密碼；派 `test` 時把它填入派遣檔 `test_context_file`。此項只適用外部執行者。
+- 派工前依 `executor-selection` skill「登入測試邊界」核對受測網址的主機。外部執行者只在該節的主機條件與外部執行者三項都成立時輸入帳密，入口已把這些規定寫入 prompt；不成立時回報 `blocked: login-boundary`。
 - 登入成功後沿用該 session 繼續後續檢查，不重複登入。
 
 **Claude 執行者承接**：
 
-- 載入前先符合 `executor-selection` skill「瀏覽器與桌面操作」的登入測試邊界。
+- 載入前先符合 `executor-selection` skill「登入測試邊界」。
 - 取證者只載入登入狀態檔 `<work-root>/.local/ai-sessions/test-context/auth-state.json`，全程不輸入帳密，派遣檔不填 `test_context_file`。載入方式見 `executor-selection` skill「瀏覽器與桌面操作」的登入狀態路徑。
 - 登入狀態檔由使用者以測試帳號登入後產生，產生命令為 `wing-ai login-state`。檔案內容等同登入憑證，不讀取，也不輸出到對話與報告。
 - 狀態檔不存在或過期（`Use-LoginState.ps1 -Action Status` 的 `status` 不是 `valid`），或載入後仍被導向登入頁時，取證者回報 `blocked: login-state`。Claude 以 Terminal 面板的終端工具在使用者的 Terminal 面板發動 `wing-ai login-state`，工作目錄為 work-root，並請使用者登入後關閉瀏覽器視窗。`Use-LoginState.ps1 -Action Status` 回報 `valid` 後接續驗證。等待期間只暫停相依的驗證，與該登入無關的驗證照常進行。

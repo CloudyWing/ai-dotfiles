@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # agy 入口 test（測試取證）的 MCP 支援：工作區 MCP 設定、全域名稱衝突檢查、allow 規則、事件流的 MCP 呼叫統計與桌面截圖收集。
-# 依賴 run-common\00-common.ps1（Get-RunJsonProperty、Get-RunSha256File）與 55-mcp-evidence.ps1（Get-RunOutputArtifact）。
+# 依賴 run-common\00-common.ps1（Get-RunJsonProperty、Get-RunSha256File）、55-mcp-evidence.ps1（Get-RunOutputArtifact）與 56-test-login-rule.ps1（Get-RunTestLoginRuleLine）。
 # 登錄表 mcpServers 的名稱在 agy 內一律加前綴 aia-（design 2.4），與使用者全域 mcp_config.json 的伺服器名稱區隔。
 
 $script:AgyMcpServerPrefix = 'aia-'
@@ -309,7 +309,8 @@ function Get-AgyTestPromptLine {
     $desktop = @($serverItems | Where-Object { $_.name -ceq 'flaui-mcp' })
     if ($desktop.Count -gt 0) {
         $lines.Add('- 桌面操作先以 windows_attach 附加派遣檔指定的處理序（pid 或 processName；windows_attach 不接受視窗標題），不要操作其他視窗；桌面截圖用 windows_screenshot，入口會自動收集，報告以呼叫順序說明每張截圖對應的驗收條件。派遣檔沒有給 pid 或 processName 時，該項回報 blocked: 缺少處理序資訊。')
+        $lines.Add('- 桌面程式不輸入帳密，工具範圍沒有輸入文字的工具；附加視窗後看到登入畫面時，報告寫 blocked: login-desktop 後停止，不回報 blocked: login-boundary。')
     }
-    if (-not [string]::IsNullOrWhiteSpace($TestContextFile)) { $lines.Add('- 測試環境資料檔: ' + $TestContextFile + '（登入帳號與資料重置方式，只依其內容操作）') }
+    foreach ($loginRuleLine in @(Get-RunTestLoginRuleLine -TestContextFile $TestContextFile)) { $lines.Add($loginRuleLine) }
     return [string[]]@($lines.ToArray())
 }

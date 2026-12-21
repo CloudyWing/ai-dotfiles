@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # 一次發動的流程編排：派遣檔、啟動前檢查、MXC 偵測、逐帳號嘗試、紀錄、成本列與結果文件。
-# 依賴 run-common 的 00、15、20、35、50、55、60 模組與 codex-run 的 10 至 45 模組，由 scripts\Invoke-CodexRun.ps1 載入。
+# 依賴 run-common 的 00、15、20、35、50、55、56（Get-RunTestLoginRuleLine）、60 模組與 codex-run 的 10 至 45 模組，由 scripts\Invoke-CodexRun.ps1 載入。
 
 function Write-RunDiagnostic {
     param([Parameter(Mandatory)][string]$Message)
@@ -68,7 +68,8 @@ function New-RunPrompt {
             '- 命令沙盒唯讀，不建置、不啟動或停止受測程式；受測對象已由 Claude 端啟動，只以 MCP 工具（網頁用 playwright，桌面用 flaui-mcp）操作與觀察。'
             ('- 截圖一律使用工具預設的自動命名，不指定檔名，檔案才會存入輸出目錄 ' + $OutputDirectory + '；報告逐一列出截圖檔名與對應的驗收條件。')
             '- 桌面操作先以 windows_attach 附加派遣檔指定的視窗，不要列舉桌面上其他視窗。'
-            if (-not [string]::IsNullOrWhiteSpace([string]$Order.test_context_file)) { '- 測試環境資料檔: ' + $Order.test_context_file + '（登入帳號與資料重置方式，只依其內容操作）' }
+            '- 桌面程式不輸入帳密，工具範圍沒有輸入文字的工具；附加視窗後看到登入畫面時，報告寫 blocked: login-desktop 後停止，不回報 blocked: login-boundary。'
+            Get-RunTestLoginRuleLine -TestContextFile ([string]$Order.test_context_file)
         )
     }
     return (($lines -join "`n") + "`n")
