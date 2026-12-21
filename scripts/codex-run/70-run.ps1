@@ -129,13 +129,22 @@ function Invoke-RunAttempt {
     $lastMessagePath = Join-Path $runsDirectory ($runKey + '.last-message.md')
     $reportPath = Join-Path $outputDirectory $Order.report_name
 
-    $null = [IO.Directory]::CreateDirectory($outputDirectory)
-
     # 影像產生把選定帳號的 generated_images 列為可讀（影像先產在該處，再由 Codex 複製到輸出目錄）。
-    # 目錄不存在時先建立，權限設定才有對應的目錄可授權。
-    $extraReadRoots = @()
+    # 路徑會放進 -c 權限設定的參數，經 codex.cmd 的 %* 轉手；含 cmd 特殊字元時不依賴「參數含空白而被加引號」的巧合，
+    # 在建立這次嘗試的輸出目錄與啟動 Codex exec 之前停止這次派工，與 Test-RunPreStart 的路徑檢查使用同一組判定與錯誤碼。
+    $generatedImages = $null
     if ($Order.task_setting.generated_images) {
         $generatedImages = Join-Path $Candidate.codex_home 'generated_images'
+        if (-not (Test-RunPathCmdSafe -Path $generatedImages)) {
+            throw (New-RunError -Code 'RunPathsInvalid' -Message ('啟動前檢查有 1 個問題：' + $generatedImages + ' (unsafe-char)') -ExitCode 2 -Details @([pscustomobject]@{ path = $generatedImages; reason = 'unsafe-char' }))
+        }
+    }
+
+    $null = [IO.Directory]::CreateDirectory($outputDirectory)
+
+    # 目錄不存在時先建立，權限設定才有對應的目錄可授權。
+    $extraReadRoots = @()
+    if ($null -ne $generatedImages) {
         $null = [IO.Directory]::CreateDirectory($generatedImages)
         $extraReadRoots += $generatedImages
     }
@@ -177,6 +186,12 @@ function Invoke-RunAttempt {
     $gitDirApplied = $false
     try {
         $gitSetting = Get-RunGitSandboxSetting -ExecutionRoot $Order.execution_root
+        # 唯讀範圍會放進 -c 權限設定的參數，經 codex.cmd 的 %* 轉手；任一路徑含 cmd 特殊字元時整份 git 設定不套用（含環境變數，避免只套用一半），記錄警告後續行。
+        $cmdUnsafeGitRoots = @(@($gitSetting.ReadRoots) | Where-Object { -not (Test-RunPathCmdSafe -Path ([string]$_)) })
+        if ($cmdUnsafeGitRoots.Count -gt 0) {
+            Write-RunDiagnostic ('[codex-run] git 中繼資料的唯讀範圍含 cmd 特殊字元（' + ($cmdUnsafeGitRoots -join '、') + '），不套用該份 git 設定，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
+            $gitSetting = [pscustomobject]@{ ReadRoots = [string[]]@(); Environment = @{} }
+        }
         $gitReadRoots = @($gitSetting.ReadRoots)
         if ($gitReadRoots.Count -gt 0) { $extraReadRoots += $gitReadRoots }
         # 環境變數追加而非覆寫父行程與額外設定已有的 GIT_CONFIG_*；父行程已有 GIT_DIR 或 GIT_WORK_TREE 時整份環境變數不套用（唯讀範圍照常）。
@@ -184,7 +199,7 @@ function Invoke-RunAttempt {
         foreach ($gitWarning in @($gitEnvironment.Warning)) { Write-RunDiagnostic ('[codex-run] ' + $gitWarning + '：' + $Order.execution_root) }
         foreach ($gitEnvName in @($gitEnvironment.Environment.Keys)) { $extraEnvironment[$gitEnvName] = [string]$gitEnvironment.Environment[$gitEnvName] }
         $gitDirApplied = $gitEnvironment.Environment.ContainsKey('GIT_DIR')
-        if ($gitReadRoots.Count -eq 0 -and @($gitSetting.Environment.Keys).Count -eq 0) {
+        if ($gitReadRoots.Count -eq 0 -and @($gitSetting.Environment.Keys).Count -eq 0 -and $cmdUnsafeGitRoots.Count -eq 0) {
             if (Test-Path -LiteralPath (Join-Path $Order.execution_root '.git') -PathType Leaf) {
                 Write-RunDiagnostic ('[codex-run] 執行目錄的 .git 是指標檔（linked worktree 或 submodule），但 git 中繼資料解析或回指驗證失敗，沙盒內的 git 命令可能失敗：' + $Order.execution_root)
             }

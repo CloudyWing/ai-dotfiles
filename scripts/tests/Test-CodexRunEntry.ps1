@@ -1307,6 +1307,110 @@ try {
         Assert-True (@($record.permission.read_roots) -contains $generatedImages) 'permission.read_roots 應含 generated_images'
         Assert-Equal 1 (@($record.permission.write_roots).Count) '可寫範圍只有輸出目錄'
     }
+    Test-Case 'E2E-GENERATE-UNSAFE-PATH 帳號目錄含 cmd 特殊字元（&）時，影像產生在建立目錄與啟動 Codex 之前停止，結束碼 2、錯誤碼 RunPathsInvalid、明細標 unsafe-char' {
+        $envUnsafe = New-EntryEnvironment -Name 'task-generate-unsafe'
+        $unsafeHome = New-TestAccountHome -Root (Join-Path $envUnsafe.Base 'homes&x') -Name 'acct-a' -Profile 'factcheck' -Model 'model-a'
+        $unsafeMachine = New-TestMachineConfig -Directory (Join-Path $envUnsafe.Base 'machine-unsafe') -Account @(@{ name = 'acct-a'; codex_home = $unsafeHome })
+        Set-Scenario -Environment $envUnsafe -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = '影像已產生'; report = "# 影像產生報告`n" }
+        $unsafeOrder = Join-Path $envUnsafe.Exec '.local\ai-sessions\handoff\line-a\generate.md'
+        $unsafeOrder = New-OrderFile -Environment $envUnsafe -Slug 'generate-unsafe' -FileName 'generate.md' -Override @{ task_type = 'generate'; profile = 'factcheck'; role_file = $unsafeOrder; report_name = 'generate-report.md'; cycle = [ordered]@{ id = 'line-a-generate'; round = 1; role = 'generate' } }
+        $runUnsafe = Invoke-Entry -Environment $envUnsafe -OrderPath $unsafeOrder -MachinePath $unsafeMachine
+        Assert-Success $runUnsafe
+        Assert-Equal 2 $runUnsafe.ExitCode
+        Assert-Equal 'stopped' $runUnsafe.Document.status
+        Assert-Equal 'RunPathsInvalid' $runUnsafe.Document.error.code
+        $generatedImagesUnsafe = Join-Path $unsafeHome 'generated_images'
+        $detail = @($runUnsafe.Document.error.details | Where-Object { $_.path -ceq $generatedImagesUnsafe })
+        Assert-Equal 1 $detail.Count ('明細應列出 generated_images：' + $runUnsafe.Stdout)
+        Assert-Equal 'unsafe-char' $detail[0].reason
+        Assert-True (-not (Test-Path -LiteralPath $generatedImagesUnsafe)) '不得建立 generated_images'
+        Assert-Equal 0 @(@((Get-Call -Environment $envUnsafe) | Where-Object { $_.subcommand -ceq 'exec' })).Count '不得啟動 codex exec'
+        $runsRoot = Join-Path $envUnsafe.ReportRoot 'runs'
+        Assert-Equal 0 @(Get-ChildItem -LiteralPath $runsRoot -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'generate-unsafe-*' }).Count '不得留下該次派遣的輸出目錄或紀錄'
+    }
+    Test-Case 'E2E-GIT-READROOT-UNSAFE 主 checkout 路徑含 cmd 特殊字元（&）的 linked worktree：不套用 git 設定並印警告，派工照常進行；路徑安全的 linked worktree 照舊開放 git-dir 與 common-dir' {
+        # 正向對照：路徑安全時 git-dir 與 common-dir 以唯讀子表列在權限設定。
+        $envSafe = New-EntryEnvironment -Name 'git-readroot-safe'
+        Set-Scenario -Environment $envSafe -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $runSafe = Invoke-Entry -Environment $envSafe -OrderPath (New-OrderFile -Environment $envSafe)
+        Assert-Success $runSafe
+        Assert-Equal 0 $runSafe.ExitCode
+        $safeCommon = Join-Path $envSafe.Repo.Root '.git'
+        $safeFilesystem = [string](@(@((Get-Call -Environment $envSafe) | Where-Object { $_.subcommand -ceq 'exec' })[0].args) | Where-Object { $_.StartsWith('permissions.dispatch_review.filesystem=', [StringComparison]::Ordinal) })
+        Assert-True $safeFilesystem.Contains("'" + $safeCommon + "'=") ('安全路徑應開放 common-dir：' + $safeFilesystem)
+        # 負向：主 checkout 在含 & 的目錄，linked worktree（執行目錄）在安全目錄。
+        $envUnsafe = New-EntryEnvironment -Name 'git-readroot-unsafe' -NoGit
+        Remove-Item -LiteralPath $envUnsafe.Exec -Recurse -Force
+        $unsafeMain = Join-Path $envUnsafe.Base 'main&repo'
+        $null = [IO.Directory]::CreateDirectory($unsafeMain)
+        $null = Invoke-TestGit -WorkingDirectory $unsafeMain -Argument @('init', '-q', '-b', 'main')
+        Write-TestUtf8 -Path (Join-Path $unsafeMain 'readme.txt') -Text "hello`n"
+        $null = Invoke-TestGit -WorkingDirectory $unsafeMain -Argument @('add', '-A')
+        $null = Invoke-TestGit -WorkingDirectory $unsafeMain -Argument @('commit', '-q', '-m', 'init')
+        $null = Invoke-TestGit -WorkingDirectory $unsafeMain -Argument @('worktree', 'add', '-q', '-b', 'line', $envUnsafe.Exec)
+        Write-TestUtf8 -Path (Join-Path $envUnsafe.Exec 'src\a.txt') -Text "alpha`n"
+        Write-TestUtf8 -Path (Join-Path $envUnsafe.Exec 'role.toml') -Text 'name = "reviewer"'
+        Write-TestUtf8 -Path (Join-Path $envUnsafe.Exec 'design.md') -Text '# design'
+        $null = [IO.Directory]::CreateDirectory($envUnsafe.ReportRoot)
+        Set-Scenario -Environment $envUnsafe -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+        $runUnsafe = Invoke-Entry -Environment $envUnsafe -OrderPath (New-OrderFile -Environment $envUnsafe)
+        Assert-Success $runUnsafe
+        Assert-Equal 0 $runUnsafe.ExitCode ('派工應照常進行：' + $runUnsafe.Stdout + ' / ' + $runUnsafe.Stderr)
+        Assert-True $runUnsafe.Stderr.Contains('不套用該份 git 設定') ('stderr 缺警告：' + $runUnsafe.Stderr)
+        Assert-True (-not $runUnsafe.Stderr.Contains('解析或回指驗證失敗')) ('不應再印解析失敗警告：' + $runUnsafe.Stderr)
+        Assert-Equal 1 @(@((Get-Call -Environment $envUnsafe) | Where-Object { $_.subcommand -ceq 'exec' })).Count 'Codex 應照常啟動'
+        $unsafeFilesystem = [string](@(@((Get-Call -Environment $envUnsafe) | Where-Object { $_.subcommand -ceq 'exec' })[0].args) | Where-Object { $_.StartsWith('permissions.dispatch_review.filesystem=', [StringComparison]::Ordinal) })
+        Assert-True (-not $unsafeFilesystem.Contains('main&repo')) ('權限設定不得含不安全的 git 路徑：' + $unsafeFilesystem)
+        $unsafeRecord = Get-Record -Path $runUnsafe.Document.final.record_path
+        Assert-Equal 0 @(@($unsafeRecord.permission.read_roots) | Where-Object { ([string]$_).Contains('main&repo') }).Count '紀錄的 read_roots 不得含不安全的 git 路徑'
+    }
+    Test-Case 'E2E-GIT-READROOT-UNSAFE-SUBDIR 執行目錄是 linked worktree 的子目錄：路徑安全時子行程環境有 GIT_DIR 與 GIT_WORK_TREE；主 checkout 路徑含 cmd 特殊字元（&）時唯讀範圍與環境變數都不套用，且只印一則警告' {
+        $buildSubdirEnvironment = {
+            param([string]$Name, [string]$MainName)
+            $e = New-EntryEnvironment -Name $Name -NoGit
+            Remove-Item -LiteralPath $e.Exec -Recurse -Force
+            $main = Join-Path $e.Base $MainName
+            $null = [IO.Directory]::CreateDirectory($main)
+            $null = Invoke-TestGit -WorkingDirectory $main -Argument @('init', '-q', '-b', 'main')
+            Write-TestUtf8 -Path (Join-Path $main 'readme.txt') -Text "hello`n"
+            $null = Invoke-TestGit -WorkingDirectory $main -Argument @('add', '-A')
+            $null = Invoke-TestGit -WorkingDirectory $main -Argument @('commit', '-q', '-m', 'init')
+            $null = Invoke-TestGit -WorkingDirectory $main -Argument @('worktree', 'add', '-q', '-b', 'line', $e.Exec)
+            # 執行目錄是 worktree 根目錄之下的子目錄，派遣檔、目標與報告都放在該子目錄內。
+            $sub = Join-Path $e.Exec 'sub'
+            Write-TestUtf8 -Path (Join-Path $sub 'src\a.txt') -Text "alpha`n"
+            Write-TestUtf8 -Path (Join-Path $sub 'role.toml') -Text 'name = "reviewer"'
+            Write-TestUtf8 -Path (Join-Path $sub 'design.md') -Text '# design'
+            $subReportRoot = Join-Path $sub '.local\ai-sessions\report\line-a'
+            $null = [IO.Directory]::CreateDirectory($subReportRoot)
+            Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText) }
+            $subEnvironment = [pscustomobject]@{ Exec = $sub; ReportRoot = $subReportRoot }
+            $order = New-OrderFile -Environment $subEnvironment -Override @{ execution_root = $sub; report_line_root = $subReportRoot; role_file = (Join-Path $sub 'role.toml'); targets = @(($sub + '\src\')); required_reads = @((Join-Path $sub 'design.md')) }
+            return [pscustomobject]@{ Environment = $e; Run = (Invoke-Entry -Environment $e -OrderPath $order); Main = $main }
+        }
+        # 正向對照：路徑安全時 git-dir 與環境變數都套用，證明下方「沒有 GIT_DIR」的斷言有觀察力。
+        $safe = & $buildSubdirEnvironment 'git-readroot-subdir-safe' 'main'
+        Assert-Success $safe.Run
+        Assert-Equal 0 $safe.Run.ExitCode ('派工應成功：' + $safe.Run.Stdout + ' / ' + $safe.Run.Stderr)
+        $safeNames = @(@((Get-Call -Environment $safe.Environment) | Where-Object { $_.subcommand -ceq 'exec' })[0].env_names)
+        Assert-True ($safeNames -contains 'GIT_DIR' -and $safeNames -contains 'GIT_WORK_TREE') ('安全路徑應設定 GIT_DIR 與 GIT_WORK_TREE：' + ($safeNames -join ','))
+        $safeRecord = Get-Record -Path $safe.Run.Document.final.record_path
+        Assert-True (@($safeRecord.permission.read_roots) -contains (Join-Path $safe.Main '.git')) 'read_roots 應含 common-dir'
+        # 負向：主 checkout 在含 & 的目錄。
+        $unsafe = & $buildSubdirEnvironment 'git-readroot-subdir-unsafe' 'main&repo'
+        Assert-Success $unsafe.Run
+        Assert-Equal 0 $unsafe.Run.ExitCode ('派工應照常進行：' + $unsafe.Run.Stdout + ' / ' + $unsafe.Run.Stderr)
+        $unsafeCall = @((Get-Call -Environment $unsafe.Environment) | Where-Object { $_.subcommand -ceq 'exec' })
+        Assert-Equal 1 $unsafeCall.Count 'Codex 應照常啟動'
+        $unsafeNames = @($unsafeCall[0].env_names)
+        Assert-True (-not ($unsafeNames -contains 'GIT_DIR') -and -not ($unsafeNames -contains 'GIT_WORK_TREE')) ('環境變數不得套用：' + ($unsafeNames -join ','))
+        $unsafeRecord = Get-Record -Path $unsafe.Run.Document.final.record_path
+        Assert-Equal 0 @(@($unsafeRecord.permission.read_roots) | Where-Object { ([string]$_).Contains('main&repo') }).Count '紀錄的 read_roots 不得含不安全的 git 路徑'
+        $unsafeFilesystem = [string](@($unsafeCall[0].args) | Where-Object { $_.StartsWith('permissions.dispatch_review.filesystem=', [StringComparison]::Ordinal) })
+        Assert-True (-not $unsafeFilesystem.Contains('main&repo')) ('權限設定不得含不安全的 git 路徑：' + $unsafeFilesystem)
+        Assert-True $unsafe.Run.Stderr.Contains('不套用該份 git 設定') ('stderr 缺警告：' + $unsafe.Run.Stderr)
+        Assert-True (-not $unsafe.Run.Stderr.Contains('解析或回指驗證失敗')) ('不應再印解析失敗警告：' + $unsafe.Run.Stderr)
+    }
     function New-TestTypeEnvironment {
         param([string]$Name, [string]$Slug = 'test-p1', [hashtable]$Override = @{})
         $envTest = New-EntryEnvironment -Name $Name
