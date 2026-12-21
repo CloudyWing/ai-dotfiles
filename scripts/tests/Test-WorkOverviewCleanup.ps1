@@ -9,6 +9,8 @@ $scriptPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Invoke-WorkOve
 $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $tempRoot = Join-Path $tempBase ('wo-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
 if (-not $tempRoot.StartsWith($tempBase + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '測試目錄未位於系統暫存目錄' }
+# 每次執行使用獨立的 Mutex 名稱，避免與並行的測試或實際清理互斥。
+$script:mutexName = 'Global\ai-agents-work-overview-cleanup-test-' + [guid]::NewGuid().ToString('N')
 $script:failed = 0
 $script:passed = 0
 $script:executed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -73,7 +75,7 @@ function Invoke-Cleanup {
     $info.RedirectStandardInput = $true
     $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     $info.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
-    $arguments = @('-NoProfile', '-NonInteractive', '-File', $scriptPath, '-Root', ($Roots -join ';'), '-Target', $Target, '-LargeFileBytes', [string]$LargeFileBytes)
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', $scriptPath, '-Root', ($Roots -join ';'), '-Target', $Target, '-LargeFileBytes', [string]$LargeFileBytes, '-MutexName', $script:mutexName)
     if (-not $AsHuman) { $arguments += '-AsJson' }
     if ($PassVerbose) { $arguments += '-Verbose' }
     if (-not $Unknown) { $arguments += '-SessionsFromStdin' }
@@ -249,7 +251,7 @@ try {
         [IO.File]::Delete($added)
     }
     Test-Case D05 {
-        $mutex = [Threading.Mutex]::new($false, 'Global\ai-agents-work-overview-cleanup')
+        $mutex = [Threading.Mutex]::new($false, $script:mutexName)
         $held = $false
         try {
             $held = $mutex.WaitOne(0)
@@ -258,6 +260,13 @@ try {
             Assert-True ($result.ExitCode -eq 4)
         }
         finally { if ($held) { $mutex.ReleaseMutex() }; $mutex.Dispose() }
+    }
+    Test-Case D07 {
+        $tokens = $null; $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
+        $parameter = @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'MutexName' })
+        Assert-True ($parameter.Count -eq 1 -and $null -ne $parameter[0].DefaultValue) '找不到 MutexName 參數的預設值'
+        Assert-True ($parameter[0].DefaultValue.SafeGetValue() -ceq 'Global\ai-agents-work-overview-cleanup') '實際清理須沿用全域 Mutex 名稱'
     }
     Test-Case D06 {
         $output = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $scriptPath -AsJson 2>&1)

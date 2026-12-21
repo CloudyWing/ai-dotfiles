@@ -16,7 +16,9 @@ param(
     [int]$BackupMinAgeDays = 14,
     [ValidateRange(0, [long]::MaxValue)]
     [long]$LargeFileBytes = 1048576,
-    [switch]$AsJson
+    [switch]$AsJson,
+    [ValidateNotNullOrEmpty()]
+    [string]$MutexName = 'Global\ai-agents-work-overview-cleanup'
 )
 
 Set-StrictMode -Version Latest
@@ -832,7 +834,7 @@ try {
         }
     }
     if ($roots.Count -eq 0) { throw '至少需要一個 Root' }
-    $mutex = [Threading.Mutex]::new($false, 'Global\ai-agents-work-overview-cleanup')
+    $mutex = [Threading.Mutex]::new($false, $MutexName)
     try { $ownsMutex = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
     if (-not $ownsMutex) { [Console]::Error.WriteLine('另一個清理程序執行中'); exit 4 }
     $sessionState = Get-SessionState -FromStdin:$SessionsFromStdin
