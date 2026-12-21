@@ -63,6 +63,13 @@ try {
         }
         function Invoke-SandboxProbe {
             param($Fixture, [string[]]$Command, [string]$Name)
+            # codex.cmd 以 %* 轉送引數，引數中的 cmd 特殊字元會被執行 codex.cmd 的 cmd.exe 解讀，該段命令會在沙盒外執行，探針結果因此失真。
+            # 有這類字元的命令一律拒絕，需要多個步驟時改寫成多次探針，或改用單一行程（例如 pwsh -Command）。
+            foreach ($item in $Command) {
+                if ([regex]::IsMatch($item, '[&|<>^%"]')) {
+                    throw ('探針命令的引數含 cmd 特殊字元（& | < > ^ % "），經 codex.cmd 轉手時會在沙盒外執行：' + $item)
+                }
+            }
             # Fixture 帶 ExtraRead 屬性時，其內容以 ExtraReadRoot 加入可讀範圍（git 中繼資料目錄的案例使用）。
             $extraRead = if ($null -ne $Fixture.PSObject.Properties['ExtraRead']) { @($Fixture.ExtraRead) } else { @() }
             $permissionArgs = @(New-RunPermissionArgument -ExecutionRoot $Fixture.Exec -OutputDirectory $Fixture.Out -AiAgentsRoot $Fixture.Ai -ReportLineRoot $Fixture.Report -ExtraReadRoot $extraRead)
@@ -97,6 +104,13 @@ try {
         }
 
         $outside = New-SandboxFixture -Name 'outside'
+        Test-Case 'SANDBOX-PROBE-GUARD 探針命令的引數含 cmd 特殊字元時拒絕執行，不啟動 codex' {
+            foreach ($bad in @('&', 'x&echo', 'a|b', 'a<b', 'a>b', 'a^b', '%PATH%', 'a"b')) {
+                $marker = Join-Path $outside.Base ('guard-' + [guid]::NewGuid().ToString('N') + '.out')
+                $null = Assert-Throws -Script { Invoke-SandboxProbe -Fixture $outside -Command @('echo', $bad) -Name ([IO.Path]::GetFileNameWithoutExtension($marker)) } -MessageContains 'cmd 特殊字元'
+                Assert-True (-not (Test-Path -LiteralPath $marker)) ('含 ' + $bad + ' 時不應啟動 codex')
+            }
+        }
         Test-Case 'SANDBOX-READ-EXEC 沙盒內命令讀執行目錄內一般檔成功' {
             $probe = Invoke-SandboxProbe -Fixture $outside -Command @('type', (Join-Path $outside.Exec 'a.txt')) -Name 'read-exec'
             Assert-Equal 0 $probe.ExitCode
