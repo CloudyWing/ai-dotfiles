@@ -160,7 +160,7 @@
     renderPanel(screen);
   }
 
-  // 畫面切換或重設後通知外框的其他功能（例如開發版的標註模式），不帶 iframe 內容。
+  // 畫面切換或重設後通知外框的其他功能（例如標註模式），不帶 iframe 內容。
   function notifyScreenChange() {
     document.dispatchEvent(new CustomEvent('demo-shell:screen-change', { detail: { index: currentScreenIndex } }));
   }
@@ -550,7 +550,7 @@
     }
   }
 
-  // 提供外框以外的檔案（開發版的 annotate.js）操作外框，不暴露內部狀態。
+  // 提供外框以外的檔案（annotate.js）操作外框，不暴露內部狀態。
   window.DemoShell = {
     setAnnotation: function (on) {
       annotationOn = !!on;

@@ -10,7 +10,7 @@
 <body data-screen-id="screen-template">
   <div class="page"></div>
   <script>
-    // 開發版標註模式的接收端：只回應外框送來的 annotate:start 與 annotate:stop，首次收到 start 時才載入 ../annotate.js。
+    // 標註模式的接收端：只回應外框送來的 annotate:start 與 annotate:stop，首次收到 start 時才載入 ../annotate.js。
     (function () {
       if (window.parent === window) {
         return;

@@ -1,8 +1,8 @@
 /*
- * 開發版點選標註模式。
+ * 點選標註模式。
  * 僅使用原生 DOM API 與 window.postMessage，不引入任何框架、CDN 資源或網路請求。
  * 同一支檔案依所在文件判定角色：
- *   外框端：body 的 data-edition 為 dev（dev.html），提供標註工具列按鈕與浮動面板。
+ *   外框端：body 的 data-edition 為 client 或 dev（client.html、dev.html），提供標註工具列按鈕與浮動面板。
  *   畫面端：body 有 data-screen-id 且位於 iframe 內，由畫面的接收端在收到 annotate:start 時載入。
  * 訊息格式：外框端送 { source: 'demo-shell', type: 'annotate:start' | 'annotate:stop' }，
  * 畫面端回 { source: 'demo-annotate-agent', type: 'annotate:ready' | 'annotate:pick' | 'annotate:cancel' }。
@@ -587,7 +587,7 @@
 
   var edition = document.body ? document.body.getAttribute('data-edition') : null;
 
-  if (edition === 'dev') {
+  if (edition === 'client' || edition === 'dev') {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', createShell);
     } else {

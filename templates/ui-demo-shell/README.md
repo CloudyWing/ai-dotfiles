@@ -7,7 +7,7 @@
 以下步驟適用外框版本（客戶版、開發版）。精簡版只執行步驟 1、3、4 並產出 `screens/` 目錄，執行步驟 3 前先把本範本的 `screens/screen.css` 複製到該目錄，其餘依下節「版本」處理。
 
 1. 依 `skills/uiux/SKILL.md`「基準輸入與確認狀態」核對呼叫端選定的 app-name、baseline-path、sample-path、用途及 confirmed-choices，並確認呼叫端提供版本與支援裝置。錯配或缺漏時停止並指出缺件位置；缺基準交回協調者依 `uiux-baseline`「協調者基準準備」處理。
-2. 將本目錄複製到 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/`，不複製 `README.md` 與 `screens/_screen-template.html`，並刪除未請求版本的入口檔（`client.html` 或 `dev.html`）。未請求開發版時一併刪除 `annotate.js`。`<demo-name>` 取自需求主題，使用 kebab-case。
+2. 將本目錄複製到 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/`，不複製 `README.md` 與 `screens/_screen-template.html`，並刪除未請求版本的入口檔（`client.html` 或 `dev.html`）。`<demo-name>` 取自需求主題，使用 kebab-case。
 3. 依指定 baseline-path 的「已統一慣例」及 confirmed-choices 填入 `screens/screen.css` 的 token 值；候選與正式採用依 `uiux` 的同一程序。
 4. 以本範本目錄（`~/.ai-agents/templates/ui-demo-shell/`）的 `screens/_screen-template.html` 為起點，逐一產出畫面檔，檔名對應 `demo-data.js` 的 `id`。
 5. 於 `demo-data.js` 登記支援裝置（`devices`）、畫面清單（以實際畫面取代範本的示範項目）、版面層級、註解及下方「替身與有限互動」的宣告資料；依該章初始化畫面固定資料。
@@ -17,7 +17,7 @@
 
 | 版本 | 讀者 | 保留的檔案 |
 | --- | --- | --- |
-| 客戶版 | 客戶（需求訪談時由使用者在旁操作說明） | `client.html`、`shell.css`、`shell.js`、`demo-data.js`、`screens/`，不含 `annotate.js` |
+| 客戶版 | 客戶（需求訪談時由使用者在旁操作說明） | `client.html`、`shell.css`、`shell.js`、`annotate.js`、`demo-data.js`、`screens/` |
 | 開發版 | 系統設計師 | `dev.html`、`shell.css`、`shell.js`、`annotate.js`、`demo-data.js`、`screens/` |
 | 精簡版 | `Architect` | 僅 `screens/` 目錄 |
 
@@ -46,7 +46,7 @@
 | 操作依據 | `interaction.patternSources` | 不含 | 顯示 |
 | 註解（陳述由文件推得的業務規則時，清單行之下附依據） | `annotations` | 顯示 | 顯示 |
 
-開發版面板依上表由上而下排列，畫面用途之後依序為版面層級、待確認業務問題、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據、註解。開發版工具列另有「標註模式」按鈕，開啟後顯示的標註浮動面板屬工具列功能，不是上表的說明面板區塊。
+開發版面板依上表由上而下排列，畫面用途之後依序為版面層級、待確認業務問題、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據、註解。兩版工具列都有「標註模式」按鈕，開啟後顯示的標註浮動面板屬工具列功能，不是上表的說明面板區塊。
 
 | 內容 | 去處 |
 | --- | --- |
@@ -109,9 +109,9 @@
 
 外框版本使用外框 resetDemo 重設入口，先關閉座標註解，再重載目前本機畫面，保留選取索引；畫面重新複製固定資料並還原初始狀態。精簡版以重載本機頁面為重設入口，交接資料記錄開啟方式。外框只呈現宣告，不讀取 iframe DOM 或內頁狀態。畫面底部保留範本 `screens/_screen-template.html` 內建的標註接收端腳本，與上列固定資料腳本並存，不刪除。
 
-## 開發版點選標註
+## 點選標註
 
-開發版工具列的「標註模式」讓系統設計師直接點選畫面中的元素，輸入修改意見並加入清單，再複製成 prompt 交給 Agent 修改畫面。客戶版入口不載入 `annotate.js`，也沒有此按鈕。
+客戶版與開發版的工具列都有「標註模式」，兩版的入口都載入 `annotate.js`，行為相同。操作者直接點選畫面中的元素，輸入修改意見並加入清單，再複製成 prompt 交給 Agent 修改畫面。
 
 - 開啟標註模式時，註解模式自動關閉；開啟註解模式時，標註模式自動關閉。
 - 切換畫面時標註模式維持開啟，未加入清單的點選結果捨棄；清單跨畫面保留，每筆記錄畫面 id。
@@ -134,7 +134,7 @@
 
 - 不使用任何前端框架、CDN 資源、建置工具或套件安裝。
 - 不使用 `fetch` 或 XHR。資料以 `demo-data.js` 掛載 `window.DemoData` 提供，因為 `file://` 協定下讀取本機 JSON 會被瀏覽器阻擋。
-- `shell.js` 不存取 `iframe` 內部的 DOM，僅設定 `src`、尺寸及註解互斥的操作狀態，避開 `file://` 下的跨文件存取限制。開發版的標註模式以 `window.postMessage` 與畫面溝通，擷取元素資訊的程式放在畫面端載入的 `annotate.js`，訊息見「開發版點選標註」。
+- `shell.js` 不存取 `iframe` 內部的 DOM，僅設定 `src`、尺寸及註解互斥的操作狀態，避開 `file://` 下的跨文件存取限制。標註模式以 `window.postMessage` 與畫面溝通，擷取元素資訊的程式放在畫面端載入的 `annotate.js`，訊息見「點選標註」。
 - 註解氣泡以百分比座標定位於 `iframe` 上方的疊層，座標範圍 0 至 100。
 
 ## 檔案結構
@@ -145,7 +145,7 @@ ui-demo-shell/
 ├── dev.html            # 開發版外框入口：依系統設計師關注點列出的說明面板區塊
 ├── shell.css           # 外框樣式，選擇器一律 .shell- 前綴
 ├── shell.js            # 依入口檔版本渲染面板、畫面切換、註解疊層、寬度切換、面板收合
-├── annotate.js         # 開發版點選標註：外框端工具列與浮動面板、畫面端元素擷取；客戶版不帶
+├── annotate.js         # 點選標註：外框端工具列與浮動面板、畫面端元素擷取；客戶版與開發版皆帶
 ├── demo-data.js        # 支援裝置、畫面清單、層級說明、待確認項與註解資料
 ├── README.md           # 本文件，複製時不帶
 └── screens/
