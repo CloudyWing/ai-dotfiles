@@ -191,19 +191,18 @@ exit `$LASTEXITCODE
         Assert-True ($eof.StdOut.Contains('沒有選擇任何項目')) $eof.StdOut
         $true
     }
-    Test-Case 'T-internal login-state 經分派器到達函式：work-root 在 Git 工作樹內但 .local 未被忽略時印出 work-root 並停止，結束碼 1，不執行 npx' {
-        $repoDirectory = Join-Path $tempBase 'login-state-repo'
-        $null = New-Item -ItemType Directory -Path $repoDirectory -Force
-        & git -C $repoDirectory init --quiet
-        Assert-Equal 0 $LASTEXITCODE 'git init 失敗'
-        $emptyConfig = Join-Path $tempBase 'empty-gitconfig'
-        [IO.File]::WriteAllText($emptyConfig, '')
-        # 使用者的全域 excludes 可能已忽略 .local，測試改用空的全域設定。
-        $child = "`$env:PATH = '$binDirectory;' + `$env:PATH`n`$env:GIT_CONFIG_GLOBAL = '$emptyConfig'`n`$env:GIT_CONFIG_NOSYSTEM = '1'`n`$env:XDG_CONFIG_HOME = '$tempBase'`nwing-ai login-state -WorkRoot '$repoDirectory'`nexit `$LASTEXITCODE"
+    Test-Case 'T-internal login-state 經分派器到達函式：印出 work-root，找不到 Chrome 時列出缺少的前置項目並結束碼 1，不產生狀態檔' {
+        $workRoot = Join-Path $tempBase 'login-state-root'
+        $null = New-Item -ItemType Directory -Path $workRoot -Force
+        $stateRoot = Join-Path $tempBase 'login-state-state-root'
+        $noChrome = Join-Path $tempBase 'login-state-no-chrome'
+        $null = New-Item -ItemType Directory -Path $noChrome -Force
+        $child = "`$env:PATH = '$binDirectory;' + `$env:PATH`n`$env:AI_AGENTS_STATE_ROOT = '$stateRoot'`n`$env:AI_AGENTS_CHROME_BASE_DIRS = '$noChrome'`nwing-ai login-state -WorkRoot '$workRoot'`nexit `$LASTEXITCODE"
         $run = Invoke-TestChild -ScriptText $child
         Assert-Equal 1 $run.ExitCode $run.StdOut
-        Assert-True ($run.StdOut.Contains('work-root: ' + $repoDirectory)) $run.StdOut
-        Assert-True ($run.StdOut.Contains('.local 未被 Git 忽略')) $run.StdOut
+        Assert-True ($run.StdOut.Contains('work-root: ' + $workRoot)) $run.StdOut
+        Assert-True ($run.StdOut.Contains('winget install Google.Chrome')) $run.StdOut
+        Assert-True (-not (Test-Path -LiteralPath $stateRoot)) '不應建立狀態根目錄'
         $true
     }
     Test-Case 'T-internal install 與 update 經分派器到達函式：入口不在 <USERPROFILE>\.ai-agents 時印出「入口不在」並結束碼 1，不執行 git 與 Setup' {

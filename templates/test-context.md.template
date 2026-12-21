@@ -22,7 +22,7 @@
 
 ## 登入狀態
 
-Claude 取證者不輸入帳密，改載入同目錄的登入狀態檔 `auth-state.json`。在 work-root 執行 `wing-ai login-state`，以上表的測試帳號在開啟的瀏覽器登入，登入狀態檔即產生於同目錄。本檔不填寫 Cookie 或 Token。
+Claude 取證者不輸入帳密，改載入登入狀態檔。在 work-root 執行 `wing-ai login-state`，以上表的測試帳號在開啟的瀏覽器登入，登入狀態檔即產生於使用者目錄的 `.wing-ai\login-state\` 下，不放在專案內。本檔不填寫 Cookie 或 Token。
 
 ## 測試資料
 

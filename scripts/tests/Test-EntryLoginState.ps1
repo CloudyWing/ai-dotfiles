@@ -5,7 +5,8 @@ param()
 # scripts/entry/60-login-state.ps1（wing-ai login-state）的測試。
 # 以子行程執行 Invoke-EntryLoginState：PATH 前置假的 node.cmd 與 npx.cmd（npx 依環境變數 FAKE_NPX_MODE 模擬 playwright --version 與 codegen，
 # 並把收到的引數寫入 FAKE_NPX_LOG），Chrome 位置以 AI_AGENTS_CHROME_BASE_DIRS 指向暫存目錄，網址可達檢查以 -ReachabilityCheck 注入，
-# stdin 由測試提供（空字串代表 EOF）。測試不啟動真的瀏覽器、不連網、不執行安裝，也不讀寫真實的登入狀態檔。
+# stdin 由測試提供（空字串代表 EOF）。狀態根目錄以環境變數 AI_AGENTS_STATE_ROOT 指向暫存目錄（子行程繼承，結束時還原）。
+# 測試不啟動真的瀏覽器、不連網、不執行安裝，也不讀寫真實的登入狀態檔。
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,10 @@ $utf8Bom = New-Object System.Text.UTF8Encoding($true)
 $secretCookieValue = 'SECRET-COOKIE-VALUE-67890'
 $failed = 0
 $passed = 0
+$savedStateRoot = $env:AI_AGENTS_STATE_ROOT
+$env:AI_AGENTS_STATE_ROOT = Join-Path $tempBase 'state-root'
+
+. (Join-Path $repoRoot 'scripts\lib\login-state.ps1')
 
 function Test-Case {
     param([string]$Id, [scriptblock]$Check)
@@ -155,7 +160,7 @@ exit `$result[-1]
 
 try {
     $null = New-Item -ItemType Directory -Path $tempBase -Force
-    $stateRelative = '.local\ai-sessions\test-context\auth-state.json'
+    $legacyRelative = '.local\ai-sessions\test-context\auth-state.json'
 
     Test-Case 'E01 缺 Playwright：列出 npm install -g playwright 並結束碼 1，不執行 codegen' {
         $root = New-TestDirectory
@@ -163,7 +168,7 @@ try {
         Assert-Equal 1 $run.ExitCode $run.Text
         Assert-True ($run.Text.Contains('npm install -g playwright')) $run.Text
         Assert-True (-not ($run.NpxLog -match 'codegen')) 'npx codegen 不應被執行'
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $root $stateRelative))) '不應產生狀態檔'
+        Assert-True (-not (Test-Path -LiteralPath (Get-LoginStatePath -WorkRoot $root))) '不應產生狀態檔'
         $true
     }
     Test-Case 'E02 缺 Chrome：列出 winget install Google.Chrome 並結束碼 1' {
@@ -174,15 +179,54 @@ try {
         Assert-True (-not ($run.NpxLog -match 'codegen')) 'npx codegen 不應被執行'
         $true
     }
-    Test-Case 'E03 work-root 在 Git 工作樹內且 .local 未被忽略：停止並結束碼 1，不檢查前置也不執行 codegen' {
+    Test-Case 'E03 work-root 在 Git 工作樹內且 .local 未被忽略：不停止，狀態檔寫入 repo 之外，repo 內沒有任何新檔案' {
         $root = New-TestDirectory
         & git -C $root init --quiet
         Assert-Equal 0 $LASTEXITCODE
         $run = Invoke-LoginStateRun -WorkRoot $root -IsolatedGit -UrlArgument 'http://localhost:5000'
+        Assert-Equal 0 $run.ExitCode $run.Text
+        Assert-True (-not $run.Text.Contains('.local 未被 Git 忽略')) $run.Text
+        $statePath = Get-LoginStatePath -WorkRoot $root
+        Assert-True (Test-Path -LiteralPath $statePath -PathType Leaf) '狀態檔應寫入新位置'
+        Assert-True (-not $statePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) '新位置不得在 work-root 之內'
+        $porcelain = (& git -C $root status --porcelain --untracked-files=all | Out-String).Trim()
+        Assert-Equal '' $porcelain 'repo 內不應有新檔案'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $root '.local'))) 'work-root 內不應建立 .local'
+        $true
+    }
+    Test-Case 'E03b 狀態根目錄位於 work-root 之內：停止並結束碼 1，不檢查前置、不執行 codegen，不建立狀態根目錄，保留舊位置的檔案' {
+        $root = New-TestDirectory
+        $legacy = Join-Path $root $legacyRelative
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $legacy) -Force
+        [IO.File]::WriteAllText($legacy, '{}', $utf8)
+        $saved = $env:AI_AGENTS_STATE_ROOT
+        try {
+            $env:AI_AGENTS_STATE_ROOT = Join-Path $root 'state'
+            $run = Invoke-LoginStateRun -WorkRoot $root -UrlArgument 'http://localhost:5000'
+        }
+        finally { $env:AI_AGENTS_STATE_ROOT = $saved }
         Assert-Equal 1 $run.ExitCode $run.Text
-        Assert-True ($run.Text.Contains('work-root: ' + $root)) $run.Text
-        Assert-True ($run.Text.Contains('.local 未被 Git 忽略，停止以免狀態檔進版控')) $run.Text
+        Assert-True ($run.Text.Contains('位於 work-root 之內')) $run.Text
         Assert-Equal 0 $run.NpxLog.Count
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'state'))) '不應建立狀態根目錄'
+        Assert-True (Test-Path -LiteralPath $legacy) '停止時不應刪除舊位置的檔案'
+        $true
+    }
+    Test-Case 'E03c 狀態根目錄位於 Git 工作樹內：停止並結束碼 1，不執行 codegen，不在 repo 內建立任何檔案' {
+        $repo = New-TestDirectory
+        & git -C $repo init --quiet
+        Assert-Equal 0 $LASTEXITCODE
+        $root = New-TestDirectory
+        $saved = $env:AI_AGENTS_STATE_ROOT
+        try {
+            $env:AI_AGENTS_STATE_ROOT = Join-Path $repo 'state'
+            $run = Invoke-LoginStateRun -WorkRoot $root -UrlArgument 'http://localhost:5000'
+        }
+        finally { $env:AI_AGENTS_STATE_ROOT = $saved }
+        Assert-Equal 1 $run.ExitCode $run.Text
+        Assert-True ($run.Text.Contains('位於 Git 工作樹內')) $run.Text
+        Assert-Equal 0 $run.NpxLog.Count
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $repo 'state'))) '不應在 repo 內建立目錄'
         $true
     }
     Test-Case 'E04 網址不可達：輸出「無法連線」並結束碼 1，不執行 codegen' {
@@ -193,9 +237,9 @@ try {
         Assert-True (-not ($run.NpxLog -match 'codegen')) 'npx codegen 不應被執行'
         $true
     }
-    Test-Case 'E05 codegen 產出有效檔：取代 auth-state.json，輸出 login-state: saved 與 Cookie 數；以 npx --no-install 與 --channel chrome 呼叫；不輸出狀態檔內容；不留暫存檔' {
+    Test-Case 'E05 codegen 產出有效檔：取代新位置的 auth-state.json，輸出 login-state: saved 與 Cookie 數；以 npx --no-install 與 --channel chrome 呼叫；不輸出狀態檔內容；不留暫存檔；同目錄寫入 work-root.txt' {
         $root = New-TestDirectory
-        $statePath = Join-Path $root $stateRelative
+        $statePath = Get-LoginStatePath -WorkRoot $root
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $statePath) -Force
         [IO.File]::WriteAllText($statePath, '{"cookies":[{"name":"old","value":"OLD","expires":-1}],"origins":[]}', $utf8)
         $run = Invoke-LoginStateRun -WorkRoot $root -UrlArgument 'http://localhost:5000'
@@ -207,17 +251,91 @@ try {
         Assert-True ($saved.Contains($secretCookieValue) -and -not $saved.Contains('OLD')) '應取代為新的狀態檔'
         $codegenLine = @($run.NpxLog | Where-Object { $_ -match 'codegen' })[0]
         Assert-True ($codegenLine -match '^--no-install playwright codegen --channel chrome --save-storage=\S+auth-state\.\d+\.tmp\.json http://localhost:5000$') $codegenLine
+        Assert-True ($codegenLine.Contains((Split-Path -Parent $statePath))) '暫存檔應與狀態檔同目錄'
         Assert-Equal 0 @(Get-ChildItem -LiteralPath (Split-Path -Parent $statePath) -Filter '*.tmp.json').Count
+        $marker = Join-Path (Split-Path -Parent $statePath) 'work-root.txt'
+        Assert-True (Test-Path -LiteralPath $marker -PathType Leaf) 'work-root.txt 不存在'
+        Assert-Equal ($root + [Environment]::NewLine) ([IO.File]::ReadAllText($marker))
+        Assert-True (-not ([IO.File]::ReadAllText($marker)).Contains($secretCookieValue)) 'work-root.txt 不得含憑證'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $root '.local'))) 'work-root 內不應建立 .local'
+        $true
+    }
+    Test-Case 'E05b 存檔成功且舊位置有檔：刪除舊位置的狀態檔並輸出說明；舊位置沒有檔時不輸出說明' {
+        $root = New-TestDirectory
+        $legacy = Join-Path $root $legacyRelative
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $legacy) -Force
+        [IO.File]::WriteAllText($legacy, '{"cookies":[{"name":"old","value":"LEGACY","expires":-1}],"origins":[]}', $utf8)
+        $run = Invoke-LoginStateRun -WorkRoot $root -UrlArgument 'http://localhost:5000'
+        Assert-Equal 0 $run.ExitCode $run.Text
+        Assert-True (-not (Test-Path -LiteralPath $legacy)) '舊位置的狀態檔應被刪除'
+        Assert-True ($run.Text.Contains('已移除舊位置的狀態檔：' + $legacy)) $run.Text
+        Assert-True (-not $run.Text.Contains('LEGACY')) '輸出含有舊檔內容'
+        $clean = Invoke-LoginStateRun -WorkRoot (New-TestDirectory) -UrlArgument 'http://localhost:5000'
+        Assert-Equal 0 $clean.ExitCode $clean.Text
+        Assert-True (-not $clean.Text.Contains('已移除舊位置')) $clean.Text
+        $true
+    }
+    Test-Case 'E05c 舊位置的狀態檔刪除失敗（檔案被鎖定）：輸出警告，結束碼仍為 0，新位置的狀態檔已存下' {
+        $root = New-TestDirectory
+        $legacy = Join-Path $root $legacyRelative
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $legacy) -Force
+        [IO.File]::WriteAllText($legacy, '{"cookies":[{"name":"old","value":"LEGACY","expires":-1}],"origins":[]}', $utf8)
+        $lock = [IO.File]::Open($legacy, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        try { $run = Invoke-LoginStateRun -WorkRoot $root -UrlArgument 'http://localhost:5000' }
+        finally { $lock.Dispose() }
+        Assert-Equal 0 $run.ExitCode $run.Text
+        Assert-True ($run.Text.Contains('警告：無法移除舊位置的狀態檔')) $run.Text
+        Assert-True (Test-Path -LiteralPath $legacy) '被鎖定的舊檔應仍在'
+        Assert-True (Test-Path -LiteralPath (Get-LoginStatePath -WorkRoot $root) -PathType Leaf) '新位置的狀態檔應已存下'
+        $true
+    }
+    Test-Case 'E05e work-root.txt 寫入失敗（同名目錄占位）：只輸出警告，仍輸出 saved、移除舊位置的檔案，結束碼 0' {
+        $root = New-TestDirectory
+        $statePath = Get-LoginStatePath -WorkRoot $root
+        $null = New-Item -ItemType Directory -Path (Join-Path (Split-Path -Parent $statePath) 'work-root.txt') -Force
+        $legacy = Join-Path $root $legacyRelative
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $legacy) -Force
+        [IO.File]::WriteAllText($legacy, '{}', $utf8)
+        $run = Invoke-LoginStateRun -WorkRoot $root -UrlArgument 'http://localhost:5000'
+        Assert-Equal 0 $run.ExitCode $run.Text
+        Assert-True ($run.Text.Contains('警告：無法寫入 work-root.txt')) $run.Text
+        Assert-True ($run.Text.Contains('login-state: saved ' + $statePath)) $run.Text
+        Assert-True (Test-Path -LiteralPath $statePath -PathType Leaf) '狀態檔應已存下'
+        Assert-True (-not (Test-Path -LiteralPath $legacy)) '舊位置的檔案應被移除'
+        $true
+    }
+    Test-Case 'E05d 不同 work-root 的狀態檔分開存放（key 不同），且同一 work-root 以不同大小寫與尾端分隔符重跑時取代同一份' {
+        $saved = $env:AI_AGENTS_STATE_ROOT
+        $env:AI_AGENTS_STATE_ROOT = Join-Path $tempBase 'state-e05d'
+        try {
+            $rootA = New-TestDirectory
+            $rootB = New-TestDirectory
+            $null = Invoke-LoginStateRun -WorkRoot $rootA -UrlArgument 'http://localhost:5000'
+            $null = Invoke-LoginStateRun -WorkRoot $rootB -UrlArgument 'http://localhost:5000'
+            $pathA = Get-LoginStatePath -WorkRoot $rootA
+            $pathB = Get-LoginStatePath -WorkRoot $rootB
+            Assert-True ($pathA -cne $pathB) '不同 work-root 應有不同位置'
+            Assert-True ((Test-Path -LiteralPath $pathA) -and (Test-Path -LiteralPath $pathB)) '兩份狀態檔都應存在'
+            $again = Invoke-LoginStateRun -WorkRoot ($rootA.ToUpperInvariant() + '\') -UrlArgument 'http://localhost:5000'
+            Assert-Equal 0 $again.ExitCode $again.Text
+            Assert-Equal (Split-Path -Parent $pathA) (Split-Path -Parent (Get-LoginStatePath -WorkRoot ($rootA.ToUpperInvariant() + '\')))
+            Assert-Equal 2 @(Get-ChildItem -LiteralPath $env:AI_AGENTS_STATE_ROOT -Recurse -File -Filter 'auth-state.json').Count '狀態根目錄下的 auth-state.json 應只有兩份（rootA、rootB 各一）'
+        }
+        finally { $env:AI_AGENTS_STATE_ROOT = $saved }
         $true
     }
     Test-Case 'E06 codegen 產出無效檔：保留既有 auth-state.json，結束碼 1，刪除暫存檔' {
         $root = New-TestDirectory
-        $statePath = Join-Path $root $stateRelative
+        $statePath = Get-LoginStatePath -WorkRoot $root
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $statePath) -Force
         [IO.File]::WriteAllText($statePath, '{"cookies":[{"name":"old","value":"OLD","expires":-1}],"origins":[]}', $utf8)
+        $legacy = Join-Path $root $legacyRelative
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $legacy) -Force
+        [IO.File]::WriteAllText($legacy, '{}', $utf8)
         $run = Invoke-LoginStateRun -WorkRoot $root -Mode 'invalid' -UrlArgument 'http://localhost:5000'
         Assert-Equal 1 $run.ExitCode $run.Text
         Assert-True ((Get-Content -LiteralPath $statePath -Raw).Contains('OLD')) '應保留既有狀態檔'
+        Assert-True (Test-Path -LiteralPath $legacy) '未存檔時不應刪除舊位置的檔案'
         Assert-Equal 0 @(Get-ChildItem -LiteralPath (Split-Path -Parent $statePath) -Filter '*.tmp.json').Count
         $true
     }
@@ -225,8 +343,9 @@ try {
         $root = New-TestDirectory
         $run = Invoke-LoginStateRun -WorkRoot $root -Mode 'fail' -UrlArgument 'http://localhost:5000'
         Assert-Equal 1 $run.ExitCode $run.Text
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $root $stateRelative))) '不應產生狀態檔'
-        Assert-Equal 0 @(Get-ChildItem -LiteralPath (Join-Path $root '.local\ai-sessions\test-context') -Filter '*.tmp.json').Count
+        $statePath = Get-LoginStatePath -WorkRoot $root
+        Assert-True (-not (Test-Path -LiteralPath $statePath)) '不應產生狀態檔'
+        Assert-Equal 0 @(Get-ChildItem -LiteralPath (Split-Path -Parent $statePath) -Filter '*.tmp.json').Count
         $true
     }
     Test-Case 'E08 沒有 launchSettings.json 且讀到 EOF：輸出「未取得網址」並結束碼 1' {
@@ -286,6 +405,7 @@ catch {
     Write-Output "FAIL test-entry-login-state $($_.Exception.Message)"
 }
 finally {
+    $env:AI_AGENTS_STATE_ROOT = $savedStateRoot
     if (Test-Path -LiteralPath $tempBase) { Remove-Item -LiteralPath $tempBase -Recurse -Force -ErrorAction SilentlyContinue }
 }
 Write-Output "PASSED: $passed"

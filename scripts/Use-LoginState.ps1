@@ -4,7 +4,10 @@
     Claude 取證者使用的登入狀態檔入口：檢查（Status）、暫存到 Playwright MCP 輸出目錄（Stage）與清除暫存（Clear）。
 
 .DESCRIPTION
-    狀態檔是 wing-ai login-state 產生的 <work-root>\.local\ai-sessions\test-context\auth-state.json，內容等同登入憑證。
+    狀態檔是 wing-ai login-state 產生的 <狀態根目錄>\login-state\<key>\auth-state.json（預設狀態根目錄為 ~\.wing-ai，位置與 key 見 scripts\lib\login-state.ps1），內容等同登入憑證。
+    本腳本只讀寫這個新位置。舊位置（<work-root>\.local\ai-sessions\test-context 目錄下的 auth-state.json）不作為狀態檔，也不搬移、不輸出內容；
+    只要舊位置有檔，Status 不論新位置狀態為何都輸出 legacy_state=present 與 remedy=wing-ai login-state（提示重新執行該命令或手動刪除舊檔）；
+    Stage 只在新位置為 missing 時帶這兩行，仍以 status=missing 回報。
     本腳本以 key=value 逐行輸出結果，不輸出狀態檔的內容。~\.claude.json 只讀。
     結束碼：0 成功（Status 為 valid、Stage 為 staged、Clear 為 cleared 或 absent）、1 狀態不可用、2 參數錯誤。
 
@@ -68,10 +71,11 @@ if (-not [string]::IsNullOrWhiteSpace($NowUtc)) {
 if ([string]::IsNullOrWhiteSpace($ClaudeConfigPath)) { $ClaudeConfigPath = Join-Path $env:USERPROFILE '.claude.json' }
 
 $statePath = Get-LoginStatePath -WorkRoot ([System.IO.Path]::GetFullPath($WorkRoot))
+$legacyPath = Get-LoginStateLegacyPath -WorkRoot ([System.IO.Path]::GetFullPath($WorkRoot))
 $state = Get-LoginStateStatus -Path $statePath -NowUtc $now
 
 function Write-LoginStateStatusLine {
-    param([Parameter(Mandatory)]$StateInfo)
+    param([Parameter(Mandatory)]$StateInfo, [switch]$AlwaysReportLegacy)
 
     Write-Output ('status=' + $StateInfo.Status)
     Write-Output ('path=' + $StateInfo.Path)
@@ -79,11 +83,15 @@ function Write-LoginStateStatusLine {
     Write-Output ('origin_count=' + $StateInfo.OriginCount)
     Write-Output ('earliest_expiry_utc=' + (Format-LoginStateTime -Value $StateInfo.EarliestExpiryUtc))
     Write-Output ('last_write_time_utc=' + (Format-LoginStateTime -Value $StateInfo.LastWriteTimeUtc))
+    if (($AlwaysReportLegacy -or $StateInfo.Status -ceq 'missing') -and (Test-Path -LiteralPath $legacyPath -PathType Leaf)) {
+        Write-Output 'legacy_state=present'
+        Write-Output 'remedy=wing-ai login-state'
+    }
 }
 
 switch ($Action) {
     'Status' {
-        Write-LoginStateStatusLine -StateInfo $state
+        Write-LoginStateStatusLine -StateInfo $state -AlwaysReportLegacy
         if ($state.Status -ceq 'valid') { exit 0 }
         exit 1
     }

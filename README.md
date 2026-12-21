@@ -283,7 +283,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 | `install` | 新電腦安裝的最後一步，提權執行 Setup 並把 `wing-ai` 加入使用者 PATH |
 | `update` | `git pull --rebase`，需要時提權重跑 Setup |
 | `mcp` | 以問答登記 MCP 伺服器，可加 `-Replace` 改用預期內容重新登記 |
-| `login-state` | 在受測程式以測試帳號登入並存下登入狀態檔（`.local/ai-sessions/test-context/auth-state.json`），供 Claude 取證者載入。網址優先取自專案的 `launchSettings.json`，可用 `-Url` 指定，`-WorkRoot` 指定專案根目錄。前置為 Node.js 20 以上、Playwright 與 Google Chrome，缺少時只列出安裝命令 |
+| `login-state` | 在受測程式以測試帳號登入並存下登入狀態檔（`%USERPROFILE%\.wing-ai\login-state\<key>\auth-state.json`，`<key>` 由專案根目錄路徑產生，不放在專案內），供 Claude 取證者載入。網址優先取自專案的 `launchSettings.json`，可用 `-Url` 指定，`-WorkRoot` 指定專案根目錄。前置為 Node.js 20 以上、Playwright 與 Google Chrome，缺少時只列出安裝命令 |
 | `Register-McpServer`、`New-CodexDispatchAccount`、`Clear-CodexAccountHealth`、`Clear-AgyHealth`、`Get-LineCost`、`Get-ClaudeSessionUsage`、`Invoke-WorkOverviewCleanup`、`Get-MemoryInventory` | 原樣轉送到 `scripts/` 下同名腳本，參數與直接執行相同 |
 
 **安裝與設定**

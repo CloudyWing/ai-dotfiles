@@ -19,7 +19,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 - **跨 Session 脈絡紀錄**：耐久的環境前置作業與已知陷阱存入專案根目錄 `AGENTS.local.md` 的「環境前置作業與已知陷阱」節（分工見 `instructions.md` §1.4「專案本機資料的分工」）；覆寫備份存入 `<work-root>/.local/ai-sessions/history/<lineSlug>/`；改寫前的還原點依 `instructions.md` §1.4「腳本改寫安全」，Git 工作樹內為檢查點 ref，工作樹外為 `<work-root>/.local/ai-sessions/backups/`。
 - **專案規範**：換機器仍適用的 `AGENTS.md`、`CLAUDE.md`、`GLOSSARY.md` 與 `docs/adr/` 存放於專案原本的規範位置，不歸入 `.local/`。`docs/adr/` 是否進版控依專案 `.gitignore`，判定見 `adr` skill「建立規則」。
 - **過程性可棄**：一次性腳本、終端輸出、日誌與暫存下載存入 `<work-root>/.local/ai-sessions/scratch/`。
-- **需保留非交付**：整合任務素材、截圖、樣式基準、Demo 畫面、測試環境資料檔與登入狀態檔分別存入 `<work-root>/.local/ai-sessions/inputs/`、`screenshots/`、`style-baselines/`、`ui-demo/`、`test-context/test-context.md` 與 `test-context/auth-state.json`。測試取證的截圖在派遣的輸出目錄內產生，收下後把需要保留的複製到 `screenshots/`。測試環境資料檔與登入狀態檔的建立與使用見「測試環境資料檔」。
+- **需保留非交付**：整合任務素材、截圖、樣式基準、Demo 畫面、測試環境資料檔分別存入 `<work-root>/.local/ai-sessions/inputs/`、`screenshots/`、`style-baselines/`、`ui-demo/` 與 `test-context/test-context.md`；登入狀態檔不放在 work-root 內。測試取證的截圖在派遣的輸出目錄內產生，收下後把需要保留的複製到 `screenshots/`。測試環境資料檔與登入狀態檔的建立與使用見「測試環境資料檔」。
 - **交付產物**：使用者預期交付的資料檔、程式碼與文件存放於專案原本的位置，不放入 `.local/ai-sessions/`。
 
 ## work-root 判定細則
@@ -44,16 +44,16 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 
 - 內容：受測程式的啟動方式與網址、測試帳號與密碼（含各帳號的角色與用途）、測試資料的重置方式、不可操作的資料範圍。骨架以 `templates/test-context.md.template` 為準。
 - 保留：屬保留性質，不在任務結束的自動清理範圍，位於 `.local/`，不進版控。
-- 外送：檔案內容會隨執行端讀取送到模型服務端，只放專為測試建立的帳號，不放正式環境或個人帳號。檔名不落在機密檔樣式內，專案自己的 `.env`、`*.pem`、`*.key`、`secrets.*` 仍不得列入派遣檔，也不得要求執行端讀取（Codex 由命令沙盒阻擋；agy 是否拒讀未實測）。
+- 外送：檔案內容會隨執行端讀取送到模型服務端，只放專為測試建立的帳號，不放正式環境或個人帳號。檔名不落在機密檔樣式內，專案自己的 `.env`、`*.pem`、`*.key`、`secrets.*` 仍不得列入派遣檔，也不得要求執行端讀取（Codex 由命令沙盒阻擋。agy 的 `read_file` 拒絕規則只有 `read_file(*)` 生效，無法依檔名樣式拒讀；實測 `*.key` 讀得到，`.env` 在 headless 模式因需詢問而被自動拒絕）。
 - 建立：Agent 不自行建立帳號，也不把其他來源的帳密抄進來。需要登入而此檔不存在時，依範本在固定位置建立，把能從專案讀到的欄位（啟動命令、網址與連接埠、seed 資料中已有的測試帳號名稱）先填好，密碼欄留空，在對話以可點擊的檔案連結列出該檔與待填欄位後停止，等使用者直接編輯填入密碼並回覆已填妥，Agent 讀檔確認待填欄位都有值再繼續。密碼不經由對話提供。
 - 派工：`test` 派遣由外部執行者承接時，把此檔的絕對路徑填入派遣檔 `test_context_file`，外部執行者只在 `executor-selection` skill「登入測試邊界」內輸入其中的帳密，見 `dispatch-common` skill `references/run.md`「測試取證（test）」。由 Claude 執行者承接的取證者不使用帳密，改載入下列登入狀態檔。
 
-登入狀態檔 `<work-root>/.local/ai-sessions/test-context/auth-state.json` 與測試環境資料檔同目錄，供 Claude 取證者載入。
+登入狀態檔 `%USERPROFILE%\.wing-ai\login-state\<key>\auth-state.json` 供 Claude 取證者載入。`<key>` 由 work-root 的完整路徑雜湊產生，同目錄的 `work-root.txt` 記錄對應的 work-root。`wing-ai login-state` 存檔前確認狀態目錄不在 work-root 內、也不在 Git 工作樹內，不符時不存檔並停止；找不到 git 或 git 回傳錯誤時略過 Git 工作樹的判定。檔案因此不在外部執行者的可讀範圍（agy 的 cwd 與 `--add-dir`、Codex 沙盒的可讀根目錄）內，前提是 agy 的全域 `permissions.allow` 沒有放行 `read_file(*)` 或涵蓋使用者目錄的規則；agy 無法依檔名樣式拒讀，只能以位置隔離。
 
 - 產生：使用者在 work-root 執行 `wing-ai login-state`，以測試帳號在開啟的瀏覽器登入。Agent 不自行產生，也不輸入帳密。
-- 保留：屬保留性質，不在任務結束的自動清理範圍，位於 `.local/`，不進版控。新的狀態檔取代舊檔，不留備份，因為狀態檔等同登入憑證，不增加副本。
-- 外送：內容等同登入憑證，不以 Read 或任何命令輸出，不送入對話、派遣檔與報告。Claude 取證者經 `scripts/Use-LoginState.ps1` 暫存到 Playwright MCP 輸出目錄的 `login-state/` 後以 `browser_set_storage_state` 載入，結束時清除暫存。外部執行者不載入此檔，`test_context_file` 只開放 `test-context.md` 單檔，不開放此目錄；Codex 入口的拒讀樣式含此檔名，agy 入口不依樣式拒讀，派遣的 `execution_root` 含此檔時仍讀得到。
-- 檢查：`pwsh -NoProfile -File scripts/Use-LoginState.ps1 -Action Status -WorkRoot <work-root>` 輸出狀態（`valid`、`expired`、`invalid`、`missing`）與到期時間，不輸出內容。
+- 保留：屬保留性質，不在任務結束的自動清理範圍，位於使用者目錄，存檔前確認不在 work-root 與 Git 工作樹內。舊版產生於 `<work-root>/.local/ai-sessions/test-context/auth-state.json`，`wing-ai login-state` 對同一個 work-root 存檔成功後移除舊位置的檔，刪除失敗時只警告；`Use-LoginState.ps1` 不讀舊位置。新的狀態檔取代舊檔，不留備份，因為狀態檔等同登入憑證，不增加副本。
+- 外送：內容等同登入憑證，不以 Read 或任何命令輸出，不送入對話、派遣檔與報告。Claude 取證者經 `scripts/Use-LoginState.ps1` 暫存到 Playwright MCP 輸出目錄的 `login-state/` 後以 `browser_set_storage_state` 載入，結束時清除暫存。外部執行者不載入此檔。派工入口的機密樣式仍含 `auth-state.json`，作為舊位置留下的檔的防線（只對 Codex 與派遣檔檢查有效）。
+- 檢查：`pwsh -NoProfile -File scripts/Use-LoginState.ps1 -Action Status -WorkRoot <work-root>` 輸出狀態（`valid`、`expired`、`invalid`、`missing`）與到期時間，不輸出內容；舊位置仍有檔時另輸出 `legacy_state=present` 與 `remedy=wing-ai login-state`，只有舊位置有檔時狀態為 `missing`。
 
 ## 線登記與 LineContext
 

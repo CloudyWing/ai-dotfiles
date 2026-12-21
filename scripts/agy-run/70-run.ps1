@@ -128,7 +128,7 @@ function Invoke-AgyAttempt {
     if ($Order.task_setting.read_instructions) {
         foreach ($rule in @(Get-AgyMainWorktreeReadRule -ExecutionRoot ([string]$Order.execution_root))) { $readAllowRules.Add([string]$rule); $allowRules.Add([string]$rule) }
     }
-    # 測試環境資料檔只以單檔 read_file(<絕對路徑>) allow 規則放行，不把所在目錄加入 --add-dir（同目錄可能有登入狀態檔，如 auth-state.json）。
+    # 測試環境資料檔只以單檔 read_file(<絕對路徑>) allow 規則放行，不把所在目錄加入 --add-dir，使同目錄的其他檔案（含舊版留下的登入狀態檔）不因此可讀。
     if (-not [string]::IsNullOrWhiteSpace([string]$Order.test_context_file) -and [IO.File]::Exists([string]$Order.test_context_file)) {
         $contextRule = 'read_file(' + [string]$Order.test_context_file + ')'
         $readAllowRules.Add($contextRule)

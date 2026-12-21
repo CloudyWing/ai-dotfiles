@@ -1,21 +1,86 @@
 ﻿#Requires -Version 7.0
-# 登入狀態檔（auth-state.json）的共用函式：work-root 判定、launchSettings.json 網址解析、狀態檔判定、Playwright MCP 輸出目錄讀取、版控排除檢查。
+# 登入狀態檔（auth-state.json）的共用函式：work-root 判定、launchSettings.json 網址解析、狀態檔位置與判定、Playwright MCP 輸出目錄讀取。
+# 狀態檔放在 repo 與 work-root 之外的狀態根目錄（預設 ~\.wing-ai，環境變數 AI_AGENTS_STATE_ROOT 可覆寫為其他絕對路徑，測試也以它指向暫存目錄），
+# 位置為 <狀態根目錄>\login-state\<key>\auth-state.json，使外部執行者（agy 的工作目錄與 --add-dir、Codex 沙盒可讀根目錄）讀不到它；
+# <key> 由 work-root 正規化後雜湊而得。舊位置見 Get-LoginStateLegacyPath，只供偵測與清除，不再讀作狀態檔。
 # 只定義函式，不寫檔、不呼叫網路。只被 scripts\Use-LoginState.ps1 與 scripts\entry\60-login-state.ps1 載入，
 # 不被選派入口（Select-DispatchExecutor.ps1）與 .githooks\Show-SetupReminder.ps1 載入。
 # 本檔的函式不輸出狀態檔的內容，只回傳筆數、到期時間與狀態名稱。
 Set-StrictMode -Version Latest
 
-$script:LoginStateRelativePath = '.local\ai-sessions\test-context\auth-state.json'
 $script:LoginStateStackMarker = @('*.sln', '*.slnx', '*.csproj', 'package.json', 'pyproject.toml', 'requirements.txt', 'pom.xml', 'build.gradle', 'settings.gradle', 'go.mod')
 $script:LoginStateSkipDirectory = @('bin', 'obj', 'node_modules', '.local', '.git')
+
+function Get-LoginStateRoot {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    # 狀態根目錄：環境變數 AI_AGENTS_STATE_ROOT 優先，否則為使用者目錄下的 .wing-ai。
+    # 覆寫值須為絕對路徑；相對路徑會依各行程的目前目錄解析出不同位置，因此拒絕。
+    $override = $env:AI_AGENTS_STATE_ROOT
+    if (-not [string]::IsNullOrWhiteSpace($override)) {
+        $override = $override.Trim()
+        if (-not [System.IO.Path]::IsPathFullyQualified($override)) { throw ('環境變數 AI_AGENTS_STATE_ROOT 必須是絕對路徑：' + $override) }
+        return [System.IO.Path]::GetFullPath($override)
+    }
+    return (Join-Path ([System.Environment]::GetFolderPath('UserProfile')) '.wing-ai')
+}
+
+function Get-LoginStateKey {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$WorkRoot)
+
+    # work-root 正規化（GetFullPath、去尾端分隔符、轉小寫）後以 UTF-8 計 SHA-256，取前 16 個十六進位小寫字元。
+    $normalized = [System.IO.Path]::GetFullPath($WorkRoot).TrimEnd([char[]]@('\', '/')).ToLowerInvariant()
+    $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($normalized))
+    return ([System.Convert]::ToHexString($hash).ToLowerInvariant().Substring(0, 16))
+}
 
 function Get-LoginStatePath {
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][string]$WorkRoot)
 
-    # 狀態檔固定位置：<work-root>\.local\ai-sessions\test-context\auth-state.json
-    return (Join-Path $WorkRoot $script:LoginStateRelativePath)
+    # 狀態檔位置：<狀態根目錄>\login-state\<key>\auth-state.json
+    return (Join-Path (Join-Path (Join-Path (Get-LoginStateRoot) 'login-state') (Get-LoginStateKey -WorkRoot $WorkRoot)) 'auth-state.json')
+}
+
+function Test-LoginStateLocationSafe {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$WorkRoot)
+
+    # 檢查狀態檔目錄：(a) 不在 work-root 之內（正規化完整路徑、大小寫不敏感、以路徑分隔符為界）；
+    # (b) 不在 Git 工作樹內（從狀態檔目錄往上第一個已存在的祖先目錄執行 git rev-parse --is-inside-work-tree；找不到 git 時略過）。
+    # 回傳 Safe（布林）與 Reason（不符時的說明，符合時為空字串）。不寫檔。
+    $stateDirectory = [System.IO.Path]::GetFullPath((Split-Path -Parent (Get-LoginStatePath -WorkRoot $WorkRoot))).TrimEnd([char[]]@('\', '/'))
+    $rootFull = [System.IO.Path]::GetFullPath($WorkRoot).TrimEnd([char[]]@('\', '/'))
+    if ($stateDirectory.Equals($rootFull, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $stateDirectory.StartsWith($rootFull + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return [pscustomobject]@{ Safe = $false; Reason = ('狀態檔目錄 ' + $stateDirectory + ' 位於 work-root 之內') }
+    }
+    $git = Get-Command -Name 'git' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $git) {
+        $ancestor = $stateDirectory
+        while (-not [string]::IsNullOrEmpty($ancestor) -and -not (Test-Path -LiteralPath $ancestor -PathType Container)) { $ancestor = [System.IO.Path]::GetDirectoryName($ancestor) }
+        if (-not [string]::IsNullOrEmpty($ancestor)) {
+            $inside = (& $git.Source -C $ancestor rev-parse --is-inside-work-tree 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0 -and $inside -ceq 'true') {
+                return [pscustomobject]@{ Safe = $false; Reason = ('狀態檔目錄 ' + $stateDirectory + ' 位於 Git 工作樹內') }
+            }
+        }
+    }
+    return [pscustomobject]@{ Safe = $true; Reason = '' }
+}
+
+function Get-LoginStateLegacyPath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$WorkRoot)
+
+    # 舊位置：<work-root>\.local\ai-sessions\test-context\auth-state.json。只供偵測與清除，不作為狀態檔讀取。
+    return (Join-Path $WorkRoot '.local\ai-sessions\test-context\auth-state.json')
 }
 
 function Resolve-LoginStateWorkRoot {
@@ -170,19 +235,4 @@ function Get-PlaywrightMcpOutputDir {
     $value = [string]$entry['env']['PLAYWRIGHT_MCP_OUTPUT_DIR']
     if ([string]::IsNullOrWhiteSpace($value) -or -not [System.IO.Path]::IsPathFullyQualified($value)) { return $null }
     return $value
-}
-
-function Test-LoginStateIgnored {
-    [CmdletBinding()]
-    [OutputType([bool])]
-    param([Parameter(Mandatory)][string]$WorkRoot)
-
-    # work-root 不在 Git 工作樹內時回傳 $true（沒有版控可進）；在工作樹內時，狀態檔路徑須被 Git 忽略（check-ignore 結束碼 0）。
-    $git = Get-Command -Name 'git' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -eq $git) { return $true }
-    if (-not (Test-Path -LiteralPath $WorkRoot -PathType Container)) { return $true }
-    $inside = (& $git.Source -C $WorkRoot rev-parse --is-inside-work-tree 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $inside -cne 'true') { return $true }
-    & $git.Source -C $WorkRoot check-ignore -q '.local/ai-sessions/test-context/auth-state.json' 2>$null
-    return ($LASTEXITCODE -eq 0)
 }

@@ -1,6 +1,8 @@
 ﻿#Requires -Version 7.0
 # wing-ai login-state：以 Playwright codegen 開啟受測程式，讓使用者以測試帳號登入後存下登入狀態檔
-# <work-root>\.local\ai-sessions\test-context\auth-state.json。狀態檔等同登入憑證，任何步驟都不輸出它的內容。
+# <狀態根目錄>\login-state\<key>\auth-state.json（位置與 key 見 scripts\lib\login-state.ps1），同目錄另寫 work-root.txt 供人辨識。
+# 存檔前檢查狀態檔目錄不在 work-root 與 Git 工作樹之內，不符時停止（結束碼 1），不存檔也不刪舊檔。
+# 狀態檔等同登入憑證，任何步驟都不輸出它的內容。存檔成功後會刪除舊位置（<work-root>\.local\ai-sessions\test-context 目錄下）的狀態檔。
 # 缺少 Node.js、Playwright 或 Google Chrome 時只列出安裝命令，不執行安裝；codegen 一律以 npx --no-install 啟動，缺少套件時失敗而不下載。
 # -RepoRoot 與 -ReachabilityCheck 是測試接縫（腳本所在的 repo 根目錄、網址可達檢查的 scriptblock），正式呼叫不帶。
 # 結束碼以最後一個管線輸出（[int]）回傳：0 表示已存下狀態檔，1 表示停止或失敗。
@@ -91,9 +93,10 @@ function Invoke-EntryLoginState {
     $root = Resolve-LoginStateWorkRoot -WorkRoot $WorkRoot
     Write-Host ('work-root: ' + $root)
 
-    # 2. 版控排除：狀態檔路徑須被 Git 忽略
-    if (-not (Test-LoginStateIgnored -WorkRoot $root)) {
-        Write-Host '.local 未被 Git 忽略，停止以免狀態檔進版控'
+    # 2. 狀態檔位置：不得在 work-root 或 Git 工作樹之內，否則外部執行者讀得到或會進版控；不符時不存檔、不刪舊檔
+    $location = Test-LoginStateLocationSafe -WorkRoot $root
+    if (-not $location.Safe) {
+        Write-Host ('停止：' + $location.Reason + '，狀態檔不可放在這裡；請把使用者層級的環境變數 AI_AGENTS_STATE_ROOT 設為 work-root 與 Git 工作樹以外的絕對路徑，重新開啟終端機與 Claude 後重試')
         return 1
     }
 
@@ -124,7 +127,7 @@ function Invoke-EntryLoginState {
         return 1
     }
 
-    # 6. 產生：先寫暫存檔，驗證通過才取代 auth-state.json
+    # 6. 產生：先寫暫存檔（與狀態檔同目錄，位於 repo 與 work-root 之外），驗證通過才取代 auth-state.json
     $statePath = Get-LoginStatePath -WorkRoot $root
     $stateDirectory = Split-Path -Parent $statePath
     $null = New-Item -ItemType Directory -Path $stateDirectory -Force
@@ -146,9 +149,21 @@ function Invoke-EntryLoginState {
         $status = Get-LoginStateStatus -Path $temporaryPath
         if ($codegenExit -eq 0 -and $status.Status -ceq 'valid') {
             Move-Item -LiteralPath $temporaryPath -Destination $statePath -Force
+            # work-root.txt 只供人辨識，寫入失敗只警告，不影響後續步驟與結束碼
+            try { [System.IO.File]::WriteAllText((Join-Path $stateDirectory 'work-root.txt'), $root + [System.Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false))) }
+            catch { Write-Host ('警告：無法寫入 work-root.txt：' + $_.Exception.Message) }
             $expiry = if ($null -eq $status.EarliestExpiryUtc) { '無到期值' } else { $status.EarliestExpiryUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture) }
             Write-Host ('login-state: saved ' + $statePath)
             Write-Host ('Cookie 數：' + $status.CookieCount + '，最早到期：' + $expiry)
+            # 8. 移除舊位置的狀態檔（在 work-root 之內，外部執行者讀得到）；刪除失敗只警告，不影響結束碼
+            $legacyPath = Get-LoginStateLegacyPath -WorkRoot $root
+            if (Test-Path -LiteralPath $legacyPath -PathType Leaf) {
+                try {
+                    Remove-Item -LiteralPath $legacyPath -Force -ErrorAction Stop
+                    Write-Host ('已移除舊位置的狀態檔：' + $legacyPath)
+                }
+                catch { Write-Host ('警告：無法移除舊位置的狀態檔 ' + $legacyPath + '：' + $_.Exception.Message + '；請手動刪除') }
+            }
             return 0
         }
         if ($codegenExit -ne 0) { Write-Host ('playwright codegen 結束碼為 ' + $codegenExit + '，未更新登入狀態檔') }

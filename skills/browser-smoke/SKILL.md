@@ -105,7 +105,7 @@ policy.allow_implicit_invocation: true
 **Claude 執行者承接**：
 
 - 載入前先符合 `executor-selection` skill「登入測試邊界」。
-- 取證者只載入登入狀態檔 `<work-root>/.local/ai-sessions/test-context/auth-state.json`，全程不輸入帳密，派遣檔不填 `test_context_file`。載入方式見 `executor-selection` skill「瀏覽器與桌面操作」的登入狀態路徑。
+- 取證者只載入登入狀態檔（位置見 `session-artifacts` skill「測試環境資料檔」），全程不輸入帳密，派遣檔不填 `test_context_file`。載入方式見 `executor-selection` skill「瀏覽器與桌面操作」的登入狀態路徑。
 - 登入狀態檔由使用者以測試帳號登入後產生，產生命令為 `wing-ai login-state`。檔案內容等同登入憑證，不讀取，也不輸出到對話與報告。
 - 狀態檔不存在或過期（`Use-LoginState.ps1 -Action Status` 的 `status` 不是 `valid`），或載入後仍被導向登入頁時，取證者回報 `blocked: login-state`。Claude 以 Terminal 面板的終端工具在使用者的 Terminal 面板發動 `wing-ai login-state`，工作目錄為 work-root，並請使用者登入後關閉瀏覽器視窗。`Use-LoginState.ps1 -Action Status` 回報 `valid` 後接續驗證。等待期間只暫停相依的驗證，與該登入無關的驗證照常進行。
 

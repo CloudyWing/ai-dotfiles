@@ -4,8 +4,9 @@ param()
 
 # scripts/lib/login-state.ps1 與 scripts/Use-LoginState.ps1 的測試：
 # 狀態檔判定（missing、invalid、expired、valid）、Stage 與 Clear（暫存、清掉 24 小時前的舊檔、讀不到輸出目錄）、
-# launchSettings.json 網址解析（單一、多個、非本機位址、解析失敗）、work-root 判定、版控排除檢查，以及輸出不含狀態檔內容。
-# 所有檔案都在暫存目錄內；Claude Code 使用者層登記檔以 -ClaudeConfigPath 指向暫存的假檔案，不讀寫真實的 ~\.claude.json。
+# launchSettings.json 網址解析（單一、多個、非本機位址、解析失敗）、work-root 判定、狀態檔位置與 key、舊位置的偵測提示，以及輸出不含狀態檔內容。
+# 所有檔案都在暫存目錄內；狀態根目錄以環境變數 AI_AGENTS_STATE_ROOT 指向暫存目錄（結束時還原），不讀寫真實的使用者目錄；
+# Claude Code 使用者層登記檔以 -ClaudeConfigPath 指向暫存的假檔案，不讀寫真實的 ~\.claude.json。
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,8 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $secretCookieValue = 'SECRET-COOKIE-VALUE-12345'
 $failed = 0
 $passed = 0
+$savedStateRoot = $env:AI_AGENTS_STATE_ROOT
+$env:AI_AGENTS_STATE_ROOT = Join-Path $tempBase 'state-root'
 
 . (Join-Path $repoRoot 'scripts\lib\login-state.ps1')
 
@@ -55,8 +58,18 @@ function New-TestDirectory {
 }
 
 function Write-StateFile {
+    # 寫入新位置（Get-LoginStatePath，位於 AI_AGENTS_STATE_ROOT 指向的暫存目錄）。
     param([string]$WorkRoot, [string]$Json)
-    $path = Join-Path $WorkRoot '.local\ai-sessions\test-context\auth-state.json'
+    $path = Get-LoginStatePath -WorkRoot $WorkRoot
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
+    [IO.File]::WriteAllText($path, $Json, $utf8)
+    return $path
+}
+
+function Write-LegacyStateFile {
+    # 寫入舊位置（<work-root>\.local\ai-sessions\test-context\auth-state.json）。
+    param([string]$WorkRoot, [string]$Json)
+    $path = Get-LoginStateLegacyPath -WorkRoot $WorkRoot
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
     [IO.File]::WriteAllText($path, $Json, $utf8)
     return $path
@@ -105,6 +118,7 @@ try {
         Assert-Equal 'missing' $run.Value['status']
         Assert-Equal 'none' $run.Value['last_write_time_utc']
         Assert-Equal 'none' $run.Value['earliest_expiry_utc']
+        Assert-True (-not $run.Value.ContainsKey('legacy_state')) '舊位置沒有檔時不應輸出 legacy_state'
         $true
     }
     Test-Case 'S02 Status：0 位元組為 invalid' {
@@ -297,27 +311,121 @@ try {
         Assert-Equal $explicit (Resolve-LoginStateWorkRoot -WorkRoot $explicit -StartPath (Join-Path $project 'Pages'))
         $true
     }
-    Test-Case 'G01 Test-LoginStateIgnored：非 Git 工作樹為 true；工作樹內 .local 未被忽略為 false，被忽略為 true' {
-        $plain = New-TestDirectory
-        $repo = New-TestDirectory
-        & git -C $repo init --quiet
-        Assert-Equal 0 $LASTEXITCODE
-        $emptyConfig = Join-Path $tempBase 'empty-gitconfig'
-        [IO.File]::WriteAllText($emptyConfig, '', $utf8)
-        $saved = @($env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_NOSYSTEM, $env:XDG_CONFIG_HOME)
+    Test-Case 'P01 Get-LoginStatePath：形態為 <狀態根目錄>\login-state\<16 位小寫十六進位 key>\auth-state.json，不在 work-root 之內；key 為正規化路徑 UTF-8 的 SHA-256 前 16 字元' {
+        $root = New-TestDirectory
+        $path = Get-LoginStatePath -WorkRoot $root
+        $key = Split-Path -Leaf (Split-Path -Parent $path)
+        Assert-Equal (Join-Path (Join-Path (Join-Path $env:AI_AGENTS_STATE_ROOT 'login-state') $key) 'auth-state.json') $path
+        Assert-True ($key -cmatch '^[0-9a-f]{16}$') ('key 形態不符：' + $key)
+        Assert-True (-not $path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) '新位置不得在 work-root 之內'
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $expected = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))) -replace '-', '').ToLowerInvariant().Substring(0, 16)
+        $sha.Dispose()
+        Assert-Equal $expected $key
+        $true
+    }
+    Test-Case 'P02 key 穩定：同一 work-root 的大小寫、尾端分隔符不同時 key 相同；不同 work-root 的 key 不同' {
+        $root = New-TestDirectory
+        $base = Get-LoginStatePath -WorkRoot $root
+        Assert-Equal $base (Get-LoginStatePath -WorkRoot ($root + '\'))
+        Assert-Equal $base (Get-LoginStatePath -WorkRoot ($root + '/'))
+        Assert-Equal $base (Get-LoginStatePath -WorkRoot $root.ToUpperInvariant())
+        Assert-Equal $base (Get-LoginStatePath -WorkRoot (Join-Path $root '.'))
+        $other = New-TestDirectory
+        Assert-True ($base -cne (Get-LoginStatePath -WorkRoot $other)) '不同 work-root 的位置應不同'
+        $true
+    }
+    Test-Case 'P03 狀態根目錄：未設定 AI_AGENTS_STATE_ROOT 時為使用者目錄下的 .wing-ai（只比對路徑，不寫檔）' {
+        $saved = $env:AI_AGENTS_STATE_ROOT
         try {
-            # 使用者的全域 excludes 可能已忽略 .local，測試改用空的全域設定。
-            $env:GIT_CONFIG_GLOBAL = $emptyConfig
-            $env:GIT_CONFIG_NOSYSTEM = '1'
-            $env:XDG_CONFIG_HOME = $tempBase
-            $notIgnored = Test-LoginStateIgnored -WorkRoot $repo
-            [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), ".local/`n", $utf8)
-            $ignored = Test-LoginStateIgnored -WorkRoot $repo
+            $env:AI_AGENTS_STATE_ROOT = $null
+            $expected = Join-Path (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.wing-ai') 'login-state'
+            Assert-True ((Get-LoginStatePath -WorkRoot (Join-Path $tempBase 'x')).StartsWith($expected + '\', [System.StringComparison]::OrdinalIgnoreCase)) '預設狀態根目錄不符'
         }
-        finally { $env:GIT_CONFIG_GLOBAL = $saved[0]; $env:GIT_CONFIG_NOSYSTEM = $saved[1]; $env:XDG_CONFIG_HOME = $saved[2] }
-        Assert-True (Test-LoginStateIgnored -WorkRoot $plain) '非 Git 工作樹應為 true'
-        Assert-True (-not $notIgnored) '.local 未被忽略應為 false'
-        Assert-True $ignored '.local 被忽略應為 true'
+        finally { $env:AI_AGENTS_STATE_ROOT = $saved }
+        $true
+    }
+    Test-Case 'P03b 狀態根目錄：AI_AGENTS_STATE_ROOT 前後空白會去除，相對路徑會被拒絕' {
+        $saved = $env:AI_AGENTS_STATE_ROOT
+        try {
+            $absolute = Join-Path $tempBase 'trim-root'
+            $env:AI_AGENTS_STATE_ROOT = '  ' + $absolute + '  '
+            Assert-Equal $absolute (Get-LoginStateRoot)
+            $env:AI_AGENTS_STATE_ROOT = '..\relative-state'
+            $rejected = $false
+            try { $null = Get-LoginStateRoot } catch { $rejected = $_.Exception.Message.Contains('AI_AGENTS_STATE_ROOT') }
+            Assert-True $rejected '相對路徑未被拒絕'
+        }
+        finally { $env:AI_AGENTS_STATE_ROOT = $saved }
+        $true
+    }
+    Test-Case 'P04 Get-LoginStateLegacyPath 為 <work-root>\.local\ai-sessions\test-context\auth-state.json；Test-LoginStateIgnored 已移除' {
+        $root = New-TestDirectory
+        Assert-Equal (Join-Path $root '.local\ai-sessions\test-context\auth-state.json') (Get-LoginStateLegacyPath -WorkRoot $root)
+        Assert-True ($null -eq (Get-Command -Name 'Test-LoginStateIgnored' -ErrorAction SilentlyContinue)) 'Test-LoginStateIgnored 應已移除'
+        $true
+    }
+    Test-Case 'P05 只有舊位置有檔：Status 與 Stage 為 missing 且結束碼 1，輸出 legacy_state=present 與補救命令，不輸出內容、不搬移、不建立暫存檔' {
+        $root = New-TestDirectory
+        $legacy = Write-LegacyStateFile -WorkRoot $root -Json (New-StateJson)
+        $outputDir = New-TestDirectory
+        $config = Write-ClaudeConfig -OutputDir $outputDir
+        $status = Invoke-Use -Argument @('-Action', 'Status', '-WorkRoot', $root)
+        $stage = Invoke-Use -Argument @('-Action', 'Stage', '-WorkRoot', $root, '-RunKey', 'k1', '-ClaudeConfigPath', $config)
+        foreach ($run in @($status, $stage)) {
+            Assert-Equal 1 $run.ExitCode $run.Text
+            Assert-Equal 'missing' $run.Value['status'] $run.Text
+            Assert-Equal 'present' $run.Value['legacy_state'] $run.Text
+            Assert-Equal 'wing-ai login-state' $run.Value['remedy'] $run.Text
+            Assert-True (-not $run.Text.Contains($secretCookieValue)) '輸出含有 Cookie 的值'
+        }
+        Assert-True (Test-Path -LiteralPath $legacy -PathType Leaf) '舊位置的檔案不應被搬移或刪除'
+        Assert-True (-not (Test-Path -LiteralPath (Get-LoginStatePath -WorkRoot $root))) '不應建立新位置的狀態檔'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $outputDir 'login-state'))) 'Stage 不應建立暫存目錄'
+        $true
+    }
+    Test-Case 'P06 新舊位置都有檔：Status 以新位置為準（valid、結束碼 0），仍輸出 legacy_state=present 與補救命令；Stage 照常暫存且不帶 legacy_state' {
+        $root = New-TestDirectory
+        $null = Write-LegacyStateFile -WorkRoot $root -Json '{}'
+        $null = Write-StateFile -WorkRoot $root -Json (New-StateJson)
+        $run = Invoke-Use -Argument @('-Action', 'Status', '-WorkRoot', $root)
+        Assert-Equal 0 $run.ExitCode $run.Text
+        Assert-Equal 'valid' $run.Value['status'] $run.Text
+        Assert-Equal 'present' $run.Value['legacy_state'] $run.Text
+        Assert-Equal 'wing-ai login-state' $run.Value['remedy'] $run.Text
+        $config = Write-ClaudeConfig -OutputDir (New-TestDirectory)
+        $stage = Invoke-Use -Argument @('-Action', 'Stage', '-WorkRoot', $root, '-RunKey', 'k1', '-ClaudeConfigPath', $config)
+        Assert-Equal 0 $stage.ExitCode $stage.Text
+        Assert-Equal 'staged' $stage.Value['status'] $stage.Text
+        Assert-True (-not $stage.Value.ContainsKey('legacy_state')) 'Stage 成功時不帶 legacy_state'
+        $true
+    }
+    Test-Case 'P07 Test-LoginStateLocationSafe：一般情況通過；狀態根目錄在 work-root 之內（含大小寫不同）時不安全；同字首的兄弟目錄不誤判；狀態根目錄在 Git 工作樹內時不安全' {
+        $saved = $env:AI_AGENTS_STATE_ROOT
+        try {
+            $root = New-TestDirectory
+            $normal = Test-LoginStateLocationSafe -WorkRoot $root
+            Assert-True $normal.Safe ('一般情況應通過：' + $normal.Reason)
+            Assert-Equal '' $normal.Reason
+            $env:AI_AGENTS_STATE_ROOT = Join-Path $root 'state'
+            $inside = Test-LoginStateLocationSafe -WorkRoot $root
+            Assert-True (-not $inside.Safe) '狀態根目錄在 work-root 之內應不安全'
+            Assert-True $inside.Reason.Contains('work-root') $inside.Reason
+            Assert-True (-not (Test-LoginStateLocationSafe -WorkRoot ($root.ToUpperInvariant() + '\')).Safe) '大小寫與尾端分隔符不同仍應不安全'
+            $parent = New-TestDirectory
+            $workA = Join-Path $parent 'a'
+            $env:AI_AGENTS_STATE_ROOT = Join-Path $parent 'ab\state'
+            Assert-True (Test-LoginStateLocationSafe -WorkRoot $workA).Safe 'a 與 ab 不應誤判為包含'
+            $repo = New-TestDirectory
+            & git -C $repo init --quiet
+            Assert-Equal 0 $LASTEXITCODE
+            $env:AI_AGENTS_STATE_ROOT = Join-Path $repo 'nested\state'
+            $inGit = Test-LoginStateLocationSafe -WorkRoot (New-TestDirectory)
+            Assert-True (-not $inGit.Safe) '狀態根目錄在 Git 工作樹內應不安全'
+            Assert-True $inGit.Reason.Contains('Git') $inGit.Reason
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $repo 'nested'))) '檢查不得建立目錄'
+        }
+        finally { $env:AI_AGENTS_STATE_ROOT = $saved }
         $true
     }
     Test-Case 'C01 Get-PlaywrightMcpOutputDir：讀得到時回傳設定值；缺檔、缺 playwright、相對路徑回傳 null' {
@@ -334,6 +442,7 @@ catch {
     Write-Output "FAIL test-use-login-state $($_.Exception.Message)"
 }
 finally {
+    $env:AI_AGENTS_STATE_ROOT = $savedStateRoot
     if (Test-Path -LiteralPath $tempBase) { Remove-Item -LiteralPath $tempBase -Recurse -Force -ErrorAction SilentlyContinue }
 }
 Write-Output "PASSED: $passed"
