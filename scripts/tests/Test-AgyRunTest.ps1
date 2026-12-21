@@ -315,6 +315,32 @@ Test-Case 'MT14 主工作樹讀取規則：連結 worktree 對主工作樹根目
     Assert-Equal 0 @(Get-AgyMainWorktreeReadRule -ExecutionRoot (Join-Path $plain 'missing')).Count
 }
 
+# ---------- 單元：本機網址的 execute_url 放行規則 ----------
+Test-Case 'MT15 本機網址規則：有 port、localhost、https、大小寫、緊貼中文、重複只出一筆，依第一次出現的順序' {
+    $text = "開啟 ``http://127.0.0.1:8771/index.html``，再開 (https://localhost:5001/app?x=1#top)，也看 HTTP://LOCALHOST:3000/page 與 http://127.0.0.1:8771/again。"
+    Assert-Equal @('execute_url(127.0.0.1:8771)', 'execute_url(localhost:5001)', 'execute_url(localhost:3000)') @(Get-AgyLoopbackUrlAllowRule -DispatchText $text)
+    Assert-Equal @('execute_url(localhost:8080)') @(Get-AgyLoopbackUrlAllowRule -DispatchText 'http://LocalHost:8080')
+    Assert-Equal @('execute_url(localhost:8080)') @(Get-AgyLoopbackUrlAllowRule -DispatchText 'http://localhost:8080. 與 http://localhost:8080, 與 http://localhost:8080?q=1')
+    Assert-Equal @('execute_url(127.0.0.1:8771)', 'execute_url(localhost:3000)') @(Get-AgyLoopbackUrlAllowRule -DispatchText '開啟http://127.0.0.1:8771/，再看http://localhost:3000的頁面')
+}
+Test-Case 'MT16 本機網址規則：其他主機、file:、IPv6、帶使用者資訊與主機只是前綴者不產生規則，空輸入回傳空陣列' {
+    foreach ($text in @(
+            'http://127.0.0.1.example.com/', 'http://localhost.example.com:8080/', 'http://127.0.0.2:8771/', 'http://127.0.0.10/', 'http://[::1]:8771/', 'http://user@127.0.0.1:8771/',
+            'http://127.0.0.1@evil.example/', 'http://localhost-x/', 'http://xlocalhost/', 'http://sub.localhost/', 'http://localhost:8771abc/', 'http://localhost:/', 'ftp://127.0.0.1/', 'xhttp://127.0.0.1/',
+            'http://localhost', 'http://127.0.0.1/', 'HTTP://LOCALHOST/page', 'http://127.0.0.1%2eevil.example/', "http://127.0.0.1`n.evil.example/", 'http://localhost：8080/', 'http://127.0.0.1:８７７１/', 'http://127.0.0.1:8771%2e/',
+            'xhttp://127.0.0.1:8771/', '_http://127.0.0.1:8771/', '+http://127.0.0.1:8771/', '.http://127.0.0.1:8771/', '-http://127.0.0.1:8771/', 'ftp://127.0.0.1:8771/', 'http://127.0.0.1.example.com:8771/', 'http://127.0.0.10:8771/', 'http://localhost-x:8771/', 'http://sub.localhost:8771/',
+            'http://127.0.0.1:8771@evil.example/', 'http://localhost:8080:9000/', 'http://localhost:8080-x/', 'http://localhost:8080.example.com/', 'http://localhost:8080_x/',
+            'file:///C:/x.html', 'FILE:///C:/Users/x/index.html', 'https://example.com/', 'localhost:8771', '127.0.0.1:8771')) {
+        $rules = @(Get-AgyLoopbackUrlAllowRule -DispatchText $text)
+        Assert-Equal 0 $rules.Count ('不應產生規則：' + $text + ' -> ' + ($rules -join ','))
+    }
+    Assert-Equal 0 @(Get-AgyLoopbackUrlAllowRule -DispatchText '').Count
+    Assert-Equal 0 @(Get-AgyLoopbackUrlAllowRule -DispatchText $null).Count
+    $mixed = @(Get-AgyLoopbackUrlAllowRule -DispatchText 'file:///C:/x.html http://127.0.0.1.example.com/ http://localhost:9000/')
+    Assert-Equal @('execute_url(localhost:9000)') $mixed
+    Assert-True (@(Get-AgyLoopbackUrlAllowRule -DispatchText 'http://127.0.0.1:1 http://localhost:2' | Where-Object { $_.Contains('*') -or $_ -like 'execute_url(f*' }).Count -eq 0) '不得有萬用字元或 file: 規則'
+}
+
 # ---------- 入口端對端（假 agy） ----------
 function New-TestEntryEnvironment {
     param([string]$Name, [switch]$NoMcpCommand, [switch]$WithGlobalConflict)
@@ -590,6 +616,44 @@ try {
         Assert-True ([IO.File]::Exists($mainHealth)) '健康記錄應寫在主 checkout 的 .local'
         Assert-Equal 'usage-limit' @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($mainHealth))).entries)[0].reason_code
         Assert-True (-not [IO.Directory]::Exists((Join-Path $gitRepo.Worktree '.local')) -and -not [IO.File]::Exists($e8.Health)) '工作樹內與夾具目錄不應有健康記錄'
+    }
+
+    # 本機網址放行：test 只對派遣檔列出的 127.0.0.1 與 localhost 注入 execute_url；非 test 即使派遣檔有網址也不注入
+    $urlText = "`n受測網址：``http://127.0.0.1:8771/index.html``、HTTP://LOCALHOST:3000/app、https://localhost:5001/，不測 file:///C:/x.html、http://127.0.0.1.example.com/ 與沒有 port 的 http://localhost/，再開 http://127.0.0.1:8771/again。`n"
+    $expectedUrlRules = @('execute_url(127.0.0.1:8771)', 'execute_url(localhost:3000)', 'execute_url(localhost:5001)')
+    $e9 = New-TestEntryEnvironment -Name 'agy-test-url-allow'
+    $null = Set-AgyScenario -Directory $e9.Scenarios -Scenario @{ events = @((New-StepEvent -State 'DONE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate'), (New-ResultEvent)) }
+    $order9 = New-TestOrderFile -Environment $e9
+    [IO.File]::AppendAllText($order9, $urlText, $utf8NoBom)
+    $run9 = Invoke-TestEntry -Environment $e9 -OrderPath $order9
+    Test-Case 'TE15 test 的派遣檔有本機網址：注入的 allow 含對應的 execute_url，不含萬用字元、file: 與其他主機的規則，執行紀錄的 url_allow_rules 一致' {
+        Assert-Equal 0 $run9.ExitCode
+        $call = @(Get-AgyCall -Directory $e9.Scenarios)[0]
+        $allow = @((ConvertFrom-Json -InputObject ([string]$call.settings_content)).permissions.allow)
+        $urlRules = @($allow | Where-Object { $_.StartsWith('execute_url(') })
+        Assert-Equal $expectedUrlRules @($urlRules)
+        Assert-Equal 0 @($allow | Where-Object { $_.Contains('*') -or $_.Contains('file') -or $_.Contains('example.com') }).Count
+        Assert-Equal @('write_file(*)', 'command(*)') @((ConvertFrom-Json -InputObject ([string]$call.settings_content)).permissions.deny)
+        Assert-True ($allow -contains 'mcp(aia-playwright/browser_navigate)') '原有的 MCP allow 規則仍在'
+        Assert-Equal $expectedUrlRules @((Get-RecordOf $run9).url_allow_rules)
+    }
+    Test-Case 'TE16 test 的派遣檔沒有本機網址：allow 不含 execute_url，url_allow_rules 為空' {
+        $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
+        Assert-Equal 0 @((ConvertFrom-Json -InputObject ([string]$call.settings_content)).permissions.allow | Where-Object { $_.StartsWith('execute_url(') }).Count
+        Assert-Equal 0 @((Get-RecordOf $run1).url_allow_rules).Count
+    }
+    $e10 = New-TestEntryEnvironment -Name 'agy-nontest-url'
+    $e10.Registry = New-AgyTestRegistry -Directory (Join-Path $e10.Base 'registry-factcheck')
+    $null = Set-AgyScenario -Directory $e10.Scenarios -Scenario @{ response = '查核完成' }
+    $order10 = New-TestOrderFile -Environment $e10 -Override @{ task_type = 'factcheck'; profile = 'agy-factcheck'; report_name = 'factcheck-report.md' }
+    [IO.File]::AppendAllText($order10, $urlText, $utf8NoBom)
+    $run10 = Invoke-TestEntry -Environment $e10 -OrderPath $order10
+    Test-Case 'TE17 非 test 類型的派遣檔有本機網址：不注入 execute_url，紀錄沒有 url_allow_rules' {
+        Assert-True ($null -ne $run10.Document) ('stdout 不是 JSON：' + $run10.Stdout + ' / stderr：' + $run10.Stderr)
+        Assert-Equal 0 $run10.ExitCode
+        $call = @(Get-AgyCall -Directory $e10.Scenarios)[0]
+        Assert-True (-not ([string]$call.settings_content).Contains('execute_url')) '非 test 的設定檔不得含 execute_url'
+        Assert-True ($null -eq (Get-RecordOf $run10).PSObject.Properties['url_allow_rules']) '非 test 的紀錄不含 url_allow_rules'
     }
 }
 finally {

@@ -40,7 +40,7 @@
 入口以三道防線使 agy 不寫入專案、不執行命令。agy 的 `--sandbox` 在 Windows 沒有可觀察的效果，入口不使用；也不傳 `--dangerously-skip-permissions`。
 
 1. 每次固定傳 `--mode plan`。
-2. 每次在輸出目錄寫入 `agy-settings.json`（內容 `{"permissions":{"deny":["write_file(*)","command(*)"]}}`），以 `--settings` 注入。注入的 deny 規則優先於全域 allow 規則。`test` 另在同一份檔案加入 `permissions.allow`，內容為 `agy-test` 登錄表 `enabledTools` 逐項展開的 `mcp(aia-<名稱>/<工具>)`；派遣檔填 `test_context_file` 時另加該檔的單檔 `read_file(<絕對路徑>)`，不把所在目錄加入 `--add-dir`，同目錄的其他檔案不因此開放。agy 的 `read_file` 拒絕規則無法依檔名樣式比對（只有 `read_file(*)` 生效，且優先於單檔 allow），入口因此不依機密樣式拒讀，登入狀態檔以位置隔離在可讀範圍之外（見 `session-artifacts` skill「測試環境資料檔」）；deny 規則不變，其他 MCP 伺服器與工具仍被拒。`execution_root` 位於連結 worktree 且該類型要求讀 `instructions.md` 時，入口另對主工作樹根目錄下存在的 `AGENTS.local.md` 與 `.local\ai-context\csharp-style-project.md` 各加一條 `read_file(<絕對路徑>)`，使執行端能依 `instructions.md` §2「Config Hierarchy」讀到本機層；加入的規則記在執行紀錄的 `read_allow_rules`。agy 只讀得到 cwd、`--add-dir` 與 allow 規則列出的檔案。
+2. 每次在輸出目錄寫入 `agy-settings.json`（內容 `{"permissions":{"deny":["write_file(*)","command(*)"]}}`），以 `--settings` 注入。注入的 deny 規則優先於全域 allow 規則。`test` 另在同一份檔案加入 `permissions.allow`，內容為 `agy-test` 登錄表 `enabledTools` 逐項展開的 `mcp(aia-<名稱>/<工具>)`；agy 經 MCP 開啟網頁前另檢查 `execute_url(<主機>:<port>)`，headless 執行時沒有放行就拒絕，入口因此從派遣檔全文找出 scheme 為 `http` 或 `https`、主機為 `127.0.0.1` 或 `localhost` 且寫出 port 的網址，逐一加入 `execute_url(<主機>:<port>)`，只放行這些主機與 port 的組合，加入的規則記在執行紀錄的 `url_allow_rules`。沒有寫 port 的網址、其他主機與 `file:` 網址都不放行，因為只寫主機的規則會放行該主機的所有 port。受測網址因此須以含 scheme 與 port 的完整網址寫在派遣檔，例如 `http://127.0.0.1:8765/`。入口不分段落，引用或排除句中寫出的本機完整網址也會放行，不想放行的本機位址不寫成完整網址；Demo 這類靜態頁面先依 `browser-smoke` skill「驗證流程」第 2 步以本機 http 服務提供，不以 `file://` 派給 agy。派遣檔填 `test_context_file` 時另加該檔的單檔 `read_file(<絕對路徑>)`，不把所在目錄加入 `--add-dir`，同目錄的其他檔案不因此開放。agy 的 `read_file` 拒絕規則無法依檔名樣式比對（只有 `read_file(*)` 生效，且優先於單檔 allow），入口因此不依機密樣式拒讀，登入狀態檔以位置隔離在可讀範圍之外（見 `session-artifacts` skill「測試環境資料檔」）；deny 規則不變，其他 MCP 伺服器與工具仍被拒。`execution_root` 位於連結 worktree 且該類型要求讀 `instructions.md` 時，入口另對主工作樹根目錄下存在的 `AGENTS.local.md` 與 `.local\ai-context\csharp-style-project.md` 各加一條 `read_file(<絕對路徑>)`，使執行端能依 `instructions.md` §2「Config Hierarchy」讀到本機層；加入的規則記在執行紀錄的 `read_allow_rules`。agy 只讀得到 cwd、`--add-dir` 與 allow 規則列出的檔案。
 3. 啟動前讀取 `~\.gemini\antigravity-cli\settings.json` 與 `~\.gemini\config\config.json` 的 `permissions.allow`，含寫入類規則（`write_file(`、`command(`、`unsandboxed(`，以及目標不在唯讀已知工具清單的 `mcp(`）或無法辨識的規則時，以結束碼 3、`AgyPermissionRulesUnsafe` 停止，不啟動 agy。`error.details` 列出每一條規則，由使用者移除後重跑；`scripts\Setup-AIGlobalConfig.ps1 -Check` 的 `agy-permissions` 項目也會指出。
 
 agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`test` 的截圖與快照由 MCP 伺服器在 agy 行程之外寫入。prompt 要求網頁截圖不指定檔名，檔案落在輸出目錄的 `playwright`；落到工作區 `workspace\.playwright-mcp` 的檔案記在 `attempt.mcp_stray_output`。
@@ -64,7 +64,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 | `launch-failed` | 入口無法啟動 agy 行程 | 讀 `<runKey>.stderr.txt`，排除原因後重跑 |
 | `agent-error` | agy 回報的 `status` 不是成功，且錯誤不屬服務端拒絕或未登入 | 讀 `<runKey>.stderr.txt` 與 agy 原始輸出 `<runKey>.output.json`，排除原因後重跑 |
 | `nonzero-exit` | agy 以非零結束碼結束，且沒有命中前列各項 | 同 `agent-error` |
-| `permission-skipped` | agy 嘗試的動作被權限規則拒絕而沒有完成（結束碼為 0 也判為失敗），訊號在 `attempt.permission_skip_signal`，被拒的目標在 `attempt.permission_denied_targets`（格式 `<工具>(<目標>)`，stderr 也逐行列出；目標取自工具步驟的錯誤訊息，只命中其他訊號時為空陣列，改讀 `<runKey>.output.json`） | 依被拒的工具處置後重跑。寫檔、執行命令，或 `test` 放行清單以外的 MCP 工具：修正 `## 任務`，不要求這些動作。`read_file`：目標在 cwd 與 `--add-dir` 以外，把執行端需要的內容改放進 `required_reads` 可讀到的位置，或在 `## 任務` 寫明不讀該檔 |
+| `permission-skipped` | agy 嘗試的動作被權限規則拒絕而沒有完成（結束碼為 0 也判為失敗），訊號在 `attempt.permission_skip_signal`，被拒的目標在 `attempt.permission_denied_targets`（格式 `<工具>(<目標>)`，stderr 也逐行列出；目標取自工具步驟的錯誤訊息，只命中其他訊號時為空陣列，改讀 `<runKey>.output.json`） | 依被拒的工具處置後重跑。寫檔、執行命令，或 `test` 放行清單以外的 MCP 工具：修正 `## 任務`，不要求這些動作。`read_file`：目標在 cwd 與 `--add-dir` 以外，把執行端需要的內容改放進 `required_reads` 可讀到的位置，或在 `## 任務` 寫明不讀該檔。`execute_url`：受測網址沒有以含 port 的完整網址（`http://` 或 `https://` 加 `127.0.0.1` 或 `localhost` 與 port）寫在派遣檔時補上；目標為其他主機或 `file:` 時，入口不放行，改以本機 http 服務提供受測頁面，或改選其他執行者 |
 | `response-empty`、`output-invalid` | 沒有可用的回答或結構化輸出 | 重跑 |
 | `unauthorized` | agy 未登入或登入失效 | 把 `attempt.relogin_hint` 轉給使用者，登入後重跑 |
 | `source-changed` | 執行期間目標物件被改動 | 處置見 `dispatch-common` skill `references/run.md`「回收」 |
@@ -77,7 +77,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 審查與事實校閱的回收依 `dispatch-common` skill `references/run.md`「回收」，結果欄位讀 `attempt.*`。報告 `## 總覽` 第一行的審查者或執行者必須與 prompt 標明的一致，即登錄表的 `display` 加該次的 model 與 effort（格式為 `<display> <model> <effort>`）。
 
-- `design`：讀報告與 `attempt.demo`，在瀏覽器以 `file://` 開啟 Demo 目錄，依 `uiux` skill「Demo 驗收」與 `workflow-orchestration` skill「Design 與 Demo 驗收」驗收。agy 只寫入 `ui-demo/<dispatch_slug>/`，其他位置的改動視為越界。
+- `design`：讀報告與 `attempt.demo`，以本機 http 服務提供 Demo 目錄後在瀏覽器開啟（依 `browser-smoke` skill「驗證流程」第 2 步），雙擊 `file://` 開啟的情境列為人工確認項目，依 `uiux` skill「Demo 驗收」與 `workflow-orchestration` skill「Design 與 Demo 驗收」驗收。agy 只寫入 `ui-demo/<dispatch_slug>/`，其他位置的改動視為越界。
 - `generate`：確認 `attempt.images` 列出的影像都在輸出目錄的 `images` 內且非空，影像品質由人判斷，收下後把影像複製到派遣要求的落點。
 - `test`：依 `dispatch-common` skill `references/run.md`「測試取證（test）」的回收項，結果欄位讀 `attempt.*`。`mcp_tool_calls.attribution` 為 `stream`（取自 agy 的事件串流）時視同有紀錄。`mcp_tool_calls.failed` 不為 0 時報告須逐筆說明，報告沒有說明時以輸出檔的事件串流確認失敗的工具與錯誤訊息。`attempt.mcp_servers_unavailable` 非空時，該伺服器負責的驗收條件屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理。
 

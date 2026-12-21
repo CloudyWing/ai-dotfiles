@@ -147,6 +147,25 @@ function New-AgyMcpWorkspace {
     return [pscustomobject]@{ config_path = $configPath; servers = @($servers.ToArray()); unavailable = @($unavailable.ToArray()); allow_rules = [string[]]@($allowRules.ToArray()) }
 }
 
+function Get-AgyLoopbackUrlAllowRule {
+    [CmdletBinding()]
+    param([AllowNull()][AllowEmptyString()][string]$DispatchText)
+
+    # 從派遣檔全文找出本機網址（scheme 為 http 或 https，主機為 127.0.0.1 或 localhost，且寫出 port），回傳 execute_url(<主機>:<port>) 規則，供 agy 的 browser_navigate 通過權限檢查。
+    # agy 以 host:port 比對 execute_url，只寫主機的規則會放行該主機所有 port，因此沒有寫 port 的網址不產生規則，只放行派遣檔寫出的位址。localhost 與 127.0.0.1 分開比對，主機一律輸出小寫。
+    # 主機與 port 須完整比對，port 只取半形數字，前後的邊界只以 ASCII 字元判定（網址緊貼中文時仍會比對）；127.0.0.1.example.com、localhost.example.com、127.0.0.10、127.0.0.1@其他主機、[::1] 與全形冒號或數字都不產生規則。
+    # 不產生萬用字元與 file: 規則。依第一次出現的順序、不重複；沒有符合者回傳空陣列（呼叫端以 @() 包住取用，避免空集合變成 $null）。
+    $rules = New-Object 'System.Collections.Generic.List[string]'
+    if (-not [string]::IsNullOrEmpty($DispatchText)) {
+        $pattern = '(?<![A-Za-z0-9_+.\-])https?://(?<host>127\.0\.0\.1|localhost):(?<port>[0-9]{1,5})(?![A-Za-z0-9_@:%\-])(?!\.[A-Za-z0-9])'
+        foreach ($match in [regex]::Matches($DispatchText, $pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+            $rule = 'execute_url(' + $match.Groups['host'].Value.ToLowerInvariant() + ':' + $match.Groups['port'].Value + ')'
+            if (-not $rules.Contains($rule)) { $rules.Add($rule) }
+        }
+    }
+    return [string[]]@($rules.ToArray())
+}
+
 function Get-AgyMcpToolCallSummary {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$StdoutPath)

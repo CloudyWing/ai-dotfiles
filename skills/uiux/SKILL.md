@@ -192,7 +192,7 @@ policy.allow_implicit_invocation: true
 
 ## Demo 驗收
 
-`Analyst` 驗收 `Prototyper` 產出時逐項核對下列清單，驗收程序與嚴重度映射見 `workflow-orchestration` skill「Design 與 Demo 驗收」。
+`Analyst` 驗收 `Prototyper` 產出時逐項核對下列清單，驗收程序與嚴重度映射見 `workflow-orchestration` skill「Design 與 Demo 驗收」。需要在瀏覽器操作的檢查項（如寬度切換、註解與標註模式、互動範圍）以本機 http 服務提供 Demo 目錄後取證，不以 `file://` 取證；雙擊 `file://` 開啟列為人工確認項目，方式見 `workflow-orchestration` skill「Design 與 Demo 驗收」第 2 步。
 
 | 檢查項目 | 判定依據 |
 | --- | --- |

@@ -50,6 +50,7 @@ policy.allow_implicit_invocation: true
    - 取不到行程資訊、兩個欄位都不含路徑，或路徑不相符時，一律視為不符。
    - 不符時不沿用，也不關閉既有服務。改用未被占用的 port 啟動本流程專屬的服務，指定 port 的方式依專案既有命令，例如 `dotnet run --urls http://127.0.0.1:<port>`、`npm run dev -- --port <port> --strictPort`；驗證結束依 `instructions.md` §1.4「背景進程清理」關閉。驗證報告的「URL / 頁面」寫實際 port 與「沿用」或「自行啟動」。
    - 需啟動服務時，使用專案既有 script，例如 `npm run dev`、`pnpm dev`、`yarn dev`、`dotnet run`。
+   - 設計成雙擊以 `file://` 開啟的靜態頁面（如 Demo 外框 `client.html`、`dev.html`）也以本機 http 服務取證，例如 `python -m http.server <port> --bind 127.0.0.1 --directory <頁面所在目錄>`，port 與關閉方式同上。各執行者的瀏覽器工具都不開 `file://`（Playwright MCP 預設禁止，agy 入口不放行），派給執行者的受測網址寫 `http://127.0.0.1:<port>/...`。雙擊 `file://` 開啟的情境列入驗證報告的「未解決項目」，標明需人工確認，寫出要開啟的檔案與要看的行為，不寫成已驗證。
    - 不新增套件、不改 `.env`，也不讀取 `.env` 內容。若缺少帳號、測試資料或外部服務，明確回報阻塞條件。
 3. **使用瀏覽器檢查頁面**：
    - 優先使用當前環境提供的 Browser / browser-use / in-app browser 工具。這一步派給執行者時，工具範圍依「派遣分界」與 `executor-selection` skill「Claude 測試取證者派生契約」。

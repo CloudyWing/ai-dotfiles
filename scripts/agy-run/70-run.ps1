@@ -134,6 +134,13 @@ function Invoke-AgyAttempt {
         $readAllowRules.Add($contextRule)
         $allowRules.Add($contextRule)
     }
+    # test：agy 的 browser_navigate 對任何網址都要求 execute_url 權限，只對派遣檔列出的本機位址（127.0.0.1、localhost）注入放行，不放行其他網址與 file:。url_allow_rules 另記在執行紀錄。
+    $urlAllowRules = New-Object 'System.Collections.Generic.List[string]'
+    if ($mcpMode) {
+        $dispatchText = [IO.File]::ReadAllText([string]$Order.dispatch_file_path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
+        if ($dispatchText.Length -gt 0 -and $dispatchText[0] -eq [char]0xFEFF) { $dispatchText = $dispatchText.Substring(1) }
+        foreach ($rule in @(Get-AgyLoopbackUrlAllowRule -DispatchText $dispatchText)) { $urlAllowRules.Add([string]$rule); $allowRules.Add([string]$rule) }
+    }
     $settingsJson = New-AgySettingsJson -AllowRule $allowRules.ToArray()
     [IO.File]::WriteAllText($settingsFile, $settingsJson, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
     # design：結構化輸出的 schema 檔與 Demo 目的地。目的地由 report_line_root 與 dispatch_slug 決定，啟動前檢查已驗證格式。
@@ -222,6 +229,7 @@ function Invoke-AgyAttempt {
     if ($imageMode) { $record['images'] = $null }
     if ($mcpMode) {
         $record['test_context_file'] = if ([string]::IsNullOrWhiteSpace([string]$Order.test_context_file)) { $null } else { [string]$Order.test_context_file }
+        $record['url_allow_rules'] = [string[]]@($urlAllowRules.ToArray())
         $record['mcp_servers'] = [ordered]@{ config_path = $mcpWorkspace.config_path; servers = @($mcpWorkspace.servers | ForEach-Object { [ordered]@{ name = $_.name; alias = $_.alias; tools = @($_.tools) } }); allow_rule_count = @($mcpWorkspace.allow_rules).Count }
         $record['mcp_servers_unavailable'] = @($mcpWorkspace.unavailable)
         $record['mcp_tool_calls'] = $null
