@@ -111,6 +111,50 @@ function Get-RunSha256File {
     }
 }
 
+function Read-RunDispatchFileContent {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    # 一次讀入全部位元組，雜湊與文字都由這份位元組產生，使兩者出自同一次讀取。
+    # 文字依 BOM 判定編碼（無 BOM 時為 UTF-8），結果與 [IO.File]::ReadAllText(Path, UTF8Encoding(false)) 相同，再去除開頭的 U+FEFF。
+    # 共用模式為 FileShare.Read，與 ReadAllText 相同：他人持有寫入 handle 時開檔失敗，不讀入寫到一半的內容。
+    $stream = New-Object System.IO.FileStream -ArgumentList @($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $buffer = New-Object System.IO.MemoryStream
+        try {
+            $stream.CopyTo($buffer)
+            [byte[]]$bytes = $buffer.ToArray()
+        }
+        finally {
+            $buffer.Dispose()
+        }
+    }
+    finally {
+        $stream.Dispose()
+    }
+
+    $sha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    $memory = New-Object System.IO.MemoryStream -ArgumentList @(, $bytes)
+    try {
+        $reader = New-Object System.IO.StreamReader -ArgumentList @($memory, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)), $true)
+        try {
+            $text = $reader.ReadToEnd()
+        }
+        finally {
+            $reader.Dispose()
+        }
+    }
+    finally {
+        $memory.Dispose()
+    }
+    if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+
+    return [pscustomobject]@{ sha256 = $sha256; text = $text }
+}
+
 function Get-RunSha256Text {
     [CmdletBinding()]
     param(

@@ -289,6 +289,41 @@ try {
             Assert-True ($roleText.Contains('報告檔:')) ($role[0] + '.md 未宣告報告檔落點')
         }
     }
+    Test-Case 'ORDER-SINGLE-READ order 的 dispatch_file_sha256 等於檔案雜湊，含 BOM 的派遣檔解析結果與不含 BOM 者相同' {
+        $path = Write-OrderFile -Name 'single-read.md'
+        $order = Read-RunDispatchFile -Path $path
+        Assert-Equal (Get-RunSha256File -Path $path) $order.dispatch_file_sha256
+        $bomPath = Join-Path $reportRoot 'single-read-bom.md'
+        [IO.File]::WriteAllBytes($bomPath, [byte[]]([byte[]](0xEF, 0xBB, 0xBF) + [IO.File]::ReadAllBytes($path)))
+        $bomOrder = Read-RunDispatchFile -Path $bomPath
+        Assert-Equal (Get-RunSha256File -Path $bomPath) $bomOrder.dispatch_file_sha256
+        Assert-Equal $order.dispatch_slug $bomOrder.dispatch_slug
+        Assert-Equal @($order.targets) @($bomOrder.targets)
+    }
+    Test-Case 'ORDER-SINGLE-READ-SENTINEL order 的雜湊與解析結果都取自同一次 Read-RunDispatchFileContent 呼叫（子範圍覆寫回傳哨兵值）' {
+        $path = Write-OrderFile -Name 'single-read-sentinel.md'
+        $sentinelSha = ('ab' * 32)
+        $sentinelText = [IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false))).Replace('review-p1', 'sentinel-slug')
+        Assert-True ($sentinelText.Contains('sentinel-slug')) '哨兵文字應與檔案內容不同'
+        $script:readCalls = 0
+        $order = & {
+            function Read-RunDispatchFileContent {
+                param([string]$Path)
+                $script:readCalls++
+                return [pscustomobject]@{ sha256 = $sentinelSha; text = $sentinelText }
+            }
+            Read-RunDispatchFile -Path $path
+        }
+        Assert-Equal 1 $script:readCalls 'Read-RunDispatchFileContent 應只被呼叫一次'
+        Assert-Equal $sentinelSha $order.dispatch_file_sha256
+        Assert-Equal 'sentinel-slug' $order.dispatch_slug
+    }
+    Test-Case 'ORDER-NO-REREAD codex 的 70-run 不再以派遣檔路徑另行讀取或計算雜湊，雜湊取自 order' {
+        $runLines = @(Get-Content -LiteralPath (Join-Path $moduleRoot '70-run.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+        $hits = @($runLines | Select-String -Pattern '(ReadAllText|ReadAllBytes|Get-RunSha256File|Get-FileHash|Get-Content).*(\$dispatchPath|dispatch_file_path)')
+        Assert-Equal 0 $hits.Count ('發現另行讀取：' + (@($hits | ForEach-Object { $_.Line.Trim() }) -join '; '))
+        Assert-True (@($runLines | Select-String -SimpleMatch '$order.dispatch_file_sha256').Count -ge 1) '應取自 order.dispatch_file_sha256'
+    }
     Test-Case 'ORDER-NO-LEGACY-REFERENCE 新模組不引用現行模組' {
         $hits = @(Get-ChildItem -LiteralPath $moduleRoot, $commonRoot -File | Select-String -Pattern 'scripts/dispatch|dispatch-evidence|common-runtime')
         Assert-Equal 0 ($hits.Count) ('發現引用：' + (@($hits | ForEach-Object { $_.Path + ':' + $_.LineNumber }) -join '; '))

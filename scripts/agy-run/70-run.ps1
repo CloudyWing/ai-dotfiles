@@ -137,9 +137,8 @@ function Invoke-AgyAttempt {
     # test：agy 的 browser_navigate 對任何網址都要求 execute_url 權限，只對派遣檔列出的本機位址（127.0.0.1、localhost）注入放行，不放行其他網址與 file:。url_allow_rules 另記在執行紀錄。
     $urlAllowRules = New-Object 'System.Collections.Generic.List[string]'
     if ($mcpMode) {
-        $dispatchText = [IO.File]::ReadAllText([string]$Order.dispatch_file_path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
-        if ($dispatchText.Length -gt 0 -and $dispatchText[0] -eq [char]0xFEFF) { $dispatchText = $dispatchText.Substring(1) }
-        foreach ($rule in @(Get-AgyLoopbackUrlAllowRule -DispatchText $dispatchText)) { $urlAllowRules.Add([string]$rule); $allowRules.Add([string]$rule) }
+        # 規則取自讀取派遣檔時留下的全文，與執行紀錄的雜湊出自同一次讀取。
+        foreach ($rule in @(Get-AgyLoopbackUrlAllowRule -DispatchText ([string]$Order.dispatch_text))) { $urlAllowRules.Add([string]$rule); $allowRules.Add([string]$rule) }
     }
     $settingsJson = New-AgySettingsJson -AllowRule $allowRules.ToArray()
     [IO.File]::WriteAllText($settingsFile, $settingsJson, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
@@ -626,7 +625,7 @@ function Invoke-AgyRunMain {
             catch { $healthPathError = $_.Exception.Message }
         }
         $null = [IO.Directory]::CreateDirectory((Join-Path $order.report_line_root 'runs'))
-        $dispatchSha = Get-RunSha256File -Path $dispatchPath
+        $dispatchSha = [string]$order.dispatch_file_sha256
         $attempt = Invoke-AgyAttempt -Order $order -AgyPath $agy -HealthDirectory $healthDirectory -HealthPathError $healthPathError -DispatchSha256 $dispatchSha -TimeoutSeconds $TimeoutSeconds -AiAgentsRoot $AiAgentsRoot `
             -PermissionPreflight $permissionPreflight -NowUtc $nowOverride -ExtraEnvironment $ExtraEnvironment -PromptArgumentLimit $PromptArgumentLimit -AgyStateRoot (Split-Path -Parent ([string]$settingsPaths.settings)) -MachineConfigPath $machinePath
         $status = [string]$attempt.result

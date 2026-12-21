@@ -632,7 +632,7 @@ function Invoke-CodexRunMain {
             throw (New-RunError -Code 'RunMxcUnavailable' -Message '偵測不到 MXC 沙盒（codex sandbox 探針失敗）。新入口不改用其他沙盒，也不在沒有沙盒的情況下啟動 Codex。' -ExitCode 3)
         }
         $null = [IO.Directory]::CreateDirectory((Join-Path $order.report_line_root 'runs'))
-        $dispatchSha = Get-RunSha256File -Path $dispatchPath
+        $dispatchSha = [string]$order.dispatch_file_sha256
         $isGit = Test-RunGitRepository -Directory $order.execution_root
 
         $lastAttempt = $null

@@ -163,5 +163,66 @@ Test-Case 'O21 test 啟動前檢查：test_context_file 須為存在的 test-con
     $caught3 = Assert-Throws -Script { Test-AgyPreStart -Order (Read-AgyDispatchFile -Path (New-TestOrder -Override @{ test_context_file = '.local\ai-sessions\test-context\test-context.md' }) -RegistryPath $testRegistry) -AiAgentsRoot $aiRoot } -Code 'RunPathsInvalid'
     Assert-True (@($caught3.Data['Details'] | Where-Object { $_.reason -ceq 'not-absolute' }).Count -eq 1) '應回報 not-absolute'
 }
+Test-Case 'O22 一次讀取函式：雜湊等於同一份位元組的雜湊，文字與 ReadAllText 一致（無 BOM、單一 BOM、雙 BOM），他人只讀開檔時可讀、持有寫入 handle 時讀取失敗' {
+    $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
+    $body = "# 派遣檔`n`n中文內容 http://localhost:8080 `u{1F600}`r`n"
+    foreach ($bomCount in @(0, 1, 2)) {
+        $prefix = [byte[]]@()
+        for ($index = 0; $index -lt $bomCount; $index++) { $prefix = [byte[]]($prefix + [byte[]](0xEF, 0xBB, 0xBF)) }
+        $bytes = [byte[]]($prefix + $utf8.GetBytes($body))
+        $path = Join-Path $exec ('single-read-' + $bomCount + '.md')
+        [IO.File]::WriteAllBytes($path, $bytes)
+        $expectedText = [IO.File]::ReadAllText($path, $utf8)
+        if ($expectedText.Length -gt 0 -and $expectedText[0] -eq [char]0xFEFF) { $expectedText = $expectedText.Substring(1) }
+        $holder = New-Object System.IO.FileStream -ArgumentList @($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { $content = Read-RunDispatchFileContent -Path $path }
+        finally { $holder.Dispose() }
+        $writer = New-Object System.IO.FileStream -ArgumentList @($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {
+            $failure = $null
+            try { $null = Read-RunDispatchFileContent -Path $path } catch { $failure = $_.Exception }
+            $root = $failure
+            while ($null -ne $root -and $null -ne $root.InnerException) { $root = $root.InnerException }
+            Assert-True ($root -is [IO.IOException]) ('BOM 數 ' + $bomCount + '：他人持有寫入 handle 時應以 IOException 失敗，實際為 ' + $(if ($null -eq $root) { '成功讀入' } else { $root.GetType().FullName }))
+        }
+        finally { $writer.Dispose() }
+        Assert-Equal ([Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()) $content.sha256 ('BOM 數 ' + $bomCount + '：雜湊應等於位元組的雜湊')
+        Assert-Equal (Get-RunSha256File -Path $path) $content.sha256 ('BOM 數 ' + $bomCount + '：雜湊應等於 Get-RunSha256File')
+        Assert-Equal $expectedText $content.text ('BOM 數 ' + $bomCount + '：文字應與 ReadAllText 一致')
+        Assert-True ($content.text.Length -eq 0 -or $content.text[0] -ne [char]0xFEFF) ('BOM 數 ' + $bomCount + '：文字不得以 U+FEFF 開頭')
+    }
+}
+Test-Case 'O23 order 帶 dispatch_file_sha256 與 dispatch_text：雜湊等於檔案雜湊，文字為派遣檔全文（BOM 已去除）' {
+    $path = New-Order
+    $order = Read-AgyDispatchFile -Path $path -RegistryPath $registry
+    Assert-Equal (Get-RunSha256File -Path $path) $order.dispatch_file_sha256
+    Assert-Equal ([IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))) $order.dispatch_text
+    $bomPath = Join-Path $exec 'order-with-bom.md'
+    $original = [IO.File]::ReadAllBytes($path)
+    [IO.File]::WriteAllBytes($bomPath, [byte[]]([byte[]](0xEF, 0xBB, 0xBF) + $original))
+    $bomOrder = Read-AgyDispatchFile -Path $bomPath -RegistryPath $registry
+    Assert-Equal (Get-RunSha256File -Path $bomPath) $bomOrder.dispatch_file_sha256
+    Assert-True ($bomOrder.dispatch_file_sha256 -cne $order.dispatch_file_sha256) '含 BOM 的位元組雜湊不同於不含 BOM 者'
+    Assert-Equal $order.dispatch_text $bomOrder.dispatch_text
+}
+Test-Case 'O24 order 的雜湊、文字與解析結果都取自同一次 Read-RunDispatchFileContent 呼叫（子範圍覆寫回傳哨兵值）' {
+    $path = New-Order
+    $sentinelSha = ('ab' * 32)
+    $sentinelText = [IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false))).Replace('review-p1', 'sentinel-slug')
+    Assert-True ($sentinelText.Contains('sentinel-slug')) '哨兵文字應與檔案內容不同'
+    $script:readCalls = 0
+    $order = & {
+        function Read-RunDispatchFileContent {
+            param([string]$Path)
+            $script:readCalls++
+            return [pscustomobject]@{ sha256 = $sentinelSha; text = $sentinelText }
+        }
+        Read-AgyDispatchFile -Path $path -RegistryPath $registry
+    }
+    Assert-Equal 1 $script:readCalls 'Read-RunDispatchFileContent 應只被呼叫一次'
+    Assert-Equal $sentinelSha $order.dispatch_file_sha256
+    Assert-Equal $sentinelText $order.dispatch_text
+    Assert-Equal 'sentinel-slug' $order.dispatch_slug
+}
 
 exit (Complete-TestRun)

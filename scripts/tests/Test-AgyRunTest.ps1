@@ -655,6 +655,19 @@ try {
         Assert-True (-not ([string]$call.settings_content).Contains('execute_url')) '非 test 的設定檔不得含 execute_url'
         Assert-True ($null -eq (Get-RecordOf $run10).PSObject.Properties['url_allow_rules']) '非 test 的紀錄不含 url_allow_rules'
     }
+    Test-Case 'TE18 test 的執行紀錄雜湊等於派遣檔的位元組雜湊，execute_url 規則由 order 內的全文產生，與入口實際注入的規則一致' {
+        $order = Read-AgyDispatchFile -Path $order9 -RegistryPath $e9.Registry
+        Assert-Equal (Get-RunSha256File -Path $order9) $order.dispatch_file_sha256
+        Assert-Equal (Get-RunSha256File -Path $order9) (Get-RecordOf $run9).dispatch_file.sha256
+        Assert-Equal $expectedUrlRules @(Get-AgyLoopbackUrlAllowRule -DispatchText $order.dispatch_text)
+    }
+    Test-Case 'TE19 agy 的 70-run 不再以派遣檔路徑另行讀取或計算雜湊，execute_url 規則與雜湊取自 order' {
+        $runLines = @(Get-Content -LiteralPath (Join-Path $scriptsRoot 'agy-run\70-run.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+        $hits = @($runLines | Select-String -Pattern '(ReadAllText|ReadAllBytes|Get-RunSha256File|Get-FileHash|Get-Content).*(\$dispatchPath|dispatch_file_path)')
+        Assert-Equal 0 $hits.Count ('發現另行讀取：' + (@($hits | ForEach-Object { $_.Line.Trim() }) -join '; '))
+        Assert-True (@($runLines | Select-String -SimpleMatch '$Order.dispatch_text').Count -ge 1) '規則應取自 order.dispatch_text'
+        Assert-True (@($runLines | Select-String -SimpleMatch '$order.dispatch_file_sha256').Count -ge 1) '雜湊應取自 order.dispatch_file_sha256'
+    }
 }
 finally {
     [Environment]::SetEnvironmentVariable('FAKE_AGY_SCENARIO', $savedScenario)

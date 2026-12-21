@@ -120,6 +120,19 @@ try {
         Assert-Equal ((Get-FileHash -LiteralPath $order -Algorithm SHA256).Hash.ToLowerInvariant()) $record.dispatch_file.sha256
         Assert-True ($null -ne $record.source_state_start -and $null -ne $record.source_state_end)
     }
+    Test-Case 'CR-SINGLE-READ Start 的雜湊取自 order，不再以派遣檔路徑另行計算；End 仍重新讀取派遣檔比對' {
+        $scriptLines = @(Get-Content -LiteralPath $recordScript)
+        $startIndex = [Array]::FindIndex($scriptLines, [Predicate[string]] { param($line) $line -ceq "    if (`$Action -ceq 'Start') {" })
+        Assert-True ($startIndex -ge 0) '找不到 Start 區段'
+        $endIndex = [Array]::FindIndex($scriptLines, $startIndex + 1, [Predicate[string]] { param($line) $line -ceq '    }' })
+        Assert-True ($endIndex -gt $startIndex) '找不到 Start 區段結尾'
+        $startLines = @($scriptLines[$startIndex..$endIndex] | Where-Object { $_ -notmatch '^\s*#' })
+        $hits = @($startLines | Select-String -Pattern '(ReadAllText|ReadAllBytes|Get-RunSha256File|Get-FileHash|Get-Content).*(\$dispatchPath|dispatch_file_path)')
+        Assert-Equal 0 $hits.Count ('Start 區段不得另行讀取派遣檔：' + (@($hits | ForEach-Object { $_.Line.Trim() }) -join '; '))
+        Assert-True (@($startLines | Select-String -SimpleMatch '$order.dispatch_file_sha256').Count -ge 1) 'Start 的雜湊應取自 order.dispatch_file_sha256'
+        $afterStart = @($scriptLines[($endIndex + 1)..($scriptLines.Count - 1)])
+        Assert-True (@($afterStart | Select-String -SimpleMatch 'Get-RunSha256File -Path $dispatchPath').Count -ge 1) 'End 應維持重新讀取派遣檔比對'
+    }
     Test-Case 'CR-COST 成本腳本讀得到該列，標示為 claude、無 token 用量且合計不完整' {
         $workRoot = Join-Path $root 'cost-root'
         $costReport = Join-Path $workRoot '.local\ai-sessions\report\line-a'

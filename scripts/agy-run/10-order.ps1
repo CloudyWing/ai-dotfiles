@@ -77,8 +77,9 @@ function Read-AgyDispatchFile {
     if (-not [IO.File]::Exists($Path)) {
         throw (New-RunError -Code 'RunDispatchFileInvalid' -Message ('派遣檔不存在：' + $Path) -ExitCode 2)
     }
-    $text = [IO.File]::ReadAllText($Path, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
-    if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+    # 派遣檔只讀這一次：雜湊、派遣設定與 execute_url 規則都取自同一份位元組。
+    $content = Read-RunDispatchFileContent -Path $Path
+    $text = [string]$content.text
 
     $heading = [regex]::Match($text, '(?m)^##[ \t]+派遣設定[ \t]*\r?$')
     if (-not $heading.Success) {
@@ -228,6 +229,8 @@ function Read-AgyDispatchFile {
         cycle = $cycle
         test_context_file = $testContextFile
         dispatch_file_path = $Path
+        dispatch_file_sha256 = [string]$content.sha256
+        dispatch_text = $text
         task_setting = $taskSetting
         executor = $executor
     }

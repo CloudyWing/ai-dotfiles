@@ -250,7 +250,7 @@ try {
             cycle_id = if ($null -eq $order.cycle) { $null } else { [string]$order.cycle.id }
             cycle_round = if ($null -eq $order.cycle) { $null } else { [long]$order.cycle.round }
             cycle_role = if ($null -eq $order.cycle) { $null } else { [string]$order.cycle.role }
-            dispatch_file = [ordered]@{ path = $order.dispatch_file_path; sha256 = (Get-RunSha256File -Path $dispatchPath) }
+            dispatch_file = [ordered]@{ path = $order.dispatch_file_path; sha256 = [string]$order.dispatch_file_sha256 }
             targets = @($order.targets)
             report_check = [string]$order.task_setting.report_check
             report_line_root = $order.report_line_root
