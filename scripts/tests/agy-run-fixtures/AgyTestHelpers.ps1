@@ -45,7 +45,7 @@ function New-AgyTestRegistry {
     $raw['executors'] = @($raw['executors'] | Where-Object { $_['platform'] -cne 'antigravity' })
     if ($null -eq $Executor) {
         $Executor = @(
-            @{ id = 'agy-review'; accepts = @('review'); order = 28; model = 'gemini-fake-model'; effort = 'high'; tags = @('external-review'); onlyForTags = @('external-review') }
+            @{ id = 'agy-review'; accepts = @('review'); order = 30; model = 'gemini-fake-model'; effort = 'high'; tags = @('external-review'); onlyForTags = @('external-review') }
             @{ id = 'agy-factcheck'; accepts = @('factcheck'); order = 33; model = 'gemini-fake-model'; effort = 'medium'; tags = @('web') }
         )
     }

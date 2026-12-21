@@ -128,7 +128,7 @@ function New-TestOrder {
     foreach ($key in $Override.Keys) { $values[$key] = $Override[$key] }
     return (New-Order -Override $values -Remove $Remove -TaskType 'test' -Profile 'agy-test')
 }
-$testRegistry = New-AgyTestRegistry -Directory (Join-Path $base 'registry-test') -Executor @(@{ id = 'agy-review'; accepts = @('review'); order = 28; model = 'gemini-fake-model'; effort = 'high' }; @{ id = 'agy-test'; accepts = @('test'); order = 18; model = 'gemini-fake-model'; effort = 'medium'; tags = @('web', 'browse', 'desktop-control')
+$testRegistry = New-AgyTestRegistry -Directory (Join-Path $base 'registry-test') -Executor @(@{ id = 'agy-review'; accepts = @('review'); order = 30; model = 'gemini-fake-model'; effort = 'high' }; @{ id = 'agy-test'; accepts = @('test'); order = 18; model = 'gemini-fake-model'; effort = 'medium'; tags = @('web', 'browse', 'desktop-control')
         mcpServers = [ordered]@{ playwright = [ordered]@{ command = 'npx'; args = @('-y', '@playwright/mcp'); envVars = @('PLAYWRIGHT_MCP_OUTPUT_DIR'); enabledTools = @('browser_navigate') } } })
 $contextDirectory = Join-Path $exec '.local\ai-sessions\test-context'
 Write-TestUtf8 -Path (Join-Path $contextDirectory 'test-context.md') -Text '# 測試環境'

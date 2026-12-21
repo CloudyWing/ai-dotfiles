@@ -347,9 +347,9 @@ try {
         $codexRows.Count -gt 0 -and @($codexRows | Where-Object { $null -ne $_.PSObject.Properties['selfRepair'] }).Count -eq 0
     }
 
-    # T046：出貨登錄表加入 antigravity 執行者後，同類任務的 antigravity 排序值在 Codex 之前。
+    # T046：出貨登錄表加入 antigravity 執行者後，除外部審查（codex-review 排序 28 先於 agy-review 30）外，同類任務的 antigravity 排序值在 Codex 之前。
     # 以下驗證 Codex 與 Claude 選派邏輯的案例（P、F、L、EN、H、X 系列）改指向「不含 antigravity 節點」的登錄表副本，期望值維持原意；
-    # antigravity 的優先、離線改派與健康記錄行為由出貨登錄表案例 AG 系列驗證。
+    # antigravity 的優先（外部審查為備援）、離線改派與健康記錄行為由出貨登錄表案例 AG 系列驗證。
     $codexOnlyRegistry = New-RegistryCopy 'codex-claude-only' { param($r) $r.executors = @($r.executors | Where-Object { $_.platform -cne 'antigravity' }) }
     $script:DefaultRegistry = $codexOnlyRegistry
     $shippedRegistryRaw = $registryRaw
@@ -1575,11 +1575,13 @@ try {
     }
     $agyNow = @('-NowUtc', '2026-12-04T00:00:00Z')
     Test-Case AG01 {
-        # 同類任務的 antigravity 執行者排序在 Codex 之前：外部審查與 factcheck 先選 antigravity；不帶 external-review 的 review 由 Claude 審查者承接
+        # 外部審查先選 Codex（codex-review 排序 28 先於 agy-review 30），Codex 離線時備援為 agy-review；factcheck 先選 antigravity；不帶 external-review 的 review 由 Claude 審查者承接
         $review = Invoke-ShippedSelect '-Type review -Tags external-review'
+        $agyReview = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review'
         $factcheck = Invoke-ShippedSelect '-Type factcheck'
-        $review.ExitCode -eq 0 -and $review.Json.executor.id -ceq 'agy-review' -and $review.Json.executor.platform -ceq 'antigravity' -and $review.Json.executor.model -ceq 'gemini-4-neon' -and $review.Json.executor.effort -ceq 'high' -and
-        $null -eq $review.Json.executor.PSObject.Properties['profile'] -and $review.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and
+        $review.ExitCode -eq 0 -and $review.Json.executor.id -ceq 'codex-review' -and $review.Json.executor.platform -ceq 'codex' -and $review.Json.executor.entry -ceq 'scripts/Invoke-CodexRun.ps1' -and
+        $agyReview.ExitCode -eq 0 -and $agyReview.Json.executor.id -ceq 'agy-review' -and $agyReview.Json.executor.platform -ceq 'antigravity' -and $agyReview.Json.executor.model -ceq 'gemini-4-neon' -and $agyReview.Json.executor.effort -ceq 'high' -and
+        $null -eq $agyReview.Json.executor.PSObject.Properties['profile'] -and $agyReview.Json.executor.entry -ceq 'scripts/Invoke-AgyRun.ps1' -and
         $factcheck.Json.executor.id -ceq 'agy-factcheck'
     }
     Test-Case AG02 {
@@ -1594,25 +1596,25 @@ try {
         $edit.Json.executor.id -ceq 'haiku' -and $design.Json.executor.id -ceq 'opus'
     }
     Test-Case AG03 {
-        # 外部審查的候選只有兩位外部審查者（agy-review 先於 codex-review），Claude 審查者因缺少 external-review 標籤排除；實作者家族不參與排序
+        # 外部審查的候選只有兩位外部審查者（codex-review 先於 agy-review），Claude 審查者因缺少 external-review 標籤排除；實作者家族不參與排序
         $r = Invoke-ShippedSelect '-Type review -Tags external-review'
         $reasons = @{}
         foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'agy-review,codex-review' -and
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and @($r.Json.unmetPreferences).Count -eq 0 -and (@($r.Json.candidates) -join ',') -ceq 'codex-review,agy-review' -and
         $reasons['sonnet'] -ceq 'tag-missing:external-review' -and $reasons['opus'] -ceq 'tag-missing:external-review'
     }
     Test-Case AG04 {
-        # 外部審查的 antigravity 離線時改派同類 Codex，兩者都離線時略過（omitted，不改由 Claude 補審）
-        $codex = Invoke-ShippedSelect '-Type review -Tags external-review -Offline agy-review'
+        # 外部審查的 Codex 離線時改派 antigravity 備援，兩者都離線時略過（omitted，不改由 Claude 補審）；factcheck 的 antigravity 離線時改派同類 Codex
+        $agy = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review'
         $none = Invoke-ShippedSelect '-Type review -Tags external-review -Offline agy-review,codex-review'
         $factcheck = Invoke-ShippedSelect '-Type factcheck -Offline agy-factcheck'
-        $codex.Json.executor.id -ceq 'codex-review' -and $none.ExitCode -eq 21 -and $none.Json.status -ceq 'omitted' -and $null -eq $none.Json.executor -and
+        $agy.Json.executor.id -ceq 'agy-review' -and $none.ExitCode -eq 21 -and $none.Json.status -ceq 'omitted' -and $null -eq $none.Json.executor -and
         $factcheck.Json.executor.id -ceq 'codex-factcheck'
     }
     Test-Case AG05 {
-        # 未完成次數達上限的 antigravity 執行者略過，改選下一位
-        $r = Invoke-ShippedSelect ('-Type review -Tags external-review -Incomplete agy-review:' + $shippedRegistryRaw.maxIncomplete)
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review'
+        # 未完成次數達上限的外部審查者略過，改選下一位（Codex 先，達上限後改選 agy-review）
+        $r = Invoke-ShippedSelect ('-Type review -Tags external-review -Incomplete codex-review:' + $shippedRegistryRaw.maxIncomplete)
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and @($r.Json.skipped | Where-Object { $_.id -ceq 'codex-review' -and $_.reason -ceq 'incomplete-limit' }).Count -eq 1
     }
     Test-Case AG06 {
         # -Describe 列出五位 antigravity 執行者，輸出 model 與 effort，沒有 profile、selfRepair 與 profileSettings，並附 agyEfforts
@@ -1624,38 +1626,45 @@ try {
         @($rows | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.model) -or [string]::IsNullOrWhiteSpace([string]$_.effort) }).Count -eq 0 -and (@($r.Json.agyEfforts) -join ',') -ceq 'low,medium,high,xhigh'
     }
     Test-Case AG07 {
-        # 健康記錄檔不存在時 labels.agyHealth.state 為 absent，仍選 antigravity
+        # 健康記錄檔不存在時 labels.agyHealth.state 為 absent，仍可選 antigravity（Codex 優先，離線後備援為 agy-review）
         $env1 = New-AgyHealthEnvironment 'absent'
-        $r = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and $r.Json.labels.agyHealth.state -ceq 'absent' -and $r.Json.labels.agyHealth.path -ceq $env1.Health -and @($r.Json.skipped).Count -eq 0
+        $r = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and $r.Json.labels.agyHealth.state -ceq 'absent' -and $r.Json.labels.agyHealth.path -ceq $env1.Health -and (@($r.Json.skipped | ForEach-Object { $_.id }) -join ',') -ceq 'codex-review'
     }
     Test-Case AG08 {
-        # usage-limit 有效時全部 antigravity 執行者都略過，原因為 agy-health，改選 Codex；到期後恢復
+        # usage-limit 有效時全部 antigravity 執行者都略過，原因為 agy-health：外部審查（Codex 離線時備援為 agy-review）沒有可用者而 omitted，factcheck 改選 Codex；到期後恢復；預設選派時 codex-review 先被選中，排在後面的 agy-review 不再判定，因此不出現在 skipped（健康記錄在選派前已讀入）
         $env1 = New-AgyHealthEnvironment 'usage' -Entry @(New-AgyHealthEntry 'usage-limit' -ExpiresUtc '2026-12-04T01:00:00Z')
-        $blocked = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $blocked = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
+        $default = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
         $factcheck = Invoke-ShippedSelect '-Type factcheck' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
-        $expired = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $env1.Machine, '-NowUtc', '2026-12-04T01:00:00Z'))
+        $expired = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $env1.Machine, '-NowUtc', '2026-12-04T01:00:00Z'))
         $row = @($blocked.Json.skipped | Where-Object { $_.id -ceq 'agy-review' })[0]
-        $blocked.Json.executor.id -ceq 'codex-review' -and $blocked.Json.labels.agyHealth.state -ceq 'ok' -and $row.reason -ceq 'agy-health' -and (@($row.kinds) -join ',') -ceq 'usage-limit' -and
+        $fcRow = @($factcheck.Json.skipped | Where-Object { $_.id -ceq 'agy-factcheck' })[0]
+        $blocked.ExitCode -eq 21 -and $blocked.Json.status -ceq 'omitted' -and $blocked.Json.labels.agyHealth.state -ceq 'ok' -and $row.reason -ceq 'agy-health' -and (@($row.kinds) -join ',') -ceq 'usage-limit' -and
+        $default.Json.executor.id -ceq 'codex-review' -and @($default.Json.skipped).Count -eq 0 -and
         $factcheck.Json.executor.id -ceq 'codex-factcheck' -and @($factcheck.Json.skipped | Where-Object { $_.id -ceq 'agy-factcheck' }).Count -eq 1 -and
-        $blocked.Json.dispatchLine -match 'Antigravity 額度用完' -and $expired.Json.executor.id -ceq 'agy-review' -and @($expired.Json.skipped).Count -eq 0
+        $fcRow.reason -ceq 'agy-health' -and (@($fcRow.kinds) -join ',') -ceq 'usage-limit' -and $factcheck.Json.dispatchLine -match 'Antigravity 額度用完' -and
+        $blocked.Json.dispatchLine -match 'Antigravity 額度用完' -and $expired.Json.executor.id -ceq 'agy-review' -and (@($expired.Json.skipped | ForEach-Object { $_.id }) -join ',') -ceq 'codex-review'
     }
     Test-Case AG09 {
-        # model-not-supported 只擋 model 相同的執行者
+        # model-not-supported 只擋 model 相同的執行者（Codex 離線時外部審查的備援為 agy-review，據此觀察 agy-review 是否被擋）
         $same = New-AgyHealthEnvironment 'unsupported-same' -Entry @(New-AgyHealthEntry 'model-not-supported' -Model 'gemini-4-neon')
         $other = New-AgyHealthEnvironment 'unsupported-other' -Entry @(New-AgyHealthEntry 'model-not-supported' -Model 'gemini-other')
-        $blocked = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $same.Machine) + $agyNow)
-        $free = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $other.Machine) + $agyNow)
+        $blocked = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $same.Machine) + $agyNow)
+        $free = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $other.Machine) + $agyNow)
+        $fcBlocked = Invoke-ShippedSelect '-Type factcheck' (@('-MachineConfigPath', $same.Machine) + $agyNow)
         $row = @($blocked.Json.skipped | Where-Object { $_.id -ceq 'agy-review' })[0]
-        $blocked.Json.executor.id -ceq 'codex-review' -and (@($row.kinds) -join ',') -ceq 'model-not-supported' -and $blocked.Json.dispatchLine -match 'Antigravity 不支援該 model' -and
-        $free.Json.executor.id -ceq 'agy-review' -and @($free.Json.skipped).Count -eq 0
+        $fcRow = @($fcBlocked.Json.skipped | Where-Object { $_.id -ceq 'agy-factcheck' })[0]
+        $blocked.ExitCode -eq 21 -and $blocked.Json.status -ceq 'omitted' -and (@($row.kinds) -join ',') -ceq 'model-not-supported' -and $blocked.Json.dispatchLine -match 'Antigravity 不支援該 model' -and
+        $fcBlocked.Json.executor.id -ceq 'codex-factcheck' -and $fcRow.reason -ceq 'agy-health' -and (@($fcRow.kinds) -join ',') -ceq 'model-not-supported' -and
+        $free.Json.executor.id -ceq 'agy-review' -and (@($free.Json.skipped | ForEach-Object { $_.id }) -join ',') -ceq 'codex-review'
     }
     Test-Case AG10 {
-        # 健康記錄檔毀損時 state 為 invalid，不擋任何 antigravity 執行者
+        # 健康記錄檔毀損時 state 為 invalid，不擋任何 antigravity 執行者（Codex 離線後備援仍選 agy-review）
         $bad = New-AgyHealthEnvironment 'invalid' -RawText '{ not json'
         $wrongSchema = New-AgyHealthEnvironment 'wrong-schema' -RawText '{"schema":"other","entries":[]}'
-        $a = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $bad.Machine) + $agyNow)
-        $b = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $wrongSchema.Machine) + $agyNow)
+        $a = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $bad.Machine) + $agyNow)
+        $b = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $wrongSchema.Machine) + $agyNow)
         $a.ExitCode -eq 0 -and $a.Json.executor.id -ceq 'agy-review' -and $a.Json.labels.agyHealth.state -ceq 'invalid' -and $b.Json.labels.agyHealth.state -ceq 'invalid' -and $b.Json.executor.id -ceq 'agy-review'
     }
     Test-Case AG11 {
@@ -1664,7 +1673,7 @@ try {
         $before = [IO.File]::ReadAllText($env1.Health)
         $r = Invoke-ShippedSelect '-Type test' (@('-MachineConfigPath', $env1.Machine) + $agyNow)
         $absent = New-AgyHealthEnvironment 'readonly-absent'
-        $null = Invoke-ShippedSelect '-Type review -Tags external-review' (@('-MachineConfigPath', $absent.Machine) + $agyNow)
+        $null = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $absent.Machine) + $agyNow)
         $r.Json.executor.id -ceq 'codex-test' -and (@($r.Json.skipped | ForEach-Object { $_.id }) -join ',') -ceq 'agy-test' -and [IO.File]::ReadAllText($env1.Health) -ceq $before -and -not (Test-Path -LiteralPath $absent.Health)
     }
     Test-Case AG12 {
@@ -1755,15 +1764,15 @@ try {
         $offline.ExitCode -eq 22 -and $offline.Json.reason -ceq 'offline' -and $null -eq $offline.Json.executor -and $sonnetUsed.Json.executor.id -ceq 'opus'
     }
     Test-Case RT04 {
-        # 外部審查（external-review）：agy-review 先、codex-review 次之；Claude 審查者排除；達未完成上限（3）換下一位。
+        # 外部審查（external-review）：codex-review 先、agy-review 次之；Claude 審查者排除；達未完成上限（3）換下一位。
         $r = Invoke-ShippedSelect '-Type review -Tags external-review'
         $reasons = @{}
         foreach ($row in $r.Json.considered) { $reasons[$row.id] = $row.reason }
-        $next = Invoke-ShippedSelect '-Type review -Tags external-review -Offline agy-review'
-        $limit = Invoke-ShippedSelect '-Type review -Tags external-review -Incomplete agy-review:3'
-        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'agy-review' -and (@($r.Json.candidates) -join ',') -ceq 'agy-review,codex-review' -and
+        $next = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review'
+        $limit = Invoke-ShippedSelect '-Type review -Tags external-review -Incomplete codex-review:3'
+        $r.ExitCode -eq 0 -and $r.Json.executor.id -ceq 'codex-review' -and (@($r.Json.candidates) -join ',') -ceq 'codex-review,agy-review' -and
         $reasons['sonnet'] -ceq 'tag-missing:external-review' -and $reasons['opus'] -ceq 'tag-missing:external-review' -and
-        $next.Json.executor.id -ceq 'codex-review' -and $limit.Json.executor.id -ceq 'codex-review' -and @($limit.Json.skipped | Where-Object { $_.id -ceq 'agy-review' -and $_.reason -ceq 'incomplete-limit' }).Count -eq 1
+        $next.Json.executor.id -ceq 'agy-review' -and $limit.Json.executor.id -ceq 'agy-review' -and @($limit.Json.skipped | Where-Object { $_.id -ceq 'codex-review' -and $_.reason -ceq 'incomplete-limit' }).Count -eq 1
     }
     Test-Case RT05 {
         # 外部審查者全部不可用（離線、達上限、帳號或 agy 健康記錄）一律為 omitted、結束碼 21、不選 Claude 執行者；判定行以「不執行」開頭並列出略過原因。
@@ -1772,9 +1781,9 @@ try {
         $agyHealth = New-AgyHealthEnvironment 'rt05' -Entry @(New-AgyHealthEntry 'usage-limit' -ExpiresUtc '2026-12-04T01:00:00Z')
         $health = Invoke-ShippedSelect '-Type review -Tags external-review -Offline codex-review' (@('-MachineConfigPath', $agyHealth.Machine) + $agyNow)
         $healthSkips = @($health.Json.skipped | ForEach-Object { $_.id + ':' + $_.reason }) -join ','
-        $offline.ExitCode -eq 21 -and $offline.Json.status -ceq 'omitted' -and $null -eq $offline.Json.executor -and $offline.Json.dispatchLine.StartsWith('[派工] 不執行，沒有可用的執行者，這項工作可以不做：審查；已略過 agy-review（離線）、codex-review（離線）') -and
+        $offline.ExitCode -eq 21 -and $offline.Json.status -ceq 'omitted' -and $null -eq $offline.Json.executor -and $offline.Json.dispatchLine.StartsWith('[派工] 不執行，沒有可用的執行者，這項工作可以不做：審查；已略過 codex-review（離線）、agy-review（離線）') -and
         $limit.ExitCode -eq 21 -and $limit.Json.status -ceq 'omitted' -and $limit.Json.reason -ceq 'all-candidates-exhausted' -and
-        $health.ExitCode -eq 21 -and $health.Json.status -ceq 'omitted' -and $healthSkips -ceq 'agy-review:agy-health,codex-review:offline'
+        $health.ExitCode -eq 21 -and $health.Json.status -ceq 'omitted' -and $healthSkips -ceq 'codex-review:offline,agy-review:agy-health'
     }
     Test-Case RT06 {
         # 帶 -Label：判定行標示層級（深審、輕審、外部審查）。
@@ -1783,7 +1792,7 @@ try {
         $external = Invoke-ShippedSelect '-Type review -Tags external-review -Label 外部審查'
         $skipped = Invoke-ShippedSelect '-Type review -Tags external-review -Label 外部審查 -Offline agy-review,codex-review'
         $deep.Json.dispatchLine -ceq '[派工] 交給 Opus subagent：深審，審查' -and $light.Json.dispatchLine -ceq '[派工] 交給 Sonnet subagent：輕審，審查' -and
-        $external.Json.dispatchLine -ceq '[派工] 交給 Antigravity review：外部審查，審查' -and $skipped.Json.dispatchLine.StartsWith('[派工] 不執行，沒有可用的執行者，這項工作可以不做：外部審查，審查；已略過 ')
+        $external.Json.dispatchLine -ceq '[派工] 交給 Codex review：外部審查，審查' -and $skipped.Json.dispatchLine.StartsWith('[派工] 不執行，沒有可用的執行者，這項工作可以不做：外部審查，審查；已略過 ')
     }
     Test-Case RT07 {
         # review 以外的類型上限不變：sonnet 在 edit 上的未完成上限仍為登錄表 maxIncomplete（3），1 次不略過；達 3 次才換 opus。
