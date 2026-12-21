@@ -106,7 +106,7 @@ finding 的觸發條件依賴目標條文沒有明列的輸入組合、設定或
 
 - 環境成因例示：缺外部前置條件。工具呼叫被拒絕時，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」開頭的拒絕規定處理，由協調者依 `instructions.md` §1.2「拒絕不繞過」判定屬防護或環境限制，不以「派工後補做」收尾。
 - 改派對象：依登錄表選出的其他執行者。外部執行者的入口回報全數不可用（`Invoke-CodexRun.ps1` 的 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted`，`Invoke-AgyRun.ps1` 的結束碼 4）時依 `rules/claude/30-dispatch.md`「離線改派」由選派入口回傳承接者（Codex 入口在此之前已自動更換帳號）。外部審查改由選派入口以 `-Tags external-review` 選出的另一位外部審查者承接，沒有時為 `omitted`，略過外部審查，不改由 Claude 補審；事實查核與測試取證改由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由 Claude 執行者承接。改派不屬補做。協調者判定環境成因而改派時記為 exceptions「替代方案」；因外部執行者不可用而由選派入口選出承接者時不另記。
-- 補做紀錄：完成補做的主 Agent 追加 exceptions「派工後補做」，固定四欄填寫如下。
+- 補做紀錄：協調者在回收覆核後追加 exceptions「派工後補做」，收尾者為主 Agent 或 Claude subagent 皆同，固定四欄填寫如下。
   - 內容：補做範圍（檔案、行數、驗證命令）與來源 `dispatchSlug`。
   - 依據：派工端無法完成的原因，以及小型修改例外四項的實測值（檔案數、行數、命令數）。
   - 位置：檔案與行號或 T-code。
