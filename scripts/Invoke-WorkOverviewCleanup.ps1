@@ -265,6 +265,37 @@ function Test-SameFile {
     return (Get-FileHash -LiteralPath $Left -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Right -Algorithm SHA256).Hash
 }
 
+function Get-LineWorktreeEntries {
+    [CmdletBinding()]
+    param([string]$WorkRoot, [string]$Slug, [object]$Repository)
+
+    # 持有這條線的連結工作樹：WorkRoot 自己是連結工作樹，或其他連結工作樹的 line.json 登記了同一條線。
+    if ($null -eq $Repository) { return @() }
+    $path = Get-FullPath $WorkRoot
+    $found = [Collections.Generic.List[object]]::new()
+    foreach ($entry in $Repository.Entries) {
+        if ([string]::Equals($entry.Path, $Repository.Main, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ([string]::Equals($entry.Path, $path, [StringComparison]::OrdinalIgnoreCase)) { $found.Add($entry); continue }
+        $linePath = Join-Path $entry.Path "$script:SessionRoot\handoff\$Slug\line.json"
+        try {
+            $attributes = $null
+            try { $attributes = [IO.File]::GetAttributes($linePath) }
+            catch [IO.FileNotFoundException] { }
+            catch [IO.DirectoryNotFoundException] { }
+            if ($null -eq $attributes) { continue }
+            if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or (Test-ReparsePath $linePath $entry.Path)) { throw '連結點' }
+            $manifest = Get-Content -LiteralPath $linePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -eq $manifest) { throw 'line.json 內容為空' }
+            if ((Get-PropertyValue $manifest 'line-slug') -eq $Slug) { $found.Add($entry) }
+        }
+        catch {
+            # line.json 存在卻無法確認內容：無法判定這個工作樹是否持有該線，以沒有分支的項目回傳，讓呼叫端列為「分支狀態無法判定」。
+            $found.Add([pscustomobject]@{ Path = $entry.Path; Branch = $null; Locked = $false; Prunable = $false })
+        }
+    }
+    return $found.ToArray()
+}
+
 function Get-LineClosure {
     [CmdletBinding()]
     param([string]$WorkRoot, [string]$Slug, [object]$Repository, [object]$SessionState)
@@ -297,7 +328,14 @@ function Get-LineClosure {
     elseif (@($SessionState.Sessions | Where-Object { (Test-ActiveSession $_) -and (Get-PropertyValue $_ 'name') -eq $Slug }).Count -gt 0) { $reasons.Add('同名 Session 使用中') }
     if (-not $explicit) {
         if ($null -eq $Repository -or -not $Repository.MergedKnown -or $null -eq $Repository.Features) { $reasons.Add('分支狀態無法判定') }
-        elseif ($Repository.Features.Contains('feature/' + $Slug) -and $Repository.Merged -notcontains ('feature/' + $Slug)) { $reasons.Add('工作線分支尚未合入主分支') }
+        else {
+            if ($Repository.Features.Contains('feature/' + $Slug) -and $Repository.Merged -notcontains ('feature/' + $Slug)) { $reasons.Add('工作線分支尚未合入主分支') }
+            # 外部建立的連結工作樹（分支名稱不一定是 feature/<slug>）：以工作樹判定，持有這條線的連結工作樹目前的分支即線分支；主 checkout 的線列也要檢查。
+            foreach ($linkedEntry in @(Get-LineWorktreeEntries $WorkRoot $Slug $Repository)) {
+                if ([string]::IsNullOrEmpty($linkedEntry.Branch)) { if ($reasons -notcontains '分支狀態無法判定') { $reasons.Add('分支狀態無法判定') } }
+                elseif ($Repository.Merged -notcontains $linkedEntry.Branch -and $reasons -notcontains '工作線分支尚未合入主分支') { $reasons.Add('工作線分支尚未合入主分支') }
+            }
+        }
         if ($null -ne $Repository -and -not [string]::Equals($WorkRoot, $Repository.Main, [StringComparison]::OrdinalIgnoreCase)) {
             foreach ($name in $script:ReservedNames) {
                 $local = Join-Path $WorkRoot "$script:SessionRoot\handoff\$Slug\$name"

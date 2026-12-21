@@ -60,7 +60,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 登記者與登記時機由 `instructions.md` §1.4「工作產物落點」規定。登記操作如下。
 
 1. 從需求的核心目的推導小寫英數單字，以連字號串接為候選值，確認符合 `^[a-z0-9]+(?:-[a-z0-9]+)*$`。無法取得有效候選值時，停止派遣並要求使用者補充需求的核心目的，不設定預設 slug。
-2. 對尚未登記線的對話，以不帶 `-Force` 的目錄建立操作保留 `<work-root>/.local/ai-sessions/handoff/<candidate>/`。目錄已存在或建立競爭失敗時，依序改用 `<candidate>-2`、`<candidate>-3`，直到成功建立為止。已存在但缺少 `line.json` 的目錄仍視為已占用。
+2. 對尚未登記線的對話，以不帶 `-Force` 的目錄建立操作保留 `<work-root>/.local/ai-sessions/handoff/<candidate>/`。目錄已存在或建立競爭失敗時，依序改用 `<candidate>-2`、`<candidate>-3`，直到成功建立為止。已存在但缺少 `line.json` 的目錄仍視為已占用。work-root 屬於有多個工作樹的 repo 時，同一 repo 其他工作樹（`git worktree list --porcelain` 列出者，含主 checkout 與連結工作樹）的 `.local/ai-sessions/handoff/<candidate>/` 存在也視為已占用，例外是該目錄是本線要接續的同一條線（依 `instructions.md` §1.5「連結工作樹」複製進來）。目的是避免落地歸還本機資料時覆蓋另一條同名的線。
 3. 目錄保留成功後立即寫入 `line.json`。寫入失敗時停止後續交接檔寫入，保留該目錄作為已占用的候選值，並回報錯誤。
 
 ```json

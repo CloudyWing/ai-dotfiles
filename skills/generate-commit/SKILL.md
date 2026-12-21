@@ -39,7 +39,7 @@ policy.allow_implicit_invocation: true
 
 下列兩項例外中，分筆不依主題判定。
 
-- **回收檢查點**：commit 落在尚未落地的線分支 `feature/<lineSlug>` 時，協調者每次回收覆核後，把本次回收的全部改動建為一筆回收檢查點 commit，不依主題分組，也不依段落切分。主題分組由 `git-workflow` skill「落地程序」第 1 步的依主題重整一次完成。目的是避免同一段 diff 在每次回收時重複切分，而後續回收又改到前面的主題。線分支上不經回收的 commit（例如協調者自理的小型修改）與直接在整合分支上的 commit 不適用本項，依本節一般規則分組；初次發佈前例外成立時依該項。
+- **回收檢查點**：commit 落在尚未落地的線分支（判定見 `git-workflow` skill「線分支的判定」）時，協調者每次回收覆核後，把本次回收的全部改動建為一筆回收檢查點 commit，不依主題分組，也不依段落切分。主題分組由 `git-workflow` skill「落地程序」第 1 步的依主題重整一次完成。目的是避免同一段 diff 在每次回收時重複切分，而後續回收又改到前面的主題。線分支上不經回收的 commit（例如協調者自理的小型修改）與直接在整合分支上的 commit 不適用本項，依本節一般規則分組；初次發佈前例外成立時依該項。
 - **初次發佈前**：`git-workflow` 註記為 `release-flow`、尚無版本標籤，且主分支未推送時（判定依 `git-workflow` skill `references/release-flow.md`「版本標籤判定」與「遠端分支判定」），commit 不依主題分組，線分支落地前也不依主題重整。這段歷史在初次發佈時依 `git-workflow` skill `references/release-flow.md`「壓縮成初始 commit」合為一筆，分組結果不會留下。主分支推送後或第一個版本標籤建立後恢復本節。不發佈而首次推送主分支時，推送前同樣壓成一筆初始 commit，見 `git-workflow` skill `references/release-flow.md`「初次發佈前」。
 
 兩項例外的 commit 可能含多個主題，type 依該筆改動的主要部分判定，「條列數量」不適用。

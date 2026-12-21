@@ -18,7 +18,7 @@
 | 目前分支 | commit | 啟動 Workflow |
 | --- | --- | --- |
 | `release/*`、`hotfix/*` | 允許 | 允許 |
-| 本線的 `feature/<lineSlug>`，upstream 為 `release/*` 或 `hotfix/*` | 允許 | 允許 |
+| 本線的線分支（依本體「線分支的判定」），整合分支為 `release/*` 或 `hotfix/*` | 允許 | 允許 |
 | `main` | 只允許純文件修改 | 停止並詢問版號（分支種類與版號），依回答建立對應分支並切換後繼續 |
 | 其他分支或 detached HEAD | 停止回報 | 停止回報 |
 
@@ -29,7 +29,7 @@
 
 ## 線分支落地
 
-依本體「線分支與獨立 worktree」的落地程序，以線分支的 upstream（`release/*`、`hotfix/*`，尚無版本標籤時為 `main`）為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於「合併前流程」完成。落地前依落地程序第 1 步整理為主題粒度，「初次發佈前」的 `main` 未推送時依該節略過。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
+依本體「線分支與獨立 worktree」的落地程序，以本線的整合分支（依本體「線分支的判定」，為 `release/*`、`hotfix/*`，尚無版本標籤時為 `main`），用 `git merge --ff-only <線分支>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於「合併前流程」完成。落地前依落地程序第 1 步整理為主題粒度，「初次發佈前」的 `main` 未推送時依該節略過。落地到 release 或 hotfix 分支不等於發佈，發佈依「合併前流程」每次取得使用者當輪授權。
 
 ## 初次發佈前
 
@@ -44,7 +44,7 @@
 | 目前分支 | commit | 啟動 Workflow |
 | --- | --- | --- |
 | `main` | 允許 | 允許，不詢問版號 |
-| 本線的 `feature/<lineSlug>`，upstream 為 `main` | 允許 | 允許 |
+| 本線的線分支（依本體「線分支的判定」），整合分支為 `main` | 允許 | 允許 |
 | 其他分支或 detached HEAD | 停止回報 | 停止回報 |
 
 - 開發期間 commit 的變更集含 `CHANGELOG.md` 時，處置與已有版本標籤時相同，CHANGELOG 在初次發佈流程才寫入。

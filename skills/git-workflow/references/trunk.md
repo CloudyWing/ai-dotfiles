@@ -11,18 +11,18 @@
 | 目前分支 | commit |
 | --- | --- |
 | `main` | 允許，適用本體「線分支與獨立 worktree」判定為直接在整合分支的工作 |
-| 本線的 `feature/<lineSlug>` | 允許 |
+| 本線的線分支（依本體「線分支的判定」） | 允許 |
 | 其他分支（`backup/*`、其他線的 `feature/*`）或 detached HEAD | 停止回報，不 commit |
 
 ## 啟動 Workflow 檢查
 
-- 確認 Phase 數 = 1 的線目前分支為 `main`。
-- 確認 Phase 數 >= 2 的線已依本體「線分支與獨立 worktree」的建立程序開出 `feature/<lineSlug>`，且目前位於該 worktree。
+- 確認 Phase 數 = 1 的線目前分支為 `main`，或目前位於登記本線的外部工作樹（本體「線分支的判定」）。
+- 確認 Phase 數 >= 2 的線已依本體「線分支與獨立 worktree」的建立程序開出 `feature/<lineSlug>` 並位於該 worktree，或目前位於登記本線的外部工作樹（本體「線分支的判定」）。
 - 目前分支不符上列任一情形時停止回報。
 
 ## 線分支落地
 
-依本體「線分支與獨立 worktree」的落地程序，以 `main` 為整合分支，用 `git merge --ff-only feature/<lineSlug>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於 push 前完成。落地前依落地程序第 1 步整理為主題粒度。
+依本體「線分支與獨立 worktree」的落地程序，以 `main` 為整合分支，用 `git merge --ff-only <線分支>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於 push 前完成。落地前依落地程序第 1 步整理為主題粒度。
 
 ## 尚未推送前的修正
 

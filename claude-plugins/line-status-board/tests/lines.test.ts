@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 import type { Dispatch, DispatchRun } from '../hooks/board/dispatch'
-import { COORDINATION_LINE_SLUG, INACTIVE_AFTER_MS, STAGE_LABELS, STALE_CUTOFF_MS, checkpointKind, classifyLines, isLanded, isLine, isListedLine, lineStage, mergeLines, mapSessionToLine, lineTone, parseFeatureBranches } from '../hooks/board/lines'
+import { COORDINATION_LINE_SLUG, INACTIVE_AFTER_MS, STAGE_LABELS, STALE_CUTOFF_MS, checkpointKind, classifyLines, isLanded, isLine, isListedLine, lineOwnerRoots, lineStage, mergeLines, mapSessionToLine, lineTone, parseFeatureBranches } from '../hooks/board/lines'
 import type { Line, MergedLine, StageContext } from '../hooks/board/lines'
+import { DETACHED_BRANCH } from '../hooks/board/workroots'
+import type { Root } from '../hooks/board/workroots'
 import { DIM_AFTER_MS, STALE_MS } from '../hooks/board/common'
 import type { Document } from '../hooks/board/script'
 
@@ -216,6 +218,66 @@ test('P6-c landed conditions', () => {
   expect(isLanded(line, { ...context, branches: null })).toBe(false)
   expect(isLanded({ ...line, Error: 'x' }, context)).toBe(false)
   expect(isLanded({ ...line, WorkRoot: 'D:\\other' }, context)).toBe(false)
+})
+
+test('landed external worktree judges by the worktree branch, not by the branch name', () => {
+  const external = 'C:\\Users\\X\\.ai-agents\\.claude\\worktrees\\client-annotate-364906'
+  const branch = 'feature/client-annotate-364906'
+  const ext = { LineSlug: 'client-annotate', WorkRoot: external, CheckpointType: 'developer-collected' }
+  const main = { ...ext, WorkRoot: root }
+  const rootsWith = (fields: Partial<Root>): Root[] => [{ Path: root, IsLinkedWorktree: false }, { Path: external, IsLinkedWorktree: true, Branch: branch, MainAhead: 0, ...fields }]
+  const contextOf = (fields: Partial<Root>, branches: ReadonlySet<string> | null = new Set([branch])) => ({ rawLines: [ext, main], workRoots: rootsWith(fields), currentRoots: [root, external], branches })
+  // 分支領先主分支：未落地；落地後工作樹與分支仍在，但 MainAhead 為 0：已落地。
+  expect(isLanded(ext, contextOf({ MainAhead: 2 }))).toBe(false)
+  expect(isLanded(ext, contextOf({ MainAhead: 0 }))).toBe(true)
+  expect(isLanded(ext, contextOf({ MainAhead: 0 }, new Set<string>()))).toBe(true)
+  // MainAhead 未知或未在分支上：不算已落地。
+  expect(isLanded(ext, contextOf({ MainAhead: null }))).toBe(false)
+  expect(isLanded(ext, contextOf({ MainAhead: undefined }))).toBe(false)
+  expect(isLanded(ext, contextOf({ Branch: DETACHED_BRANCH, MainAhead: 0 }))).toBe(false)
+  // 工作樹查詢失敗（Error，沒有 Branch）：fail-closed，不算已落地；沒有 Error 也沒有 Branch 的舊資料沿用原判定。
+  expect(isLanded(ext, contextOf({ Error: 'git failed', Branch: null, MainAhead: null }))).toBe(false)
+  expect(isLanded(ext, contextOf({ Error: 'git failed', MainAhead: 0 }))).toBe(false)
+  // 原有條件仍適用：沒有主 checkout 的複本、檢查點類型不是 developer-collected、branches 未知。
+  expect(isLanded(ext, { ...contextOf({ MainAhead: 0 }), rawLines: [ext] })).toBe(false)
+  expect(isLanded({ ...ext, CheckpointType: 'design-accepted' }, contextOf({ MainAhead: 0 }))).toBe(false)
+  expect(isLanded(ext, contextOf({ MainAhead: 0 }, null))).toBe(false)
+  // 工作樹分支剛好命名為 feature/<slug>：由持有該線的工作樹 checkout 時改以 MainAhead 判定。
+  const same = { LineSlug: 'same-name', WorkRoot: external, CheckpointType: 'developer-collected' }
+  const sameContext = (fields: Partial<Root>, branches: ReadonlySet<string> = new Set(['feature/same-name'])) => ({ rawLines: [same, { ...same, WorkRoot: root }], workRoots: rootsWith({ Branch: 'feature/same-name', ...fields }), currentRoots: [root, external], branches })
+  expect(isLanded(same, sameContext({ MainAhead: 0 }))).toBe(true)
+  expect(isLanded(same, sameContext({ MainAhead: 3 }))).toBe(false)
+  // feature/<slug> 分支不是持有該線的工作樹所在的分支時，仍視為尚未落地。
+  expect(isLanded(same, sameContext({ Branch: 'feature/other-name', MainAhead: 0 }))).toBe(false)
+})
+
+test('landed external worktree keeps the build-procedure form working', () => {
+  // 建立程序形態：工作樹分支為 feature/<slug>，沒有 Branch 欄位的舊資料沿用原判定。
+  const built = { LineSlug: 'a', WorkRoot: linked, CheckpointType: 'developer-collected' }
+  const context = { rawLines: [built, { ...built, WorkRoot: root }], workRoots: doc.workRoots, currentRoots: [root, linked], branches: new Set<string>() }
+  expect(isLanded(built, context)).toBe(true)
+  expect(isLanded(built, { ...context, branches: new Set(['feature/a']) })).toBe(false)
+  // 帶 Branch 的工作樹（feature/<slug>）：領先時未落地，歸零後落地。
+  const withBranch = (fields: Partial<Root>): Root[] => [{ Path: root, IsLinkedWorktree: false }, { Path: linked, IsLinkedWorktree: true, Branch: 'feature/a', ...fields }]
+  expect(isLanded(built, { ...context, workRoots: withBranch({ MainAhead: 1 }), branches: new Set(['feature/a']) })).toBe(false)
+  expect(isLanded(built, { ...context, workRoots: withBranch({ MainAhead: 0 }), branches: new Set(['feature/a']) })).toBe(true)
+  // 只有主 checkout 持有分支資訊的線不受影響。
+  expect(lineOwnerRoots('a', { ...context, workRoots: withBranch({}) }).map(item => item.Path)).toEqual([linked])
+  expect(lineOwnerRoots('zzz', context)).toEqual([])
+  expect(lineOwnerRoots('a', { ...context, currentRoots: [root] })).toEqual([])
+})
+
+test('lines stage infers implement from the external worktree branch being ahead of the main branch', () => {
+  const owner = (fields: Partial<Root>): Root => ({ Path: 'C:\\wt', IsLinkedWorktree: true, Branch: 'feature/client-annotate-364906', ...fields })
+  expect(lineStage(merged({ checkpoint: null }), stageContext({ ownerRoots: [owner({ MainAhead: 2 })] }))).toBe('implement')
+  expect(lineStage(merged({ checkpoint: null }), stageContext({ branches: null, ownerRoots: [owner({ MainAhead: 2 })] }))).toBe('implement')
+  expect(lineStage(merged({ checkpoint: null }), stageContext({ ownerRoots: [owner({ MainAhead: 0 })] }))).toBe('clarify')
+  expect(lineStage(merged({ checkpoint: null }), stageContext({ ownerRoots: [owner({ Branch: DETACHED_BRANCH, MainAhead: 2 })] }))).toBe('clarify')
+  expect(lineStage(merged({ checkpoint: null }), stageContext({ ownerRoots: [owner({ MainAhead: null })] }))).toBe('clarify')
+  expect(lineStage(merged({ checkpoint: null, hasSummary: true }), stageContext({ ownerRoots: [owner({ MainAhead: 0 })] }))).toBe('design')
+  // 有檢查點時仍依檢查點判定，未傳入 ownerRoots 的呼叫端行為不變。
+  expect(lineStage(merged({ checkpoint: 'other' }), stageContext({ ownerRoots: [owner({ MainAhead: 2 })] }))).toBe('unknown')
+  expect(lineStage(merged({ checkpoint: null }), stageContext())).toBe('clarify')
 })
 
 test('P2-d named line', () => {

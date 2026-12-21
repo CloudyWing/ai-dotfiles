@@ -3,7 +3,7 @@ import { ICON_SIZE, TONE_HEX, clockText, displayWidth, leafName, normalizePath, 
 import type { Result } from './common'
 import { buildAttention } from './attention'
 import { dispatchDetailText, dispatchRow, endedView, isOpenState, latestLineRun, lineDispatchBadge, lineHasOpenReview } from './dispatch'
-import { STAGE_LABELS, classifyLines, isLanded, lineStage, lineTone, mapSessionToLine, mergeLines } from './lines'
+import { STAGE_LABELS, classifyLines, isLanded, lineOwnerRoots, lineStage, lineTone, mapSessionToLine, mergeLines } from './lines'
 import type { LandedContext, MergedLine } from './lines'
 import { executorRows, executorSummary, quotaAccountRows } from './quota'
 import type { Document } from './script'
@@ -171,7 +171,7 @@ export function buildBoard(script: Result<Document>, sessions: Result<Session[]>
   const classified = classifyLines(merged, { nowMs, running, dispatch, landed })
   const lineRow = (line: MergedLine, withTokens = false): BoardRow => {
     if (line.error) return row(`${line.slug} · ${line.error}`, { tone: 'error', dot: 'error' })
-    const stage = lineStage(line, { branches, latestRun: latestLineRun(line.slug, dispatch), hasOpenReview: lineHasOpenReview(line.slug, dispatch), landed: landed.has(line.slug) })
+    const stage = lineStage(line, { branches, latestRun: latestLineRun(line.slug, dispatch), hasOpenReview: lineHasOpenReview(line.slug, dispatch), landed: landed.has(line.slug), ownerRoots: lineOwnerRoots(line.slug, landedContext) })
     const when = relativeTime(line.lastActivityMs, now)
     return row(line.slug, {
       dot: lineTone({ hasError: false, isRunning: running.has(line.slug) }),

@@ -535,6 +535,88 @@ try {
             $unknownPlan = (Invoke-Cleanup @($repo) -Target lines -Unknown).Value
             Assert-True (@($unknownPlan.items | Where-Object { $_.lineSlug -eq 'done' -and $_.category -eq 'all' -and $_.status -eq 'protected' }).Count -eq 1)
         }
+        # 外部建立的連結工作樹：分支名稱不是 feature/<lineSlug>，以工作樹判定線分支。
+        Test-Case EXT01 {
+            $extAhead = Join-Path $tempRoot 'ext-ahead'
+            $null = Invoke-TestGit $repo @('worktree', 'add', '-b', 'feature/ext-one-111', $extAhead)
+            Write-TestFile (Join-Path $extAhead 'tracked.txt') 'ext ahead'
+            $null = Invoke-TestGit $extAhead @('add', 'tracked.txt')
+            $null = Invoke-TestGit $extAhead @('commit', '-m', 'ext ahead fixture')
+            New-ClosedLine $repo 'ext-one'
+            New-ClosedLine $extAhead 'ext-one'
+            $plan = (Invoke-Cleanup @($repo, $extAhead) -Target lines).Value
+            $rows = @($plan.items | Where-Object { $_.lineSlug -eq 'ext-one' -and $_.root -ieq $extAhead })
+            Assert-True ($rows.Count -eq 1 -and $rows[0].category -eq 'all' -and $rows[0].status -eq 'protected') "未合入的外部工作樹分支應使線不結案：$($rows | ConvertTo-Json -Compress -Depth 4)"
+            Assert-True (($rows[0].reasons -join '') -match '工作線分支尚未合入主分支') "缺少未合入原因：$($rows[0].reasons -join '；')"
+        }
+        Test-Case EXT02 {
+            $extMerged = Join-Path $tempRoot 'ext-merged'
+            $null = Invoke-TestGit $repo @('worktree', 'add', '-b', 'feature/ext-two-222', $extMerged)
+            New-ClosedLine $repo 'ext-two'
+            New-ClosedLine $extMerged 'ext-two'
+            Write-TestFile (Join-Path $extMerged '.local\ai-sessions\history\ext-two\old.txt') 'history'
+            $plan = (Invoke-Cleanup @($repo, $extMerged) -Target lines).Value
+            $rows = @($plan.items | Where-Object { $_.lineSlug -eq 'ext-two' -and $_.root -ieq $extMerged })
+            Assert-True (@($rows | Where-Object { $_.category -eq 'all' }).Count -eq 0) "已合入的外部工作樹分支不應使線被保護：$($rows | ConvertTo-Json -Compress -Depth 4)"
+            Assert-True (@($rows | Where-Object { $_.category -eq 'history' -and $_.status -eq 'cleanable' }).Count -eq 1) "已合入時線應視為已結案：$($rows | ConvertTo-Json -Compress -Depth 4)"
+        }
+        Test-Case EXT03 {
+            $extDetached = Join-Path $tempRoot 'ext-detached'
+            $null = Invoke-TestGit $repo @('worktree', 'add', '--detach', $extDetached)
+            New-ClosedLine $repo 'ext-three'
+            New-ClosedLine $extDetached 'ext-three'
+            $plan = (Invoke-Cleanup @($repo, $extDetached) -Target lines).Value
+            $rows = @($plan.items | Where-Object { $_.lineSlug -eq 'ext-three' -and $_.root -ieq $extDetached })
+            Assert-True ($rows.Count -eq 1 -and $rows[0].category -eq 'all' -and $rows[0].status -eq 'protected') "detached 的外部工作樹應使線不結案：$($rows | ConvertTo-Json -Compress -Depth 4)"
+            Assert-True (($rows[0].reasons -join '') -match '分支狀態無法判定') "缺少分支狀態無法判定原因：$($rows[0].reasons -join '；')"
+        }
+        # 主 checkout 的線列：同一條線由其他連結工作樹持有時，以該工作樹的分支判定。
+        Test-Case EXT04 {
+            $extHolder = Join-Path $tempRoot 'ext-holder-ahead'
+            $null = Invoke-TestGit $repo @('worktree', 'add', '-b', 'feature/ext-four-444', $extHolder)
+            Write-TestFile (Join-Path $extHolder 'tracked.txt') 'ext holder ahead'
+            $null = Invoke-TestGit $extHolder @('add', 'tracked.txt')
+            $null = Invoke-TestGit $extHolder @('commit', '-m', 'ext holder ahead fixture')
+            New-ClosedLine $repo 'ext-four'
+            New-ClosedLine $extHolder 'ext-four'
+            $plan = (Invoke-Cleanup @($repo) -Target lines).Value
+            $rows = @($plan.items | Where-Object { $_.lineSlug -eq 'ext-four' -and $_.root -ieq $repo })
+            Assert-True ($rows.Count -eq 1 -and $rows[0].category -eq 'all' -and $rows[0].status -eq 'protected') "持有該線的連結工作樹分支未合入時，主 checkout 的線列應被保護：$($rows | ConvertTo-Json -Compress -Depth 4)"
+            Assert-True (($rows[0].reasons -join '') -match '工作線分支尚未合入主分支') "缺少未合入原因：$($rows[0].reasons -join '；')"
+        }
+        Test-Case EXT05 {
+            $extHolder = Join-Path $tempRoot 'ext-holder-merged'
+            $null = Invoke-TestGit $repo @('worktree', 'add', '-b', 'feature/ext-five-555', $extHolder)
+            New-ClosedLine $repo 'ext-five'
+            New-ClosedLine $extHolder 'ext-five'
+            Write-TestFile (Join-Path $repo '.local\ai-sessions\history\ext-five\old.txt') 'history'
+            $plan = (Invoke-Cleanup @($repo) -Target lines).Value
+            $rows = @($plan.items | Where-Object { $_.lineSlug -eq 'ext-five' -and $_.root -ieq $repo })
+            Assert-True (@($rows | Where-Object { $_.category -eq 'all' }).Count -eq 0) "持有該線的連結工作樹分支已合入時，不應擋下主 checkout 的線列：$($rows | ConvertTo-Json -Compress -Depth 4)"
+            Assert-True (@($rows | Where-Object { $_.category -eq 'history' -and $_.status -eq 'cleanable' }).Count -eq 1) "已合入時主 checkout 的線應視為已結案：$($rows | ConvertTo-Json -Compress -Depth 4)"
+        }
+        # 其他連結工作樹的 line.json 存在但無法確認內容：fail-closed；內容是別條線則不影響。
+        Test-Case EXT06 {
+            $extHolder = Join-Path $tempRoot 'ext-holder-unreadable'
+            $null = Invoke-TestGit $repo @('worktree', 'add', '-b', 'feature/ext-six-666', $extHolder)
+            New-ClosedLine $repo 'ext-six'
+            New-ClosedLine $extHolder 'ext-six'
+            Write-TestFile (Join-Path $extHolder '.local\ai-sessions\handoff\ext-six\line.json') '{ not json'
+            $plan = (Invoke-Cleanup @($repo) -Target lines).Value
+            $rows = @($plan.items | Where-Object { $_.lineSlug -eq 'ext-six' -and $_.root -ieq $repo })
+            Assert-True ($rows.Count -eq 1 -and $rows[0].category -eq 'all' -and $rows[0].status -eq 'protected') "line.json 無法解析時應 fail-closed：$($rows | ConvertTo-Json -Compress -Depth 4)"
+            Assert-True (($rows[0].reasons -join '') -match '分支狀態無法判定') "缺少分支狀態無法判定原因：$($rows[0].reasons -join '；')"
+        }
+        Test-Case EXT07 {
+            $extHolder = Join-Path $tempRoot 'ext-holder-other-slug'
+            $null = Invoke-TestGit $repo @('worktree', 'add', '-b', 'feature/ext-seven-777', $extHolder)
+            New-ClosedLine $repo 'ext-seven'
+            Write-TestFile (Join-Path $repo '.local\ai-sessions\history\ext-seven\old.txt') 'history'
+            Write-TestFile (Join-Path $extHolder '.local\ai-sessions\handoff\ext-seven\line.json') '{"line-slug":"another-line"}'
+            $plan = (Invoke-Cleanup @($repo) -Target lines).Value
+            $rows = @($plan.items | Where-Object { $_.lineSlug -eq 'ext-seven' -and $_.root -ieq $repo })
+            Assert-True (@($rows | Where-Object { $_.category -eq 'all' }).Count -eq 0 -and @($rows | Where-Object { $_.category -eq 'history' -and $_.status -eq 'cleanable' }).Count -eq 1) "line-slug 不符的工作樹不應擋下：$($rows | ConvertTo-Json -Compress -Depth 4)"
+        }
         Test-Case D08 {
             $plan = Invoke-Cleanup @($outer, $inner) -Target worktrees
             $outerRow = Get-ItemByPath $plan.Value $outer
@@ -585,7 +667,7 @@ try {
     catch {
         $script:failed++
         Write-Output "BLOCKED Git 夾具：$($_.Exception.Message)"
-        $expected = @(2..9 | ForEach-Object { 'K{0:D2}' -f $_ }) + @('K11', 'K11b', 'K12', 'K13', 'K14', 'T024w', 'L01', 'L02', 'L03', 'D08', 'D08Failure', 'F003w')
+        $expected = @(2..9 | ForEach-Object { 'K{0:D2}' -f $_ }) + @('K11', 'K11b', 'K12', 'K13', 'K14', 'T024w', 'L01', 'L02', 'L03', 'EXT01', 'EXT02', 'EXT03', 'EXT04', 'EXT05', 'EXT06', 'EXT07', 'D08', 'D08Failure', 'F003w')
         $unexecuted = @($expected | Where-Object { -not $script:executed.Contains($_) })
         Write-Output "未執行：$($unexecuted -join '、')。"
     }

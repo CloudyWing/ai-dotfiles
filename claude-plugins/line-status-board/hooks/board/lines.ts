@@ -2,6 +2,7 @@ import type { DotTone } from '../../types'
 import { isRecord, isUnder, normalizePath, optional, toEpochMs } from './common'
 import type { Dispatch } from './dispatch'
 import type { Session } from './sessions'
+import { DETACHED_BRANCH } from './workroots'
 import type { Root } from './workroots'
 
 export function lineTone(state: { hasError: boolean; isRunning: boolean }): DotTone {
@@ -33,12 +34,30 @@ export type LandedContext = { rawLines: Line[]; workRoots: Root[]; currentRoots:
 export function parseFeatureBranches(stdout: string): Set<string> {
   return new Set(stdout.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/).map(line => line.replace(/^\s*[*+]?\s*/, '').trim()).filter(line => line.startsWith('feature/')))
 }
+// 持有這條線紀錄的連結工作樹（只看目前 repo 的工作目錄）。線的分支以工作樹判定，不以分支名稱判定：
+// 工作樹持有該線的紀錄時，它目前的分支就是該線的線分支，分支名稱不一定是 feature/<slug>。
+export function lineOwnerRoots(slug: string, context: Pick<LandedContext, 'rawLines' | 'workRoots' | 'currentRoots'>): Root[] {
+  const current = new Set(context.currentRoots.map(normalizePath))
+  const holders = new Set(context.rawLines.filter(item => item.LineSlug === slug).map(item => normalizePath(item.WorkRoot)))
+  return context.workRoots.filter(root => root.IsLinkedWorktree === true && holders.has(normalizePath(root.Path)) && current.has(normalizePath(root.Path)))
+}
 export function isLanded(line: Line, context: LandedContext): boolean {
   if (line.Error || context.branches === null || checkpointKind(line.CheckpointType) !== 'developer-collected') return false
   const roots = new Set(context.currentRoots.map(normalizePath))
   if (!roots.has(normalizePath(line.WorkRoot))) return false
   const matches = new Set(context.rawLines.filter(item => item.LineSlug === line.LineSlug && roots.has(normalizePath(item.WorkRoot))).map(item => normalizePath(item.WorkRoot)))
-  return matches.size >= 2 && context.workRoots.some(root => root.IsLinkedWorktree === false && matches.has(normalizePath(root.Path))) && !context.branches.has('feature/' + line.LineSlug)
+  if (matches.size < 2 || !context.workRoots.some(root => root.IsLinkedWorktree === false && matches.has(normalizePath(root.Path)))) return false
+  // 持有該線的連結工作樹所在的分支即線分支；分支未合入主分支（MainAhead 不是 0，含未知與未在分支上）或工作樹查詢失敗（Error）時不算已落地。
+  const ownerBranches = new Set<string>()
+  for (const owner of lineOwnerRoots(line.LineSlug, context)) {
+    if (owner.Error) return false
+    if (!owner.Branch) continue
+    if (owner.Branch === DETACHED_BRANCH || owner.MainAhead !== 0) return false
+    ownerBranches.add(owner.Branch)
+  }
+  // feature/<slug> 分支仍在時視為尚未落地，除非它就是持有該線的工作樹所在的分支（改以上列 MainAhead 判定）。
+  const featureBranch = 'feature/' + line.LineSlug
+  return !context.branches.has(featureBranch) || ownerBranches.has(featureBranch)
 }
 export type LineRun = { TaskType?: string | null; StartedUtc?: string | null; EndedUtc?: string | null; LastEventUtc?: string | null; RecordUpdatedUtc?: string | null }
 function runsOf(slug: string, dispatch: Dispatch | null): LineRun[] {
@@ -97,7 +116,8 @@ export function mergeLines(lines: Line[], dispatch: Dispatch | null): MergedLine
   }
   return merged
 }
-export type StageContext = { branches: ReadonlySet<string> | null; latestRun: LineRun | null; hasOpenReview: boolean; landed: boolean }
+// ownerRoots 為持有該線紀錄的連結工作樹（lineOwnerRoots），其分支領先主分支時推定開發中；沒有傳入時只依 feature/<slug> 分支判定。
+export type StageContext = { branches: ReadonlySet<string> | null; latestRun: LineRun | null; hasOpenReview: boolean; landed: boolean; ownerRoots?: Root[] }
 // 階段規則依序判定，命中即停。已落地或報告目錄有驗收報告、結案報告的線為「已結案」。
 export function lineStage(line: MergedLine, context: StageContext): LineStage {
   if (context.landed || line.hasClosure) return 'closed'
@@ -108,7 +128,8 @@ export function lineStage(line: MergedLine, context: StageContext): LineStage {
     const reviewedAfter = run !== null && run.TaskType === 'review' && runMs !== null && line.checkpointMs !== null && runMs >= line.checkpointMs
     return context.hasOpenReview || reviewedAfter ? 'review' : 'collected'
   }
-  if (line.checkpoint === 'design-accepted' || (line.checkpoint === null && context.branches?.has('feature/' + line.slug) === true)) return 'implement'
+  const ownerAhead = (context.ownerRoots ?? []).some(root => !!root.Branch && root.Branch !== DETACHED_BRANCH && (root.MainAhead ?? 0) > 0)
+  if (line.checkpoint === 'design-accepted' || (line.checkpoint === null && (context.branches?.has('feature/' + line.slug) === true || ownerAhead))) return 'implement'
   if (line.checkpoint === 'other') return 'unknown'
   return line.hasSummary ? 'design' : 'clarify'
 }

@@ -72,7 +72,7 @@ rebase 改寫歷史風險、衝突解決步驟等通用知識不在此複述，�
 | 類別 | 命名 | 說明 |
 | --- | --- | --- |
 | 整合分支 | `trunk` 為主分支（見「主分支判定」）；`release-flow` 為 `release/vX.Y.Z` 或 `hotfix/vX.Y.Z`，尚無版本標籤時為主分支（見 `references/release-flow.md`「初次發佈前」） | 版號符合 `^v[0-9]+\.[0-9]+\.[0-9]+$` |
-| 線分支 | `feature/<lineSlug>` | 規則見「線分支與獨立 worktree」 |
+| 線分支 | 建立程序形態為 `feature/<lineSlug>`；外部工作樹形態由建立工作樹的工具命名 | 判定見「線分支的判定」，規則見「線分支與獨立 worktree」 |
 | 整理分支 | `refactor/tidy-<來源分支名，斜線改為連字號>` | 即 `references/history-rewrite.md` 第一層的拋棄式 `<rewrite-branch>` |
 | 備份分支 | `backup/<來源分支名，斜線改為連字號>-before-tidy-<beforeSha 前 7 碼>` | 規則見「整理流程」 |
 
@@ -96,7 +96,7 @@ rebase 改寫歷史風險、衝突解決步驟等通用知識不在此複述，�
 
 - `short-description` 使用 kebab-case（小寫字母，連字號分隔）。
 - 一般功能分支以用途型 `type` 與 kebab-case 描述命名；個人名稱與日期不作為一般功能分支的唯一識別。
-- 線分支命名為 `feature/<lineSlug>`，`lineSlug` 本身為 kebab-case，符合本規則。
+- 建立程序形態的線分支命名為 `feature/<lineSlug>`，`lineSlug` 本身為 kebab-case，符合本規則。外部工作樹形態的分支名稱不依本節，也不改名。
 
 ## 線分支與獨立 worktree
 
@@ -110,9 +110,28 @@ rebase 改寫歷史風險、衝突解決步驟等通用知識不在此複述，�
 
 Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Session，因此視為跨 Session 的線。
 
+Session 已位於 Claude 桌面 app 或其他工具建立的連結工作樹，並在該工作樹登記線時，不依上表另開線分支，該工作樹的分支即線分支（外部工作樹形態）。
+
+### 線分支的判定
+
+線分支一律以工作樹內的線登記判定，不以分支名稱判定。目的是讓分支名稱與 `lineSlug` 不同的工作樹也能被正確辨識，不誤判成未落地或已落地。
+
+| 形態 | 工作樹 | 分支 | 整合分支 | 落地程序第 5 步 |
+| --- | --- | --- | --- | --- |
+| 建立程序形態 | 「建立程序」建立的 `<repo 根目錄的上一層>\<repo 目錄名>.wt\<lineSlug>` | `feature/<lineSlug>`，upstream 為整合分支 | 線分支的 upstream | 移除工作樹並刪除線分支 |
+| 外部工作樹形態 | 其他連結工作樹，例如 Claude 桌面 app 建立的 `.claude\worktrees\<名稱>` | 由建立工作樹的工具命名，通常沒有 upstream | upstream 為本機分支時為 upstream；沒有 upstream 或 upstream 為遠端追蹤分支時，`trunk` 為主分支；`release-flow` 尚無版本標籤時為主分支（見 `references/release-flow.md`「初次發佈前」），其餘停止回報，由使用者指定 | 不移除工作樹、不刪分支 |
+
+1. 以 `git worktree list --porcelain` 列出連結工作樹，主工作樹（第一筆）除外。
+2. 某個連結工作樹內 `.local\ai-sessions\handoff\<lineSlug>\line.json` 存在，且其 `line-slug` 欄位等於 `<lineSlug>` 時，該工作樹是本線的線工作樹，其 `branch refs/heads/<名稱>` 列的分支是本線的線分支。工作樹路徑與分支名稱符合上表建立程序形態者為建立程序形態，其餘為外部工作樹形態。
+3. upstream 是否為本機分支，以 `git for-each-ref --format="%(upstream)" refs/heads/<線分支>` 判定，輸出以 `refs/heads/` 開頭時為本機分支。`release-flow` 由使用者指定的整合分支，原話記入本線需求摘要「已確定的實作約束」，之後的判定讀回該處；本線沒有需求摘要時，每次需要整合分支時重新請使用者指定。
+4. 下列情況停止回報，不擇一使用：同一 `<lineSlug>` 出現在兩個以上連結工作樹；同一工作樹內有兩個以上 `kind` 為 `workflow`（缺少時視同）的 `line.json`；線工作樹為 detached HEAD；線分支是主分支，或名稱以 `release/`、`hotfix/`、`backup/`、`refactor/tidy-` 開頭。最後一項使整合分支、整理分支與備份分支上的 commit 不被當成線分支的 commit，整合分支仍依「當輪授權」表的整合分支規定，整理分支與備份分支依 `references/history-rewrite.md`。
+5. 沒有任何連結工作樹登記本線時，本線沒有線分支，依「適用判定」直接在整合分支進行或依「建立程序」建立。
+
+外部工作樹形態不替分支設定 upstream，也不改名。
+
 ### 建立程序
 
-由 `workflow-orchestration`「自動推進鏈」第 1 步執行。
+由 `workflow-orchestration`「自動推進鏈」第 1 步執行。本程序只建立建立程序形態；外部工作樹形態不執行本程序，同線交接物的複製依 `instructions.md` §1.5「連結工作樹」。
 
 1. 確認前置條件：註記有效；目前分支是整合分支（整合分支名稱見模式檔）；`git rev-parse --verify -q refs/heads/feature/<lineSlug>` 沒有輸出；目標路徑不存在。線分支已存在且 `git worktree list --porcelain` 列出對應 worktree 時沿用，視為續行；線分支存在但沒有 worktree 時停止回報。
 2. 決定 worktree 路徑為 `<repo 根目錄的上一層>\<repo 目錄名>.wt\<lineSlug>`。放在 repo 之外，也縮短路徑。
@@ -130,17 +149,17 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 
 ### 落地程序
 
-線的這一段工作符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時執行，不需授權。線還有後續工作（例如審查尚未完成）時可留在線分支繼續，待該段完成再落地；落地後的修正直接在整合分支進行，同樣適用落地條件。
+線的這一段工作符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時執行，不需授權。線還有後續工作（例如審查尚未完成）時可留在線分支繼續，待該段完成再落地。落地後的修正，建立程序形態直接在整合分支進行，同樣適用落地條件；外部工作樹形態在同一個線分支繼續，修正完成後再執行一次本程序。線分支、線工作樹、形態與整合分支依「線分支的判定」，由負責落地的協調者執行。第 1、2 步在線工作樹內執行，第 3 步在主 checkout 執行。
 
-1. 對 `<整合分支>..feature/<lineSlug>` 依 `references/history-rewrite.md`「依主題重整」整理，並通過「commit 粒度檢查」。範圍已符合時不整理，只產生主題表與主題對比對。`generate-commit` skill「Commit 粒度」的初次發佈前例外成立時略過本步，不整理也不執行粒度檢查。是否需要授權依「整理流程」第 1 步的判定，線分支範圍全部尚未推送時不需授權。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。本步須在第 2 步的 rebase 之前完成。
-2. `git merge-base --is-ancestor <整合分支> feature/<lineSlug>` 的 exit code 為 `0` 時，線分支已包含整合分支，略過本步，直接執行第 3 步。exit code 不是 `0` 時，從整理後的線分支建立整理分支，在整理分支執行 `git -c rebase.updateRefs=false rebase <整合分支>`，以 `references/history-rewrite.md` 第一層「整合上游變更」路徑驗證，通過後依該檔第一層「更新來源分支指標」更新線分支，再依「刪除重整建立的分支」刪除本步建立的分支。發生衝突時依該檔第一層「解衝突路徑」處理。
-3. 在主 checkout 先確認 `git branch --show-current` 是整合分支，不是時停止回報，不切換分支，此時主 checkout 可能有進行中的整理。確認後執行 `git merge --ff-only feature/<lineSlug>`。整合分支已前進而被拒時，重做第 2 步一次；仍被拒時停止回報。主 checkout 含其他線未 commit 的改動時不 stash、不還原，git 因檔案重疊拒絕時停止回報。
-4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\`、`.local\ai-sessions\report\<lineSlug>\` 與 `.local\ai-sessions\history\<lineSlug>\` 複製回主 checkout 同路徑，`.local\ai-sessions\backups\` 下的各時間戳目錄複製到主 checkout 的 `backups\` 下（存在者才複製）。這些目錄屬保留性質，第 5 步移除 worktree 時會一併刪除。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`；`backups\` 下已有同名時間戳目錄時停止回報，不覆蓋。複製後逐檔比對 SHA-256。檢查點 ref 為 repo 共用，不需歸還。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
-5. 執行 `git worktree remove "<路徑>"`（不加 `--force`，有未提交內容時 git 會拒絕，此時停止回報），再執行 `git branch -d feature/<lineSlug>`。
+1. 對 `<整合分支>..<線分支>` 依 `references/history-rewrite.md`「依主題重整」整理，並通過「commit 粒度檢查」。範圍已符合時不整理，只產生主題表與主題對比對。`generate-commit` skill「Commit 粒度」的初次發佈前例外成立時略過本步，不整理也不執行粒度檢查。是否需要授權依「整理流程」第 1 步的判定，線分支範圍全部尚未推送時不需授權。整理以線分支與整合分支的 merge-base 為基準（該流程的 `rangeBase`），整合分支已前進時不在本步納入上游變更。本步須在第 2 步的 rebase 之前完成。
+2. `git merge-base --is-ancestor <整合分支> <線分支>` 的 exit code 為 `0` 時，線分支已包含整合分支，略過本步，直接執行第 3 步。exit code 不是 `0` 時，從整理後的線分支建立整理分支，在整理分支執行 `git -c rebase.updateRefs=false rebase <整合分支>`，以 `references/history-rewrite.md` 第一層「整合上游變更」路徑驗證，通過後依該檔第一層「更新來源分支指標」更新線分支，再依「刪除重整建立的分支」刪除本步建立的分支。發生衝突時依該檔第一層「解衝突路徑」處理。
+3. 在主 checkout 先確認 `git branch --show-current` 是整合分支，不是時停止回報，不切換分支，此時主 checkout 可能有進行中的整理。確認後執行 `git merge --ff-only <線分支>`。整合分支已前進而被拒時，重做第 2 步一次；仍被拒時停止回報。主 checkout 含其他線未 commit 的改動時不 stash、不還原，git 因檔案重疊拒絕時停止回報。
+4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\`、`.local\ai-sessions\report\<lineSlug>\` 與 `.local\ai-sessions\history\<lineSlug>\` 複製回主 checkout 同路徑，`.local\ai-sessions\backups\` 下的各時間戳目錄複製到主 checkout 的 `backups\` 下（存在者才複製）。這些目錄屬保留性質，第 5 步移除 worktree 時會一併刪除；外部工作樹形態的工作樹在 Session 封存時移除，被 Git 忽略的 `.local` 一併刪除，本步須在線工作樹的 Session 封存前完成。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`；`backups\` 下已有同名時間戳目錄時，兩邊逐檔 SHA-256 相同者（外部工作樹形態前次落地已歸還）略過，不同時停止回報，不覆蓋。複製後逐檔比對 SHA-256。檢查點 ref 為 repo 共用，不需歸還。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
+5. 建立程序形態執行 `git worktree remove "<路徑>"`（不加 `--force`，有未提交內容時 git 會拒絕，此時停止回報），再執行 `git branch -d feature/<lineSlug>`。外部工作樹形態不移除工作樹，也不刪分支，工作樹屬建立它的 Session，由該工具封存時處理；在回報與跨線全貌文件記為「待封存」。封存後線分支依「刪除已合併與臨時分支」處理。
 
 ## 刪除已合併與臨時分支
 
-符合本節條件的分支，刪除不需授權（`rules/claude/20-coordination.md`「授權分類」第三列）。條件不符的分支、需要 `git branch -D` 的刪除與標籤，仍須使用者當輪授權。整理分支與備份分支依 `references/history-rewrite.md` 第一層「刪除重整建立的分支」，線分支（`feature/<lineSlug>`，且 `.local/ai-sessions/handoff/<lineSlug>/line.json` 存在）依「落地程序」第 5 步，三者不適用本節。
+符合本節條件的分支，刪除不需授權（`rules/claude/20-coordination.md`「授權分類」第三列）。條件不符的分支、需要 `git branch -D` 的刪除與標籤，仍須使用者當輪授權。整理分支與備份分支依 `references/history-rewrite.md` 第一層「刪除重整建立的分支」，建立程序形態的線分支（依「線分支的判定」）依「落地程序」第 5 步，三者不適用本節。外部工作樹形態的線分支在工作樹封存後，名稱符合「已合併分支」的限制者依本節刪除，其餘刪除須使用者當輪授權。
 
 本節只在 `git-workflow` 註記為 `trunk` 或 `release-flow`，且「主分支判定」得出主分支時適用。註記缺少或無效、專案以 PR 協作，或主分支無法判定時，刪除須當輪授權。
 
@@ -203,7 +222,7 @@ Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Sess
 
 | 策略 | 適用情境 |
 | --- | --- |
-| 線分支落地（`--ff-only`） | `feature/<lineSlug>` 依「落地程序」落地到整合分支，兩種模式共用 |
+| 線分支落地（`--ff-only`） | 線分支依「落地程序」落地到整合分支，兩種模式共用 |
 | Merge Commit（`--no-ff`） | `release-flow` 的 `release/vX.Y.Z`、`hotfix/vX.Y.Z` 併入 `main`，訊息固定為 `Merge branch '<分支>'` |
 | Rebase | 線分支或 release 分支同步整合分支或 `main`；已推送的分支依「改寫與 force push 邊界」 |
 | Squash Merge | 僅限 PR 協作專案 |
@@ -235,7 +254,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 | --- | --- |
 | `references/history-rewrite.md`「整理流程」第 1 步（判定範圍是否已符合） | `<參照>..<S>`，參照依該檔 `rangeBase` 對照表 |
 | `references/history-rewrite.md`「整理流程」第 6 步（任何依主題重整之後） | `<rangeBase>..<afterSha>` |
-| 「落地程序」第 1 步（線分支落地前；初次發佈前例外成立時略過） | `<整合分支>..feature/<lineSlug>` |
+| 「落地程序」第 1 步（線分支落地前；初次發佈前例外成立時略過） | `<整合分支>..<線分支>` |
 | 提出 push 授權請求或依指示推送前（各模式，含 `release-flow` 合併後推送 `main`） | 每個待推送分支的 `<遠端追蹤分支>..<分支>`；遠端沒有對應分支時為該分支將推送的全部 commit |
 | `release-flow`「合併前流程」第 2 步 | `main..<release 分支>` |
 
@@ -278,7 +297,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 
 | 動作 | 可否轉述 | 條件 |
 | --- | --- | --- |
-| 線分支本機 commit | 可 | 限 `feature/<lineSlug>` 的本機 commit。本身不需授權，需求摘要另有授權要求時才需轉述 |
+| 線分支本機 commit | 可 | 限本線線分支（依「線分支的判定」）的本機 commit。本身不需授權，需求摘要另有授權要求時才需轉述 |
 | 線分支 rebase | 可 | 須先建備份分支，一遇衝突就停下；解衝突須新的當輪授權，使用者直接回覆或新的轉述皆可，rebase 的轉述授權不涵蓋解衝突 |
 | 線分支的整理、整合分支上整理範圍全部尚未推送時的整理、整合分支落地（含 `merge --ff-only` 與直接在整合分支的 commit） | 不適用 | 本身不需授權。整理範圍是否全部尚未推送，依 `references/history-rewrite.md`「整理流程」第 1 步判定；`release-flow` 尚無版本標籤時 `main` 的壓縮改依 `references/release-flow.md`「遠端分支判定」。含已推送的 commit 時依「改寫與 force push 邊界」。落地須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。需求摘要另有授權要求時，使用者須在執行端當輪直接授權 |
 | 發佈（`release/*`、`hotfix/*` 合併進 `main` 與打標籤，含初次發佈）、force push | 不可 | 使用者須在執行端當輪直接授權 |

@@ -11,7 +11,7 @@
 | `trunk` 的 `main` | `origin/main`；不存在時範圍為空，跳過整理 |
 | 尚無版本標籤時 `release-flow` 的 `main` | `origin/main`；不存在時範圍為空，跳過整理。初次發佈與不發佈而首次推送 `main` 的壓縮另依 `release-flow.md`「初次發佈前」與「壓縮成初始 commit」 |
 | `release/*`、`hotfix/*` | `main` |
-| `feature/<lineSlug>` | 該分支的 upstream，即整合分支 |
+| 線分支（依 `../SKILL.md`「線分支的判定」） | 該線的整合分支，判定同一節 |
 
 上表的值是參照。流程實際使用的 `rangeBase` 是該參照與 S 的 merge-base，以 `git merge-base --all <參照> <S>` 取得。輸出恰為一行時，該行的完整 SHA 即 `rangeBase`，在第 1 步記錄後全程使用同一個值。`<rangeBase>..<S>` 的 commit 與 `<參照>..<S>` 相同。沒有輸出，或輸出多於一行時本流程不適用，不擇一使用。輸出多於一行表示參照與 S 之間有交叉合併，`<參照>..<S>` 含 merge commit。此時停止回報，附 `git merge-base --all <參照> <S>` 與 `git rev-list --merges <參照>..<S>` 的輸出，範圍內的 commit 維持原樣，Agent 不改寫含 merge commit 的範圍，後續由使用者決定。第 1 步的結束條件先以 `<參照>..<S>` 判定，不需整理時不取 merge-base。參照已前進時，第 4 步的命令仍以分岔點為基準，不納入參照上的新 commit。需要整合上游變更時，另以整理分支執行 rebase，依第一層「整合上游變更」路徑驗證。
 
@@ -38,13 +38,13 @@
 
 | 時點 | 範圍 |
 | --- | --- |
-| `../SKILL.md`「落地程序」第 1 步（`generate-commit` skill「Commit 粒度」的初次發佈前例外成立時略過） | `<整合分支>..feature/<lineSlug>` |
+| `../SKILL.md`「落地程序」第 1 步（`generate-commit` skill「Commit 粒度」的初次發佈前例外成立時略過） | `<整合分支>..<線分支>` |
 | `trunk` 每次 push 前 | `origin/main..main` |
 | `release-flow`「合併前流程」第 2 步 | `main..<release 分支>` |
 | `release-flow` 尚無版本標籤時每次 push 前，與初次發佈的已推送路徑 | `origin/main..main` |
 | 使用者要求 | 使用者以起點 commit 指定範圍時，以起點的 parent 取代整理流程開頭 `rangeBase` 表的參照，再以同一方式取得 `rangeBase`；未指定起點時依該表 |
 
-使用者指定的起點沒有 parent，或 `git merge-base --is-ancestor <起點> <S>` 以非零結束時，停止回報，不改用其他參照。S 為 `release/*`、`hotfix/*` 或 `feature/<lineSlug>` 時，`git merge-base --is-ancestor <起點> <表中的參照>` 以 `0` 結束表示起點已在整合分支上，範圍會含整合分支的 commit，同樣停止回報。
+使用者指定的起點沒有 parent，或 `git merge-base --is-ancestor <起點> <S>` 以非零結束時，停止回報，不改用其他參照。S 為 `release/*`、`hotfix/*` 或線分支時，`git merge-base --is-ancestor <起點> <表中的參照>` 以 `0` 結束表示起點已在整合分支上，範圍會含整合分支的 commit，同樣停止回報。
 
 使用者於第 1 步決定不整理（基底檢查），或範圍含已推送的 commit 而使用者不授權改寫時，不重整，範圍維持原樣。此時範圍未通過「commit 粒度檢查」，停止並回報主題表、主題對比對與未重整的原因，由使用者決定；落地前時點不落地，push 與發佈時點不提出授權請求，也不依指示推送。同一次流程中使用者已對同一範圍決定不整理或拒絕改寫時，重做時不再詢問，視為同一決定。
 
