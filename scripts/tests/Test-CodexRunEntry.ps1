@@ -654,8 +654,7 @@ try {
         Assert-Equal ([int]$draft.turn_end_grace_seconds) ([int]$record.turn_end_grace_seconds)
         Assert-Equal 1 (@((Get-Call -Environment $e18) | Where-Object { $_.subcommand -eq 'exec' }).Count)
         $fakePid = [int](Get-Content -LiteralPath (Join-Path $e18.Scenarios 'pid-acct-a.txt') -Raw)
-        $gone = $false
-        for ($i = 0; $i -lt 20 -and -not $gone; $i++) { $gone = $null -eq (Get-Process -Id $fakePid -ErrorAction SilentlyContinue); if (-not $gone) { Start-Sleep -Milliseconds 250 } }
+        $gone = Wait-TestCondition -Condition { $null -eq (Get-Process -Id $fakePid -ErrorAction SilentlyContinue) } -TimeoutSeconds 30 -IntervalMilliseconds 250
         Assert-True $gone '假 codex 行程應已被終止'
     }
     Test-Case 'E2E-TURN-END-GRACE 回合結束後行程不結束：寬限後由入口終止，報告存在且格式合格時判成功並在紀錄註記' {

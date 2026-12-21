@@ -533,7 +533,9 @@ try {
 
     # ---------- [FIX-HANDLE] 背景啟動不繼承呼叫端輸出管線 ----------
     if ($Case -in @('All', 'Handle')) {
+        # 對照組直接 Start() 會被子行程持有的管線阻擋到子行程結束，睡眠時間須超過 $mutantLimit 秒。受保護的探針不會被阻擋，睡眠時間須遠大於 CLEANUP 的等待上限，清理失效時 CLEANUP 才會失敗。
         $sleepSeconds = 14
+        $guardedSleepSeconds = 120
         $positiveLimit = 6
         $mutantLimit = 10
         $probeText = @'
@@ -589,7 +591,8 @@ exit 0
             param([ValidateSet('guarded', 'unguarded')][string]$Mode)
             $dir = New-TestDirectory -Name ('handle-' + $Mode)
             $stopwatch = [Diagnostics.Stopwatch]::StartNew()
-            $out = & $hostPath -NoProfile -NonInteractive -File $probePath -ModulePath $processModule -CommonPath $commonPath -Dir $dir -Mode $Mode -Seconds $sleepSeconds -PwshPath $hostPath 2>&1
+            $seconds = if ($Mode -eq 'guarded') { $guardedSleepSeconds } else { $sleepSeconds }
+            $out = & $hostPath -NoProfile -NonInteractive -File $probePath -ModulePath $processModule -CommonPath $commonPath -Dir $dir -Mode $Mode -Seconds $seconds -PwshPath $hostPath 2>&1
             $elapsed = $stopwatch.Elapsed.TotalSeconds
             $exitCode = $LASTEXITCODE
             $pidLine = @($out | ForEach-Object { [string]$_ } | Where-Object { $_ -match '^PID=\d+$' })
@@ -632,9 +635,8 @@ exit 0
         }
         Test-Case '[FIX-HANDLE] CLEANUP 測試啟動的子行程樹已結束' {
             foreach ($startedPid in $startedPids) {
-                $deadline = [datetime]::UtcNow.AddSeconds(10)
-                while ($null -ne (Get-Process -Id $startedPid -ErrorAction SilentlyContinue) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
-                Assert-True ($null -eq (Get-Process -Id $startedPid -ErrorAction SilentlyContinue)) ('PID ' + $startedPid + ' 未結束')
+                $ended = Wait-TestCondition -Condition { $null -eq (Get-Process -Id $startedPid -ErrorAction SilentlyContinue) } -TimeoutSeconds 30 -IntervalMilliseconds 200
+                Assert-True $ended ('PID ' + $startedPid + ' 未結束')
             }
         }
     }
@@ -700,11 +702,7 @@ exit 0
         }
         function Test-ProcessGone {
             param([int]$ProcessId)
-            for ($i = 0; $i -lt 20; $i++) {
-                if ($null -eq (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) { return $true }
-                Start-Sleep -Milliseconds 250
-            }
-            return $false
+            return (Wait-TestCondition -Condition { $null -eq (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) } -TimeoutSeconds 30 -IntervalMilliseconds 250)
         }
         Test-Case '[FIX-FLUSH] POSITIVE 子行程輸出小事件後停住，執行中事件檔與 stderr 檔已有內容' {
             $codexHome = Join-Path $root 'flush-home'

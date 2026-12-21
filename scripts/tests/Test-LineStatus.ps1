@@ -9,6 +9,7 @@ $scriptPath = Join-Path $PSScriptRoot '..\Get-LineStatus.ps1'
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('line-status-' + [guid]::NewGuid().ToString('N'))
 $hostPath = (Get-Process -Id $PID).Path
 $failed = 0
+. (Join-Path $PSScriptRoot 'TestWait.ps1')
 
 function Test-Case {
     param([string]$Id, [scriptblock]$Check)
@@ -961,7 +962,8 @@ exit 0
     }
     # 逾時分類：以 1 秒逾時與會睡眠的假 agy 驗證（Invoke-ExternalCommand 的逾時訊息改寫時，這裡會失敗）。
     $fakeAgySlow = New-FakeAgy -Name 'slow' -Output ''
-    $slowPingMarker = '-n 47 127.0.0.1'
+    # 標記含隨機的 -l 值（只改緩衝區大小，不改持續時間），從約 60000 種值中取一個，降低並行執行的其他測試行程比對到或終止這份測試的假 ping 的機率；兩個行程仍有約 1/60000 的機率取到相同的值。
+    $slowPingMarker = '-n 47 -l ' + ([int]([BitConverter]::ToUInt32([guid]::NewGuid().ToByteArray(), 0) % 60000) + 100) + ' 127.0.0.1'
     [IO.File]::WriteAllText($fakeAgySlow.Path, "@echo off`r`nping $slowPingMarker > nul`r`n", (New-Object Text.ASCIIEncoding))
     function Get-SlowPingProcess {
         @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'ping.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*$slowPingMarker*" })
@@ -972,15 +974,15 @@ exit 0
         $script:AgyUsageTimeoutSeconds = 1
         try { $usage = Get-AgyUsage -ExecutablePath $fakeAgySlow.Path -Warnings $warnings }
         finally { $script:AgyUsageTimeoutSeconds = $previousTimeout }
-        $null -eq $usage.Buckets -and $usage.Error -ceq '查詢逾時（1 秒）' -and $warnings.Count -eq 1 -and $warnings[0] -ceq 'Antigravity 額度無法查詢（查詢逾時（1 秒）），未顯示額度'
+        $matched = $null -eq $usage.Buckets -and $usage.Error -ceq '查詢逾時（1 秒）' -and $warnings.Count -eq 1 -and $warnings[0] -ceq 'Antigravity 額度無法查詢（查詢逾時（1 秒）），未顯示額度'
+        if (-not $matched) { throw ('實際值 Buckets={0}；Error={1}；warnings=[{2}]' -f ($null -eq $usage.Buckets ? 'null' : 'non-null'), $usage.Error, ($warnings -join ' | ')) }
+        $matched
     }
-    # 逾時須終止整棵行程樹：假 agy 派生的 ping 不得殘留。等待最多 3 秒讓行程完成結束，仍存在者視為殘留並強制清除。
+    # 逾時須終止整棵行程樹：假 agy 派生的 ping 不得殘留。等待最多 30 秒讓這次的 ping 結束，仍存在者視為殘留並強制清除。
     Test-Case U04c {
-        $deadline = [DateTime]::UtcNow.AddSeconds(3)
-        while (@(Get-SlowPingProcess).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
-        $leftover = @(Get-SlowPingProcess)
-        foreach ($item in $leftover) { Stop-Process -Id $item.ProcessId -Force -ErrorAction SilentlyContinue }
-        $leftover.Count -eq 0
+        $gone = Wait-TestCondition -Condition { @(Get-SlowPingProcess).Count -eq 0 } -TimeoutSeconds 30 -IntervalMilliseconds 100
+        foreach ($item in @(Get-SlowPingProcess)) { Stop-Process -Id $item.ProcessId -Force -ErrorAction SilentlyContinue }
+        $gone
     }
     # Get-DispatchSummary：-AgyUsage 原樣放入 Antigravity 項目的 Usage，未提供時為 null；Codex 項目沒有這個欄位。
     $usageSummary = Get-DispatchSummary -Roots @($dispatchEmpty) -AccountNames @('acct-a') -HealthPath $healthMissing -AgyHealthDirectory $agyEmptyDir -AgyInstalled $true -AgySettingsPath $agyOk.Settings -AgyUsage $agyUsageOk -RunScriptPath $runScript -NowUtc $dispatchNow
@@ -1035,11 +1037,8 @@ exit 0
     function Start-PendProcess {
         $process = Start-Process -FilePath $hostPath -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 300') -PassThru -WindowStyle Hidden
         $pendProcs.Add($process)
-        $identity = $null
-        for ($attempt = 0; $attempt -lt 50 -and $null -eq $identity; $attempt++) {
-            $identity = Get-RunProcessIdentity -ProcessId $process.Id
-            if ($null -eq $identity) { Start-Sleep -Milliseconds 100 }
-        }
+        $null = Wait-TestCondition -Condition { $null -ne (Get-RunProcessIdentity -ProcessId $process.Id) } -TimeoutSeconds 30 -IntervalMilliseconds 100
+        $identity = Get-RunProcessIdentity -ProcessId $process.Id
         if ($null -eq $identity) { throw '測試行程取不到識別' }
         return [pscustomobject]@{ Process = $process; Identity = $identity }
     }

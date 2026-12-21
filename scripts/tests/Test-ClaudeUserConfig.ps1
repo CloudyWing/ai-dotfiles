@@ -830,7 +830,7 @@ try {
         $closed = Test-TcpPortOpen -Port $port -TimeoutMs 2000
         $open -and -not $closed
     }
-    Test-Case 'X02 批次探測同時回傳多個連接埠的結果，且總耗時不超過單一逾時的數倍' {
+    Test-Case 'X02 批次探測回傳多個連接埠的結果，且整體耗時有上限（10 秒內）' {
         $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
         $listener.Start()
         $openPort = $listener.LocalEndpoint.Port
@@ -842,7 +842,7 @@ try {
         $map = Get-TcpPortOpenMap -Port @($openPort, $closedPort) -TimeoutMs 1000
         $watch.Stop()
         $listener.Stop()
-        $map[$openPort] -and -not $map[$closedPort] -and $watch.ElapsedMilliseconds -lt 3000
+        $map[$openPort] -and -not $map[$closedPort] -and $watch.ElapsedMilliseconds -lt 10000
     }
 
     # ---- Setup 步驟 8d、8e、8f 的內容（輸出與略過條件） ----

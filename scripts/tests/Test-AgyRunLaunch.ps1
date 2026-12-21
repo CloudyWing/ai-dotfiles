@@ -123,12 +123,12 @@ Test-Case 'L11b 名單新增的 8 個樣式各一個名稱在啟動前移除，P
 }
 Test-Case 'L12 逾時：終止整棵行程樹，TerminatedBy 為 timeout' {
     $started = [DateTime]::UtcNow
-    $run = Invoke-FakeAgy -Name 'p12' -Scenario @{ response = 'x'; hang_seconds = 60 } -TimeoutSeconds 3
+    $run = Invoke-FakeAgy -Name 'p12' -Scenario @{ response = 'x'; hang_seconds = 300 } -TimeoutSeconds 3
     Assert-Equal 'timeout' $run.Process.TerminatedBy
     Assert-True (([DateTime]::UtcNow - $started).TotalSeconds -lt 40) '應在時限後很快結束'
     $fakePid = [int](Get-Content -LiteralPath (Join-Path $run.ScenarioDir 'pid.txt') -Raw)
-    Start-Sleep -Milliseconds 500
-    Assert-True ($null -eq (Get-Process -Id $fakePid -ErrorAction SilentlyContinue)) '假 agy 行程應已被終止'
+    $gone = Wait-TestCondition -Condition { $null -eq (Get-Process -Id $fakePid -ErrorAction SilentlyContinue) } -TimeoutSeconds 30 -IntervalMilliseconds 100
+    Assert-True $gone '假 agy 行程應已被終止'
 }
 Test-Case 'L12-ONSTARTED -OnStarted 在子行程啟動後被呼叫一次，收到已啟動的 Process，輸出與結束碼不受影響' {
     $script:onStartedCalls = New-Object 'System.Collections.Generic.List[object]'

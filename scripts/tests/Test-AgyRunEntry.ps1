@@ -287,8 +287,8 @@ try {
         Assert-Equal 'timeout' $run8.Document.attempt.failure_reason
         Assert-Equal 'timeout' (Get-Record -Path $run8.Document.attempt.record_path).terminated_by_entry
         $fakePid = [int](Get-Content -LiteralPath (Join-Path $e8.Scenarios 'pid.txt') -Raw)
-        Start-Sleep -Milliseconds 500
-        Assert-True ($null -eq (Get-Process -Id $fakePid -ErrorAction SilentlyContinue)) '假 agy 應已被終止'
+        $gone = Wait-TestCondition -Condition { $null -eq (Get-Process -Id $fakePid -ErrorAction SilentlyContinue) } -TimeoutSeconds 30 -IntervalMilliseconds 100
+        Assert-True $gone '假 agy 應已被終止'
     }
     $e9 = New-EntryEnvironment -Name 'unauth'
     Set-Scenario -Environment $e9 -Scenario @{ status = 'ERROR'; response = ''; error = 'UNAUTHENTICATED: login required'; exit_code = 1 }

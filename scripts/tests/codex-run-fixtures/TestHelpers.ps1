@@ -2,6 +2,8 @@
 # 新入口測試共用輔助。由各 Test-CodexRun*.ps1 dot-source，不單獨執行。
 # 測試腳本負責 Set-StrictMode 與 $ErrorActionPreference，本檔只提供函式與計數器。
 
+. (Join-Path $PSScriptRoot '..\TestWait.ps1')
+
 $script:TestPassed = 0
 $script:TestFailed = 0
 $script:TestDirectories = New-Object 'System.Collections.Generic.List[string]'
