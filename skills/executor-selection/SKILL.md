@@ -228,7 +228,7 @@ prompt 必含：
 - `LineContext`、派遣檔絕對路徑（要求先完整讀取）、`output_dir`、`report_path`。
 - 受測對象（網址，或視窗行程名稱與標題）、逐條操作步驟與每步預期、驗收條件編號。
 - 工具範圍：只用登錄表中承接 `test` 且 `tags` 含 `browse` 或 `desktop-control` 的外部執行者節點的 `enabledTools`（`profileSettings.mcpServers.*` 或頂層 `mcpServers.*`）列出的工具。Playwright 為 `browser_navigate`、`browser_navigate_back`、`browser_snapshot`、`browser_click`、`browser_hover`、`browser_type`、`browser_fill_form`、`browser_press_key`、`browser_select_option`、`browser_wait_for`、`browser_take_screenshot`、`browser_console_messages`、`browser_network_requests`、`browser_tabs`、`browser_close`；FlaUI.Mcp 為 `windows_attach`、`windows_inspect`、`windows_snapshot`、`windows_click`、`windows_get_text`、`windows_screenshot`。這些節點的 `enabledTools` 改動時同步本清單，各節點的清單維持相同。需要登入且選出 Claude 執行者時，Playwright 的工具範圍另含 `browser_set_storage_state`；它只限登入狀態路徑的 Claude 取證者，不加入外部執行者節點的 `enabledTools`。
-- 第一個動作是確認工具存在：載入並列出 `mcp__playwright__` 或 `mcp__flaui-mcp__` 開頭的工具。工具不存在或呼叫被權限拒絕時，報告寫 `blocked: tool-unavailable`、原文錯誤與補救命令 `Register-McpServer.ps1 -Playwright` 或 `-FlaUI`，不繼續。
+- 第一個動作是確認工具存在：載入並列出 `mcp__playwright__` 或 `mcp__flaui-mcp__` 開頭的工具。工具不存在或伺服器未連線時，報告寫 `blocked: tool-unavailable`、原文錯誤與補救命令 `Register-McpServer.ps1 -Playwright` 或 `-FlaUI`，不繼續。工具呼叫被拒絕（權限設定、auto mode 檢查、使用者拒絕的權限提示或 hook）時，報告寫 `blocked: tool-denied` 與拒絕訊息原文，不繼續，不改用其他工具。
 - 截圖規定：
   - 網頁：`browser_take_screenshot` 不指定檔名，因為指定檔名會寫到受測專案的工作目錄。取證者以 `Move-Item` 把工具回傳路徑指名的檔案搬到 `output_dir`，命名 `<slug>-web-<序號>.png`，只搬本次回傳指名的檔案。
   - 桌面：`windows_screenshot` 只回傳影像給模型，不存檔，留存依 `desktop-smoke` skill「Claude 端桌面截圖留存」存到 `output_dir`，命名 `<slug>-desktop-<序號>.png`。
@@ -251,7 +251,7 @@ prompt 必含：
 5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。
 6. 網頁取證：主 Agent 啟動受測服務時把存取紀錄導向檔案，回收時確認紀錄含報告宣稱開啟的路徑，且時間在 Start 之後。受測服務不是主 Agent 啟動、取不到存取紀錄時，在回收結果註明此項無法核對。
 7. `source_changed` 與 `mcp_stray_output.exists` 為 `true` 時的處置同 `dispatch-common` skill `references/run.md`「測試取證（test）」。
-8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
+8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: tool-denied` 依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」開頭的拒絕規定處理，屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計次。能以修正派遣避開該工具時修正後重派；否則未經使用者核准不重派、不改派給其他執行者，也不以其他工具補足。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
 9. 收下後把需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
 10. 派遣含登入狀態路徑時，不論回收結果，主 Agent 在 End 之後以同一個 `run_key` 執行 `Use-LoginState.ps1 -Action Clear` 一次，使取證者中斷時暫存的狀態檔副本也被刪除；輸出 `absent` 表示取證者已清除。
 
