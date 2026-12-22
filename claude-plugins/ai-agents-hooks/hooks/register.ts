@@ -6,6 +6,7 @@ import { WATCHED_MCP_TOOL_PATTERN, writeMcpCallRecord } from './core/mcp-call-re
 import type { McpCallKind } from './core/mcp-call-record'
 import { memoryWriteReminder } from './core/memory-write'
 import { postEditWriteFindings } from './core/post-edit-write'
+import { worktreeShellDenyReason } from './core/worktree-shell-guard'
 
 const EDIT_TOOLS = /^(Edit|Write)$/
 const GIT_TIMEOUT_MS = 8000
@@ -54,6 +55,15 @@ async function recordMcpCall($: Engine, input: unknown, kind: McpCallKind): Prom
   await writeMcpCallRecord(ioOf($), root, input, kind, new Date().toISOString())
 }
 
+// classic.PreToolUse 的事件沒有 cwd 與 agent_id，判定掛在 tool.call：agentId 缺少代表主迴圈，直接放行；
+// cwd 取自工作階段（$.session.cwd()），取不到時放行。
+async function worktreeShell($: Engine, e: { tool: unknown; command: unknown; agentId?: unknown }): Promise<string | undefined> {
+  if (typeof e.agentId !== 'string' || e.agentId === '') return undefined
+  let cwd: unknown
+  try { cwd = await $.session.cwd() } catch { return undefined }
+  return worktreeShellDenyReason(ioOf($), { tool: e.tool, command: e.command, cwd, agentId: e.agentId })
+}
+
 function withContext<Result extends { additionalContext?: string[] }>(result: Result, text: string | undefined): Result {
   if (text === undefined) return result
   return { ...result, additionalContext: [...(result.additionalContext ?? []), text] }
@@ -63,6 +73,12 @@ export const register: Register = on => {
   // 判定失敗時放行，與其餘無法判定的情況一致，因此不加 .catch。
   on('classic.PreToolUse', { tool: ['Bash', 'PowerShell'] }, async ($, e, next) => {
     const reason = await hostGuard($, e.tool, e.command)
+    return reason === undefined ? next(e) : { deny: reason }
+  })
+
+  // 連結工作樹內的 subagent 以 shell 寫入主 checkout 時拒絕。判定失敗時放行，因此不加 .catch。
+  on('tool.call', { tool: ['Bash', 'PowerShell'] }, async ($, e, next) => {
+    const reason = await worktreeShell($, e)
     return reason === undefined ? next(e) : { deny: reason }
   })
 

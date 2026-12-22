@@ -243,3 +243,40 @@ test('R12 寫入自動記憶條目時以 additionalContext 提醒分界，MEMORY
   const index = await $.classic.PostToolUse({ session_id: 's1', tool_name: 'Write', tool_input: { file_path: 'C:\\Users\\u\\.claude\\projects\\C--repo\\memory\\MEMORY.md', content: 'x' }, tool_response: {}, tool_use_id: 't' })
   expect((index.additionalContext ?? []).some(text => text.startsWith('memory-boundary:'))).toBe(false)
 })
+
+const WT = 'C:\\main\\.claude\\worktrees\\wt'
+
+// 以記憶體模擬工作樹的 .git 檔案與 session 的 cwd；tool.call 在 hooks 模組之下以空結果回答，命令不會真的執行。
+function worktreeWorld(on: On, cwd: string | Error = WT) {
+  on('fs.read', (_$, e) => {
+    if (e.path === WT + '\\.git') return { value: e.as === 'bytes' ? { base64: btoa('gitdir: C:/main/.git/worktrees/wt\n') } : 'gitdir: C:/main/.git/worktrees/wt\n' }
+    return { deny: 'missing' }
+  })
+  on('fs.stat', () => ({ deny: 'missing' }))
+  on('tool.call', () => ({ result: {} }))
+  on('session.cwd', () => cwd instanceof Error ? { deny: cwd.message } : { value: cwd })
+}
+
+test('R13 連結工作樹內的 subagent 的 Bash 或 PowerShell 命令含主 checkout 內的路徑時拒絕；主迴圈與只含工作樹內路徑的命令放行', async ($, on) => {
+  mock.env(on, {})
+  worktreeWorld(on)
+  for (const tool of ['Bash', 'PowerShell'] as const) {
+    const denied = await $.tool.call({ tool, command: 'echo x > C:\\main\\a.txt', agentId: 'agent-1' })
+    expect((denied as { deny?: string }).deny).toContain('禁止存取主 checkout')
+    const read = await $.tool.call({ tool, command: 'cat C:/main/a.txt', agentId: 'agent-1' })
+    expect((read as { deny?: string }).deny).toContain('C:/main/a.txt')
+    const main = await $.tool.call({ tool, command: 'echo x > C:\\main\\a.txt' })
+    expect((main as { deny?: string }).deny).toBeUndefined()
+    const inside = await $.tool.call({ tool, command: 'echo x > C:\\main\\.claude\\worktrees\\wt\\a.txt', agentId: 'agent-1' })
+    expect((inside as { deny?: string }).deny).toBeUndefined()
+    const adjacent = await $.tool.call({ tool, command: 'cat C:\\main2\\a.txt', agentId: 'agent-1' })
+    expect((adjacent as { deny?: string }).deny).toBeUndefined()
+  }
+})
+
+test('R14 取不到 session 的 cwd 時放行', async ($, on) => {
+  mock.env(on, {})
+  worktreeWorld(on, new Error('no cwd'))
+  const result = await $.tool.call({ tool: 'Bash', command: 'echo x > C:\\main\\a.txt', agentId: 'agent-1' })
+  expect((result as { deny?: string }).deny).toBeUndefined()
+})

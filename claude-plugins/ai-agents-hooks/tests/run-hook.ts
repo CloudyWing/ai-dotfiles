@@ -54,6 +54,11 @@ if (mode === 'host-guard') {
   const { hostGuardDenyReason } = await import('../hooks/core/host-guard')
   const reason = hostGuardDenyReason(process.env['AI_AGENTS_ALLOW_POWERSHELL51'], property(input, 'tool_name'), property(property(input, 'tool_input'), 'command'))
   if (reason !== undefined) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })
+} else if (mode === 'worktree-shell') {
+  // 輸入為 classic 形式的 JSON（tool_name、tool_input.command、cwd、agent_id）；register.ts 的 tool.call 判定取 session 的 cwd 與事件的 agentId，這裡以輸入的 cwd 與 agent_id 代入。
+  const { worktreeShellDenyReason } = await import('../hooks/core/worktree-shell-guard')
+  const reason = await worktreeShellDenyReason(io, { tool: property(input, 'tool_name'), command: property(property(input, 'tool_input'), 'command'), cwd: property(input, 'cwd'), agentId: property(input, 'agent_id') })
+  if (reason !== undefined) emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })
 } else if (mode === 'doc-path') {
   const { docPathReminder } = await import('../hooks/core/doc-path')
   const reminder = await docPathReminder(io, input)

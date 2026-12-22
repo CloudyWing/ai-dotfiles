@@ -229,6 +229,7 @@ applyTo: "**/*"
   2. 從 `task anchor` 往上找最近的技術棧根標記，找到即以該目錄為 `work-root`。
   3. 若找不到技術棧根標記，再往上找 `git root`，找到即以 `git root` 為 `work-root`。
   4. 若連 `git root` 都沒有，才以 `task anchor` 為 `work-root`。
+- **連結工作樹**：Session 的工作目錄位於 git 連結工作樹（worktree）時，指向主工作樹內的 `task anchor` 改以工作樹內的對應路徑判定，`work-root` 因此落在工作樹內，線的交接檔與報告寫入工作樹的 `.local/ai-sessions/`。工作樹不是經 `git-workflow` skill「建立程序」建立，而主工作樹已有同線的交接物時，先依該程序第 5 步把同線交接物複製進工作樹並比對雜湊，再寫入；雜湊不一致時停止並回報，不移除工作樹。落地時依 `git-workflow` skill「落地程序」歸還主工作樹。目的是避免線進行中的產物寫入主工作樹，與工作樹隔離的用意相反。
 - 指定目標的解析方式、技術棧根標記清單與多技術棧時的取捨見 `session-artifacts` skill「work-root 判定細則」。
 
 #### 禁止提前修改程式碼
