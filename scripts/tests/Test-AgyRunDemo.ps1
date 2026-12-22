@@ -346,6 +346,23 @@ try {
         Assert-Equal 'OLD' ([IO.File]::ReadAllText((Join-Path $e7.Demo 'index.html')))
         Assert-True (-not [IO.Directory]::Exists((Join-Path $e7.Exec '.local\ai-sessions\backups'))) '不得建立備份'
     }
+    $e7b = New-DesignEnvironment -Name 'demo-entry-dispatch-changed'
+    Write-TestUtf8 -Path (Join-Path $e7b.Demo 'index.html') -Text 'OLD'
+    $order7b = New-DesignOrder -Environment $e7b
+    $scenario7b = Get-DemoScenario -File @((New-DemoFile 'index.html' 'NEW'))
+    $scenario7b['modify_target'] = $order7b
+    $null = Set-AgyScenario -Directory $e7b.Scenarios -Scenario $scenario7b
+    $run7b = Invoke-DesignEntry -Environment $e7b -OrderPath $order7b
+    Test-Case 'DE08b 派遣檔在執行中被改寫：failed dispatch-changed，Demo 檔不寫入、既有目的地保持原樣，報告保留' {
+        Assert-True ($null -ne $run7b.Document) ('stdout 不是 JSON：' + $run7b.Stdout + ' / stderr：' + $run7b.Stderr)
+        Assert-Equal 1 $run7b.ExitCode
+        Assert-Equal 'dispatch-changed' $run7b.Document.attempt.failure_reason
+        Assert-Equal $true $run7b.Document.attempt.dispatch_changed
+        Assert-True ($null -eq $run7b.Document.attempt.demo) 'demo 應為 null'
+        Assert-Equal 'OLD' ([IO.File]::ReadAllText((Join-Path $e7b.Demo 'index.html')))
+        Assert-True (-not [IO.Directory]::Exists((Join-Path $e7b.Exec '.local\ai-sessions\backups'))) '不得建立備份'
+        Assert-True (Test-Path -LiteralPath $run7b.Document.attempt.report_path) '報告應保留'
+    }
     $e8 = New-DesignEnvironment -Name 'demo-entry-bad-root'
     $null = Set-AgyScenario -Directory $e8.Scenarios -Scenario (Get-DemoScenario -File @((New-DemoFile 'index.html' 'x')))
     $oddRoot = Join-Path $e8.Exec 'odd-report'

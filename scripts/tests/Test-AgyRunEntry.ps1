@@ -158,6 +158,8 @@ try {
         Assert-Equal $false $record.source_changed
         Assert-Equal 'recorded' $record.usage.status
         Assert-Equal (Get-RunSha256File -Path (Join-Path $e1.Exec '.local\ai-sessions\handoff\line-a\review-p1.md')) $record.dispatch_file.sha256
+        Assert-Equal $record.dispatch_file.sha256 $record.dispatch_file.sha256_end
+        Assert-Equal $false $run1.Document.attempt.dispatch_changed
         Assert-True ($record.report.exists -eq $true -and [long]$record.report.bytes -gt 0) 'report 欄位'
         $draft = Get-Record -Path (Join-Path $e1.Scenarios 'record-draft.json')
         Assert-True ($null -eq $draft.ended_utc -and $null -eq $draft.result) '初稿應在 agy 結束前寫出（ended_utc 與 result 尚為 null）'
@@ -278,6 +280,50 @@ try {
         Assert-Equal 1 $run7.ExitCode
         Assert-Equal 'source-changed' $run7.Document.attempt.failure_reason
         Assert-Equal $true (Get-Record -Path $run7.Document.attempt.record_path).source_changed
+    }
+    $e7b = New-EntryEnvironment -Name 'dispatchchanged'
+    $order7b = New-OrderFile -Environment $e7b
+    $healthText = ConvertTo-Json -InputObject ([ordered]@{ schema = 'ai-agents.agy-health.v1'; entries = @([ordered]@{ reason_code = 'usage-limit'; executor_id = 'agy-review'; model = 'gemini-fake-model'; recorded_at_utc = '2026-01-01T00:00:00Z'; expires_at_utc = '2099-01-01T00:00:00Z'; expires_basis = 'default' }) }) -Depth 6
+    Write-TestUtf8 -Path $e7b.Health -Text $healthText
+    Set-Scenario -Environment $e7b -Scenario @{ response = (New-ReviewReportText); modify_target = $order7b }
+    $run7b = Invoke-Entry -Environment $e7b -OrderPath $order7b
+    Test-Case 'AE14b 派遣檔在執行中被改寫：failed、dispatch-changed，報告保留，健康記錄仍依服務端的成功清除' {
+        Assert-Json $run7b
+        Assert-Equal 1 $run7b.ExitCode
+        Assert-Equal 'failed' $run7b.Document.status
+        Assert-Equal 'dispatch-changed' $run7b.Document.attempt.failure_reason
+        Assert-Equal $true $run7b.Document.attempt.dispatch_changed
+        Assert-True ($null -eq $run7b.Document.attempt.review_report_check) '改判後不做審查報告檢查'
+        Assert-True (Test-Path -LiteralPath $run7b.Document.attempt.report_path) '報告應保留'
+        $record = Get-Record -Path $run7b.Document.attempt.record_path
+        Assert-Equal 'dispatch-changed' $record.failure_reason
+        Assert-True ($record.dispatch_file.sha256_end -cne $record.dispatch_file.sha256) 'sha256_end 應不同'
+        Assert-Equal (Get-RunSha256File -Path $order7b) $record.dispatch_file.sha256_end
+        Assert-True $run7b.Stderr.Contains('派遣檔在執行中被修改') ('stderr 應有診斷行：' + $run7b.Stderr)
+        Assert-Equal 0 @((Get-Content -LiteralPath $e7b.Health -Raw | ConvertFrom-Json).entries).Count '健康記錄應清除'
+    }
+    $e7c = New-EntryEnvironment -Name 'dispatchdeleted'
+    $order7c = New-OrderFile -Environment $e7c
+    Set-Scenario -Environment $e7c -Scenario @{ response = (New-ReviewReportText); delete_target = $order7c }
+    $run7c = Invoke-Entry -Environment $e7c -OrderPath $order7c
+    Test-Case 'AE14c 派遣檔在執行中被刪除：入口照常寫完紀錄，sha256_end 為 null、dispatch-changed' {
+        Assert-Json $run7c
+        Assert-Equal 1 $run7c.ExitCode
+        Assert-True (-not (Test-Path -LiteralPath $order7c)) '前提：派遣檔已刪除'
+        Assert-Equal $true $run7c.Document.attempt.dispatch_changed
+        $record = Get-Record -Path $run7c.Document.attempt.record_path
+        Assert-True ($null -ne $record.ended_utc) 'ended_utc'
+        Assert-True ($null -eq $record.dispatch_file.sha256_end) 'sha256_end 應為 null'
+        Assert-Equal 'dispatch-changed' $record.failure_reason
+        Assert-True (Test-Path -LiteralPath $run7c.Document.attempt.report_path) '報告應保留'
+    }
+    $e7d = New-EntryEnvironment -Name 'dispatch-and-source'
+    $order7d = New-OrderFile -Environment $e7d
+    Set-Scenario -Environment $e7d -Scenario @{ response = (New-ReviewReportText); modify_target = (Join-Path $e7d.Exec 'src\a.txt'); delete_target = $order7d }
+    $run7d = Invoke-Entry -Environment $e7d -OrderPath $order7d
+    Test-Case 'AE14d 來源與派遣檔同時被改：source-changed 優先，dispatch_changed 仍為 true' {
+        Assert-Equal 'source-changed' $run7d.Document.attempt.failure_reason
+        Assert-Equal $true $run7d.Document.attempt.dispatch_changed
     }
     $e8 = New-EntryEnvironment -Name 'timeout'
     Set-Scenario -Environment $e8 -Scenario @{ response = (New-ReviewReportText); hang_seconds = 60 }

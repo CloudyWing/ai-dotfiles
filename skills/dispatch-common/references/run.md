@@ -38,7 +38,7 @@
 - 派遣檔：`role_file` 填派遣檔本身。受測對象寫在 `## 任務`，網頁寫含 scheme 與 port 的完整網址（例如 `http://127.0.0.1:8765/`；agy 執行者只放行派遣檔寫出的本機主機與 port，見 `agy-dispatch` skill `references/run.md`「唯讀策略」第 2 步），桌面寫視窗標題與行程識別碼（`windows_attach` 用行程識別碼附加，不列舉其他視窗）。`targets` 只列要比對變動的來源檔或目錄，不含 `bin`、`obj`、記錄檔等受測程式執行時會寫入的位置，否則 `source_changed` 會被誤觸發。
 - `test_context_file`：選填，測試環境資料檔的絕對路徑，固定為 `<work-root>/.local/ai-sessions/test-context/test-context.md`（建立與格式見 `session-artifacts` skill「測試環境資料檔」）。入口檢查路徑形態、檔案存在，並只開放這一個檔案的唯讀（Codex 入口記在執行紀錄 `permission.read_files`，agy 入口為單檔 `read_file` 放行規則），不開放其所在目錄，使同目錄的其他檔案（含舊版留下的登入狀態檔）不因此可讀；也不受可讀根目錄限制。填入此鍵時，入口在 prompt 帶入外部執行者的登入規定（主機條件、帳密只取自此檔、報告只寫角色、不在第三方身分提供者的登入頁輸入、不成立時回報 `blocked: login-boundary`），內容依 `executor-selection` skill「登入測試邊界」。桌面程式回報 `blocked: login-desktop` 的規定不依此鍵，入口對每個桌面 `test` 派遣都帶入。
 - 紀錄與結果：執行紀錄與結果欄位另含 `mcp_tool_calls`（`completed`、`failed` 次數與用到的伺服器）、`artifacts`（輸出目錄內報告以外的檔案，相對路徑）與 `mcp_stray_output`（MCP 伺服器寫到輸出目錄以外的殘留檔，偵測方式見各派工 skill）。不做報告格式檢查，`review_report_check` 為 `null`。
-- 回收：讀 `report_path` 全文，逐條核對派遣檔 `## 驗收條件`，並以 `mcp_tool_calls.completed` 與 `artifacts` 核對報告宣稱的操作與截圖確實存在；`completed` 為 0 表示沒有實際操作，退回重跑；報告寫 `blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）或 `blocked: tool-unavailable` 時屬環境成因，不退回重跑也不計未完成次數，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理；報告寫 `blocked: tool-denied` 時依同節開頭的拒絕規定處理。派遣含 `test_context_file` 時確認報告沒有帳號與密碼，只以角色指稱測試帳號；含帳密時不轉錄報告內容，依回收三態退回。執行端的事件串流（Codex 的 `<runKey>.events.jsonl`、agy 的輸出檔）保存 MCP 工具的輸入參數，可能含輸入的帳密，回收時不把 MCP 工具參數輸出到對話、報告與其他檔案。判讀是否符合預期與修正迴圈決策留在 Claude 端。`source_changed` 與 `mcp_stray_output.exists` 為 `true` 的處置同審查。收下後把輸出目錄內需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
+- 回收：讀 `report_path` 全文，逐條核對派遣檔 `## 驗收條件`，並以 `mcp_tool_calls.completed` 與 `artifacts` 核對報告宣稱的操作與截圖確實存在；`completed` 為 0 表示沒有實際操作，退回重跑；報告寫 `blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）或 `blocked: tool-unavailable` 時屬環境成因，不退回重跑也不計未完成次數，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理；報告寫 `blocked: tool-denied` 時依同節開頭的拒絕規定處理。派遣含 `test_context_file` 時確認報告沒有帳號與密碼，只以角色指稱測試帳號；含帳密時不轉錄報告內容，依回收三態退回。執行端的事件串流（Codex 的 `<runKey>.events.jsonl`、agy 的輸出檔）保存 MCP 工具的輸入參數，可能含輸入的帳密，回收時不把 MCP 工具參數輸出到對話、報告與其他檔案。判讀是否符合預期與修正迴圈決策留在 Claude 端。`source_changed` 與 `mcp_stray_output.exists` 為 `true`，以及 `failure_reason` 為 `dispatch-changed` 的處置同審查。收下後把輸出目錄內需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
 - 資料異動：寫入資料的操作依 `integration-verify` 的資料異動安全規範，Claude 端確認後在 `## 任務` 寫明可操作的資料範圍。
 
 ## 執行紀錄的狀態
@@ -107,12 +107,13 @@ pwsh -NoProfile -File scripts\Get-LineStatus.ps1 -AsJson -SkipQuota -WorkRoot <w
 
 依序核對下列各項，全部成立為「收下」。
 
-1. 讀 `report_path` 的報告全文，確認報告含派遣檔 `## 回報必備欄位` 要求的各節，且 `## 總覽` 第一行的審查者與實際執行者相符。
-2. 確認 `review_report_check.valid` 為 `true`。
-3. 確認 `source_changed` 為 `false`。
-4. 確認執行紀錄 `<runKey>.record.json` 的 `worktree_inventory`：`error` 為 `null` 時 `sha256_end` 等於 `sha256`；`error` 非 `null` 時，報告品質備註註明未取得工作樹盤點，回報時把 `error` 的內容轉給使用者。審查的執行紀錄由入口與 `scripts/Write-ClaudeRunRecord.ps1` 寫入，都含這個欄位，缺少時視為不成立。
-5. 逐條核對派遣檔 `## 驗收條件`：報告對每一條都有判定，判定引用的檔案與行號存在，且內容支持該判定。只在判定與引用內容不一致、引用位置不存在，或該條涉及需求摘要的已確定實作約束時，才實讀來源複核。
-6. 確認報告「審查範圍」涵蓋派遣檔 `targets` 的每個目標。
+1. 確認 `failure_reason` 不是 `dispatch-changed`。是 `dispatch-changed` 時不核對其餘各項，直接依下表 `dispatch-changed` 的列處置，不計入審查者未完成。
+2. 讀 `report_path` 的報告全文，確認報告含派遣檔 `## 回報必備欄位` 要求的各節，且 `## 總覽` 第一行的審查者與實際執行者相符。
+3. 確認 `review_report_check.valid` 為 `true`。
+4. 確認 `source_changed` 為 `false`。
+5. 確認執行紀錄 `<runKey>.record.json` 的 `worktree_inventory`：`error` 為 `null` 時 `sha256_end` 等於 `sha256`；`error` 非 `null` 時，報告品質備註註明未取得工作樹盤點，回報時把 `error` 的內容轉給使用者。審查的執行紀錄由入口與 `scripts/Write-ClaudeRunRecord.ps1` 寫入，都含這個欄位，缺少時視為不成立。
+6. 逐條核對派遣檔 `## 驗收條件`：報告對每一條都有判定，判定引用的檔案與行號存在，且內容支持該判定。只在判定與引用內容不一致、引用位置不存在，或該條涉及需求摘要的已確定實作約束時，才實讀來源複核。
+7. 確認報告「審查範圍」涵蓋派遣檔 `targets` 的每個目標。
 
 任一項不成立時依下表處置。「計入審查者未完成」欄為「計」的列，依 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」為審查者計一次後再重跑；執行紀錄 `result=failed` 的計次判定見 `rules/claude/30-dispatch.md`「審查者的未完成」。
 
@@ -124,6 +125,8 @@ pwsh -NoProfile -File scripts\Get-LineStatus.ps1 -AsJson -SkipQuota -WorkRoot <w
 | `worktree_inventory.error` 非 `null`，報告品質備註沒有註明未取得工作樹盤點 | 退回 | 以同一份派遣檔重跑，並在 `## 任務` 補一行指出審查者應走沒有盤點檔時的替代路徑 | 不計 |
 | `source_changed` 為 `true`，改動來自本 Session | 退回 | 停止改動目標後重跑 | 不計 |
 | `source_changed` 為 `true`，改動來源不明 | 升級 | 回報使用者，不採用該報告 | 不計 |
+| `failure_reason` 為 `dispatch-changed`（派遣檔在執行中被改動，入口結束時重算的雜湊與啟動時不同或派遣檔已讀不到），改動來自本 Session | 退回 | 確認派遣檔現行內容是要的版本後，以現行派遣檔整筆重跑。已寫出的報告留在輸出目錄，不採用 | 不計 |
+| `failure_reason` 為 `dispatch-changed`，改動來源不明 | 升級 | 回報使用者，不採用該報告 | 不計 |
 | 報告指出設計歧義，或判定需要改變需求摘要與已確認設計 | 升級 | 交同線 `Analyst` 依需求摘要原文裁決，裁決不了時交使用者 | 不計 |
 
 ### 收下後的處理
@@ -143,7 +146,7 @@ pwsh -NoProfile -File scripts\Get-LineStatus.ps1 -AsJson -SkipQuota -WorkRoot <w
 
 ### 事實校閱與影像產生的回收
 
-依序核對下列各項，全部成立為「收下」。任一項不成立時以同一份派遣檔重跑，並在 `## 任務` 補一行指出上一份報告缺少的部分；`source_changed` 為 `true` 的處置同審查。
+依序核對下列各項，全部成立為「收下」。任一項不成立時以同一份派遣檔重跑，並在 `## 任務` 補一行指出上一份報告缺少的部分；`source_changed` 為 `true` 與 `failure_reason` 為 `dispatch-changed` 的處置同審查。
 
 1. 讀 `report_path` 的報告全文，確認報告含派遣檔 `## 回報必備欄位` 要求的各節。事實校閱的報告格式依 `fact-check-note` skill「報告格式」，每個 `❌` 條目附官方依據。
 2. 確認 `source_changed` 為 `false`。

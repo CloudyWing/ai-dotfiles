@@ -72,6 +72,14 @@ function Get-AgyMainWorktreeReadRule {
     }
 }
 
+function Get-AgyDispatchEndHash {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # 嘗試結束時重算派遣檔雜湊，與啟動時那次讀取的值比對。檔案被刪除或讀不到時回傳 $null，呼叫端視為已變，入口不中止。
+    try { return Get-RunSha256File -Path $Path }
+    catch { return $null }
+}
+
 function Invoke-AgyAttempt {
     param(
         [Parameter(Mandatory)][object]$Order,
@@ -191,7 +199,7 @@ function Invoke-AgyAttempt {
         dispatch_slug = $Order.dispatch_slug
         task_type = $Order.task_type
         profile = $Order.profile
-        dispatch_file = [ordered]@{ path = $Order.dispatch_file_path; sha256 = $DispatchSha256 }
+        dispatch_file = [ordered]@{ path = $Order.dispatch_file_path; sha256 = $DispatchSha256; sha256_end = $null }
         account = [ordered]@{ name = 'agy'; codex_home = $null }
         model = [string]$executor.model
         effort = [string]$executor.effort
@@ -287,6 +295,11 @@ function Invoke-AgyAttempt {
     # 來源狀態：執行期間被改時 source_changed 為 true。
     $sourceEnd = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots
     $sourceChanged = (ConvertTo-Json -InputObject $sourceStart -Compress) -cne (ConvertTo-Json -InputObject $sourceEnd -Compress)
+    $dispatchEndHash = Get-AgyDispatchEndHash -Path $Order.dispatch_file_path
+    $dispatchChanged = ($dispatchEndHash -cne $DispatchSha256)
+    if ($dispatchChanged) { Write-AgyDiagnostic ('[agy-run] 派遣檔在執行中被修改、刪除或無法讀取：' + $Order.dispatch_file_path) }
+    # 原本 success 因派遣檔被改而改判時為 true，健康記錄仍依服務端的成功結果清除。
+    $dispatchOverride = $false
 
     $recordNow = if ($null -ne $NowUtc) { [DateTimeOffset]$NowUtc } else { [DateTimeOffset]::UtcNow }
     $parsed = Read-AgyOutput -StdoutPath $outputPath -StderrPath $stderrPath
@@ -352,6 +365,11 @@ function Invoke-AgyAttempt {
             if ($sourceChanged) {
                 $judge = Get-AgyRunResult -Output $parsed -ExitCode $exitCode -SourceChanged:$sourceChanged -StructuredFileCount $fileCount -NowUtc $recordNow
             }
+            # 派遣檔被改時不採用成功結果：報告保留，之後的影像複製與 Demo 寫入因不是 success 而略過。
+            if ($dispatchChanged -and $judge.result -ceq 'success') {
+                $dispatchOverride = $true
+                $judge = [pscustomobject]@{ result = 'failed'; failure_reason = 'dispatch-changed'; rejection_kind = $null; permission_skip_signal = $null; permission_denied_targets = [string[]]@(); usage = $judge.usage; response = $judge.response; limit_reset_utc = $null; error_text = $null }
+            }
             if ($imageMode -and $judge.result -ceq 'success') {
                 # generate：成功後從 agy 對話目錄取得影像並複製到輸出目錄；沒有取得任何影像視為失敗（agy 如實回報產生失敗時 status 仍是 SUCCESS）。
                 $imageFailure = $null
@@ -394,7 +412,7 @@ function Invoke-AgyAttempt {
     # 健康記錄：額度用完與 model 不支援寫入，成功時清除同鍵項目。寫入失敗不改變派遣結果。
     $healthError = $null
     try {
-        if ($result -ceq 'rejected' -or $result -ceq 'success') {
+        if ($result -ceq 'rejected' -or $result -ceq 'success' -or $dispatchOverride) {
             if ([string]::IsNullOrWhiteSpace($HealthDirectory)) {
                 if ($result -ceq 'rejected') { throw ('無法決定健康記錄位置：' + $HealthPathError) }
             }
@@ -411,7 +429,7 @@ function Invoke-AgyAttempt {
                 $null = Register-AgyHealth -HealthDirectory $HealthDirectory -ExecutorId ([string]$executor.id) -Model ([string]$executor.model) -ReasonCode 'model-not-supported' -NowUtc $recordNow `
                     -Evidence ([ordered]@{ dispatch_slug = $Order.dispatch_slug; run_key = $runKey; output_path = $outputPath; error_excerpt = (Get-AgyErrorExcerpt -Text $judge.error_text) })
             }
-            elseif ($result -ceq 'success') {
+            elseif ($result -ceq 'success' -or $dispatchOverride) {
                 $null = Clear-AgyHealthEntry -HealthDirectory $HealthDirectory -Model ([string]$executor.model) -NowUtc $recordNow
             }
         }
@@ -432,6 +450,7 @@ function Invoke-AgyAttempt {
     $record['duration_seconds'] = $duration
     $record['source_state_end'] = $sourceEnd
     $record['source_changed'] = $sourceChanged
+    $record['dispatch_file']['sha256_end'] = $dispatchEndHash
     if ($null -ne $worktreeInventory) {
         $inventoryEnd = try { if ([IO.File]::Exists($worktreeInventory.path)) { Get-RunSha256File -Path $worktreeInventory.path } else { $null } } catch { $null }
         $record['worktree_inventory']['sha256_end'] = $inventoryEnd
@@ -479,6 +498,7 @@ function Invoke-AgyAttempt {
         output_path = $outputPath
         stderr_path = $stderrPath
         source_changed = $sourceChanged
+        dispatch_changed = $dispatchChanged
         review_report_check = $reviewCheck
         health_error = $healthError
         relogin_hint = $(if ($failureReason -ceq 'unauthorized') { '請在互動終端機執行 agy 並完成登入後重跑。' } else { $null })

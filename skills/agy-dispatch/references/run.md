@@ -47,7 +47,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 ## 結果
 
-入口在 stdout 輸出一份 JSON（schema `ai-agents.agy-run-result.v1`），並以結束碼表示結果，診斷訊息在 stderr。`attempt` 是本次執行的內容，含 `report_path`、`record_path`、`stderr_path`、`output_path`、`model`、`effort`、`result`、`failure_reason`、`permission_skip_signal`、`permission_denied_targets`、`source_changed` 與 `review_report_check`，依類型另含 `demo` 或 `images`。
+入口在 stdout 輸出一份 JSON（schema `ai-agents.agy-run-result.v1`），並以結束碼表示結果，診斷訊息在 stderr。`attempt` 是本次執行的內容，含 `report_path`、`record_path`、`stderr_path`、`output_path`、`model`、`effort`、`result`、`failure_reason`、`permission_skip_signal`、`permission_denied_targets`、`source_changed`、`dispatch_changed` 與 `review_report_check`，依類型另含 `demo` 或 `images`。
 
 | 結束碼 | `status` | 意義 | 處置 |
 | --- | --- | --- | --- |
@@ -68,6 +68,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 | `response-empty`、`output-invalid` | 沒有可用的回答或結構化輸出 | 重跑 |
 | `unauthorized` | agy 未登入或登入失效 | 把 `attempt.relogin_hint` 轉給使用者，登入後重跑 |
 | `source-changed` | 執行期間目標物件被改動 | 處置見 `dispatch-common` skill `references/run.md`「回收」 |
+| `dispatch-changed` | 執行期間派遣檔被改動：入口結束時重算的雜湊與啟動時不同，或派遣檔已讀不到（`attempt.dispatch_changed` 為 `true`，執行紀錄 `dispatch_file.sha256_end` 為重算值或 `null`）。只在原本會判為成功時記為此值，報告留在輸出目錄，`design` 的 Demo 檔與 `generate` 的影像不寫出 | 處置見 `dispatch-common` skill `references/run.md`「回收」 |
 | `demo-empty`、`demo-path-invalid`、`demo-locked` | `design` 沒有 Demo 檔、路徑或大小不合格，或目的地正被另一次執行寫入 | 前兩者修正 `## 任務` 後重跑；`demo-locked` 等另一次執行結束後重跑 |
 | `image-missing`、`image-copy-failed` | `generate` 沒有取得影像，常見於影像模型暫時沒有容量 | 重跑；連續發生時依「健康記錄與改派」改派 |
 
@@ -83,7 +84,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 ## 健康記錄與改派
 
-- 服務端以額度用完（`usage-limit`）或 model 不支援（`model-not-supported`）拒絕時，入口把該執行者寫入 `machine.json` 同目錄的 `agy-health.json`。usage-limit 記錄的到期時間取拒絕訊息附的重設時間，沒有時為 1 小時後；model-not-supported 為 24 小時後。記錄有效期間，選派入口以略過理由 `agy-health` 略過執行者，到期後自動恢復：usage-limit 略過全部 antigravity 執行者（agy 只有一個登入帳號），model-not-supported 只略過 model 相同的執行者。派工成功時入口清除 usage-limit 記錄與同 model 的 model-not-supported 記錄。
+- 服務端以額度用完（`usage-limit`）或 model 不支援（`model-not-supported`）拒絕時，入口把該執行者寫入 `machine.json` 同目錄的 `agy-health.json`。usage-limit 記錄的到期時間取拒絕訊息附的重設時間，沒有時為 1 小時後；model-not-supported 為 24 小時後。記錄有效期間，選派入口以略過理由 `agy-health` 略過執行者，到期後自動恢復：usage-limit 略過全部 antigravity 執行者（agy 只有一個登入帳號），model-not-supported 只略過 model 相同的執行者。派工成功時入口清除 usage-limit 記錄與同 model 的 model-not-supported 記錄；派遣檔在執行中被改動而改判為 `dispatch-changed` 時，服務端已正常回應，同樣清除。
 - 結束碼 4 時入口已以該執行者離線呼叫選派入口，結果在 `fallback.selection`。以 `selection.dispatchLine` 作為判定行，依 `selection.status` 與 `executor-selection` skill「狀態處置」處置；選出有 `executor.profile` 的外部執行者時改依其派工 skill 發動（對照見 `executor-selection` skill「承接者用語與入口對照」），沿用同一份派遣檔並把 `profile` 改為 `selection.executor.profile`；`review` 的改選以 `-Tags external-review` 呼叫選派入口，`selection.status` 為 `omitted` 時略過外部審查，依 `rules/claude/40-workflow.md`「外部審查條件」註明，不改由 Claude 補審；`test` 的選派結果為 Claude 執行者時沿用同一份派遣檔，把 `profile` 改為 `test` 並刪除 `test_context_file` 鍵（Claude 取證者不使用帳密，登入依 `executor-selection` skill「登入測試邊界」），`scripts/Write-ClaudeRunRecord.ps1` 只接受 Codex 檔位，依 `executor-selection` skill「Claude 測試取證者派生契約」派出。`test` 的改選以 `-Tags browse` 呼叫選派入口，依輸出的 `candidates` 順序，沒有可用的外部執行者時為 Claude 執行者。
 - 額度提前恢復或已更換訂閱時，執行 `pwsh -NoProfile -File scripts\Clear-AgyHealth.ps1 -All` 清除全部記錄，`-ExecutorId <id,id>` 只清指定執行者，`-WhatIf` 只列出將清除的項目。
 - `agy usage` 可查詢 agy 的額度，入口與選派入口不讀取它；額度數值不參與派工判定。

@@ -196,6 +196,9 @@ try {
         Assert-Equal ([int]$record.timeout_seconds) ([int]$draft.timeout_seconds) '初稿的 timeout_seconds'
         Assert-Equal ([int]$record.turn_end_grace_seconds) ([int]$draft.turn_end_grace_seconds) '初稿的 turn_end_grace_seconds'
         Assert-Equal (Get-RunSha256File -Path $order1) $record.dispatch_file.sha256
+        Assert-Equal $record.dispatch_file.sha256 $record.dispatch_file.sha256_end
+        Assert-Equal $false $run1.Document.final.dispatch_changed
+        Assert-Equal $false @($run1.Document.attempts)[0].dispatch_changed
         Assert-Equal 'success' $record.result
         Assert-Equal 0 ([int]$record.exit_code)
         Assert-True ($null -ne $record.ended_utc) 'ended_utc'
@@ -1199,6 +1202,61 @@ try {
         Assert-Equal 'success' $recovered.Document.status
         # 到期的記錄不再被讀到：成功後只清除同帳號的有效 usage-limit 項目，狀態檔不會因執行而變得更糟。
         Assert-True (@((Get-Call -Environment $e) | Where-Object { $_.subcommand -ceq 'exec' }).Count -eq 1) '恢復後應有一次 exec'
+    }
+    Test-Case 'E2E-DISPATCH-CHANGED 派遣檔在執行中被改寫：原本成功的嘗試改為 failed、dispatch-changed，報告保留，帳號健康記錄仍依原本的成功清除' {
+        $e = New-EntryEnvironment -Name 'dispatchchanged'
+        $order = New-OrderFile -Environment $e
+        # 執行中才出現的 usage-limit 記錄（模擬另一個派工寫入），成功時應被清除。
+        Write-UsageLimitHealth -Environment $e -Recorded '2026-01-01T00:00:00Z' -Expires '2099-01-01T00:00:00Z'
+        $healthText = [IO.File]::ReadAllText($e.Health)
+        [IO.File]::Delete($e.Health)
+        $stray = @{}
+        $stray[[IO.Path]::GetRelativePath($e.Exec, $e.Health)] = $healthText
+        Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText); modify_target = $order; stray_files = $stray }
+        $run = Invoke-Entry -Environment $e -OrderPath $order
+        Assert-Success $run
+        Assert-Equal 1 $run.ExitCode
+        Assert-Equal 'failed' $run.Document.status
+        Assert-Equal $true $run.Document.final.dispatch_changed
+        Assert-Equal $true @($run.Document.attempts)[0].dispatch_changed
+        Assert-Equal 'failed' @($run.Document.attempts)[0].result
+        Assert-Equal 1 @($run.Document.attempts).Count '不換帳號'
+        Assert-True ($null -eq $run.Document.final.review_report_check) '改判後不做審查報告檢查'
+        Assert-True (Test-Path -LiteralPath $run.Document.final.report_path) '報告應保留'
+        $record = Get-Record -Path $run.Document.final.record_path
+        Assert-Equal 'failed' $record.result
+        Assert-Equal 'dispatch-changed' $record.failure_reason
+        Assert-True ($record.dispatch_file.sha256_end -cne $record.dispatch_file.sha256) 'sha256_end 應不同'
+        Assert-Equal (Get-RunSha256File -Path $order) $record.dispatch_file.sha256_end
+        Assert-True $run.Stderr.Contains('派遣檔在執行中被修改') ('stderr 應有診斷行：' + $run.Stderr)
+        Assert-Equal @('acct-b') @(Get-HealthEntry -Environment $e | ForEach-Object { $_.account_name }) 'acct-a 的記錄應已清除'
+        $rows = Get-LedgerDataRow -Path (Join-Path $e.ReportRoot 'cost-ledger.md')
+        Assert-True ((Split-LedgerRow -Row $rows[0])[13].Contains('result=failed')) '成本列應記改判後的結果'
+    }
+    Test-Case 'E2E-DISPATCH-DELETED 派遣檔在執行中被刪除：入口照常寫完紀錄，sha256_end 為 null、dispatch-changed' {
+        $e = New-EntryEnvironment -Name 'dispatchdeleted'
+        $order = New-OrderFile -Environment $e
+        Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 0; last_message = 'ok'; report = (New-ReviewReportText); delete_target = $order }
+        $run = Invoke-Entry -Environment $e -OrderPath $order
+        Assert-Success $run
+        Assert-Equal 1 $run.ExitCode
+        Assert-True (-not (Test-Path -LiteralPath $order)) '前提：派遣檔已刪除'
+        Assert-Equal $true $run.Document.final.dispatch_changed
+        $record = Get-Record -Path $run.Document.final.record_path
+        Assert-True ($null -ne $record.ended_utc) 'ended_utc'
+        Assert-True ($null -eq $record.dispatch_file.sha256_end) 'sha256_end 應為 null'
+        Assert-Equal 'failed' $record.result
+        Assert-Equal 'dispatch-changed' $record.failure_reason
+        Assert-True (Test-Path -LiteralPath $run.Document.final.report_path) '報告應保留'
+    }
+    Test-Case 'E2E-DISPATCH-CHANGED-KEEPS-FAILURE 派遣檔被改但原本就失敗（nonzero-exit）：維持原判定，只記 dispatch_changed' {
+        $e = New-EntryEnvironment -Name 'dispatchkeep'
+        $order = New-OrderFile -Environment $e
+        Set-Scenario -Environment $e -Account 'acct-a' -Scenario @{ events = $successEvents; exit_code = 3; last_message = 'ok'; report = (New-ReviewReportText); modify_target = $order }
+        $run = Invoke-Entry -Environment $e -OrderPath $order
+        Assert-Success $run
+        Assert-Equal $true $run.Document.final.dispatch_changed
+        Assert-Equal 'nonzero-exit' (Get-Record -Path $run.Document.final.record_path).failure_reason
     }
     Test-Case 'E2E-NOW-INVALID -NowUtc 無法解析：結束碼 2、RunNowUtcInvalid，沒有任何呼叫' {
         $e = New-EntryEnvironment -Name 'ulnowinvalid'

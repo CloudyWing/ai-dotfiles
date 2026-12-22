@@ -49,7 +49,7 @@
 | 結束碼 | `status` | 意義 | 處置 |
 | --- | --- | --- | --- |
 | 0 | `success` | Codex 正常結束且報告存在 | 進入 `dispatch-common` skill `references/run.md`「回收」。`error` 非空時表示健康狀態檔寫入失敗，不影響本次結果，把訊息回報使用者 |
-| 1 | `failed` 或 `rejected` | 執行失敗（含逾時，執行紀錄的 `failure_reason` 為 `timeout`），或服務端拒絕時已有進度且入口不換帳號（見「帳號」） | 讀 `final.stderr_path` 與 `final.events_path` 判斷原因後整筆重跑 |
+| 1 | `failed` 或 `rejected` | 執行失敗（含逾時，執行紀錄的 `failure_reason` 為 `timeout`），或服務端拒絕時已有進度且入口不換帳號（見「帳號」） | 讀 `final.stderr_path` 與 `final.events_path` 判斷原因後整筆重跑。`failure_reason` 為 `dispatch-changed` 時依 `dispatch-common` skill `references/run.md`「回收」處置 |
 | 1 | `stopped`，或沒有 JSON 輸出 | 執行紀錄或成本列寫入失敗，或入口發生未預期的錯誤 | 讀 stderr 的錯誤訊息；報告若已產生仍保留在輸出目錄，排除原因後重跑 |
 | 2 | `stopped` | 派遣檔無效或引用的路徑不合格 | 依 `error.details` 列出的每個路徑與原因修正派遣檔 |
 | 2 | `stopped` | `error.code` 為 `CodexProfileDrift`：實際要使用的帳號的檔位設定檔與主 checkout 的產生檔不一致（內容不同或連結指向他處），或產生檔與登錄表不一致 | 逐行貼到 pwsh 執行 `error.message` 列出的修正命令（重跑 `Update-CodexProfiles.ps1`、重跑 Setup 或移走帳號目錄內的一般檔案後重建連結），再重跑。入口沒有啟動 Codex，也沒有改任何檔案 |
@@ -58,6 +58,8 @@
 | 4 | `stopped` | 沒有登記帳號、全部帳號不可用，或候選帳號都被服務端拒絕 | 見「帳號」 |
 
 `attempts` 列出每一次嘗試。換帳號後的每次嘗試各有自己的執行紀錄、輸出目錄與成本列。`final` 指向最後一次嘗試的報告、紀錄、最後訊息、事件流與 stderr。`attempts[].model` 與 `final.model` 是該次嘗試實際使用的 model，`final.model_source` 為 `primary`（檔位的主要 model）或 `fallback`（備援 model）。`fallback` 只在結束碼 4 時有值，內容見「帳號」。
+
+入口在每次嘗試結束時重算派遣檔雜湊，與啟動時讀取派遣檔的雜湊比對，結果寫入執行紀錄的 `dispatch_file.sha256_end` 與結果 JSON 的 `final.dispatch_changed`、`attempts[].dispatch_changed`。派遣檔被改動或已讀不到（`sha256_end` 為 `null`）時 `dispatch_changed` 為 `true`；該次嘗試原本會判為成功時改為 `failed`，`failure_reason` 為 `dispatch-changed`，報告留在輸出目錄，其他結果維持原判定。帳號健康記錄依服務端的回應處理，不受此改判影響。
 
 執行紀錄的 `timeout_seconds` 與 `turn_end_grace_seconds` 是該次實際套用的總時限與回合結束寬限（秒），在 Codex 啟動前寫出的紀錄初稿就有值，執行中即可讀取。
 

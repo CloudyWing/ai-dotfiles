@@ -91,6 +91,14 @@ function ConvertTo-RunIsoTime {
     return $Value.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Get-RunDispatchEndHash {
+    param([Parameter(Mandatory)][string]$Path)
+
+    # 嘗試結束時重算派遣檔雜湊，與啟動時那次讀取的值比對。檔案被刪除或讀不到時回傳 $null，呼叫端視為已變，入口不中止。
+    try { return Get-RunSha256File -Path $Path }
+    catch { return $null }
+}
+
 function Invoke-RunAttempt {
     param(
         [Parameter(Mandatory)][object]$Order,
@@ -231,7 +239,7 @@ function Invoke-RunAttempt {
         dispatch_slug = $Order.dispatch_slug
         task_type = $Order.task_type
         profile = $Order.profile
-        dispatch_file = [ordered]@{ path = $Order.dispatch_file_path; sha256 = $DispatchSha256 }
+        dispatch_file = [ordered]@{ path = $Order.dispatch_file_path; sha256 = $DispatchSha256; sha256_end = $null }
         account = [ordered]@{ name = $Candidate.name; codex_home = $Candidate.codex_home }
         model = $Candidate.model
         model_source = $modelSource
@@ -316,6 +324,9 @@ function Invoke-RunAttempt {
     $endedAt = [DateTime]::UtcNow
     $sourceEnd = Get-RunSourceState -ExecutionRoot $Order.execution_root -Target $Order.targets -ExcludeRoot $sourceExcludeRoots
     $sourceChanged = (ConvertTo-Json -InputObject $sourceStart -Compress) -cne (ConvertTo-Json -InputObject $sourceEnd -Compress)
+    $dispatchEndHash = Get-RunDispatchEndHash -Path $Order.dispatch_file_path
+    $dispatchChanged = ($dispatchEndHash -cne $DispatchSha256)
+    if ($dispatchChanged) { Write-RunDiagnostic ('[codex-run] 派遣檔在執行中被修改、刪除或無法讀取：' + $Order.dispatch_file_path) }
 
     if ($terminatedBy -ceq 'timeout') { Write-RunDiagnostic ('[codex-run] 超過總時限 ' + $TimeoutSeconds + ' 秒，已終止 codex 行程樹。') }
     if ($terminatedBy -ceq 'after-turn-end') { Write-RunDiagnostic ('[codex-run] 回合結束後 ' + $TurnEndGraceSeconds + ' 秒 codex 行程仍未結束，已由入口終止，結果依報告判定。') }
@@ -355,12 +366,20 @@ function Invoke-RunAttempt {
         Write-RunDiagnostic ('[codex-run] 帳號健康狀態寫入失敗，不影響派遣結果：' + $healthError)
     }
 
+    # 派遣檔被改時不採用成功結果。放在健康記錄之後：服務端確實正常回應過，帳號健康記錄依原本的 success 清除。其他結果維持原判定。
+    if ($dispatchChanged -and $result -ceq 'success') {
+        $result = 'failed'
+        $failureReason = 'dispatch-changed'
+        $reviewCheck = $null
+    }
+
     $lastMessageInfo = New-Object System.IO.FileInfo -ArgumentList @($lastMessagePath)
     $reportInfo = New-Object System.IO.FileInfo -ArgumentList @($reportPath)
     $record['ended_utc'] = ConvertTo-RunIsoTime -Value $endedAt
     $record['duration_seconds'] = $duration
     $record['source_state_end'] = $sourceEnd
     $record['source_changed'] = $sourceChanged
+    $record['dispatch_file']['sha256_end'] = $dispatchEndHash
     if ($null -ne $worktreeInventory) {
         # 盤點檔在執行期間被改或被刪時只記錄不一致（sha256_end 與 sha256 不同或為 null），不改變結果判定。盤點產生失敗時 path 為 null，不計算。
         $inventoryEnd = try { if ([IO.File]::Exists($worktreeInventory.path)) { Get-RunSha256File -Path $worktreeInventory.path } else { $null } } catch { $null }
@@ -426,6 +445,7 @@ function Invoke-RunAttempt {
         events_path = $eventsPath
         stderr_path = $stderrPath
         source_changed = $sourceChanged
+        dispatch_changed = $dispatchChanged
         review_report_check = $reviewCheck
         relogin_command = $reloginCommand
         failover_eligible = (Test-RunFailoverEligible -Evidence $evidence)
@@ -658,6 +678,7 @@ function Invoke-CodexRunMain {
                         rejection_kind = $lastAttempt.rejection_kind
                         record_path = $lastAttempt.record_path
                         relogin_command = $lastAttempt.relogin_command
+                        dispatch_changed = $lastAttempt.dispatch_changed
                     })
                 $final = [ordered]@{
                     run_key = $lastAttempt.run_key
@@ -669,6 +690,7 @@ function Invoke-CodexRunMain {
                     events_path = $lastAttempt.events_path
                     stderr_path = $lastAttempt.stderr_path
                     source_changed = $lastAttempt.source_changed
+                    dispatch_changed = $lastAttempt.dispatch_changed
                     review_report_check = $lastAttempt.review_report_check
                     relogin_command = $lastAttempt.relogin_command
                 }
