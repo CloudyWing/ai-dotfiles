@@ -158,7 +158,6 @@ body {
 .shell-stage {
   display: flex;
   flex: 1;
-  justify-content: center;
   min-width: 0;
   padding: 20px;
   overflow: auto;
@@ -167,6 +166,7 @@ body {
 .shell-frame-wrap {
   position: relative;
   flex: 0 0 auto;
+  margin: 0 auto;
   height: 100%;
   background: #fff;
   border: 1px solid var(--shell-border);
