@@ -6,7 +6,7 @@ import type { Document } from '../hooks/board/script'
 import type { Session } from '../hooks/board/sessions'
 import type { WaitingEntry } from '../hooks/board/waiting'
 import { DETACHED_BRANCH, branchText, rootAnomalies, currentLabel } from '../hooks/board/workroots'
-import { quotaErrorRow, lowestPrimary, statusText } from '../hooks/board/quota'
+import { quotaErrorRow, statusText } from '../hooks/board/quota'
 import { parseScriptOutput } from '../hooks/board/script'
 import { parseSessions, scopedSessions, SELF_SESSION_LABEL, SELF_SESSION_TIMEOUT_MS, SESSION_LIMIT, sessionDisplayName, sessionScopeRoots } from '../hooks/board/sessions'
 import type { CurrentRepo } from '../hooks/board/workroots'
@@ -330,9 +330,7 @@ test('P7 phase 2 status, scoped sessions and snapshot roots', () => {
   const failed = { ok: false, error: 'failure' } as const
   expect(scopedSessions(script, found)).toEqual(sessions.slice(0, 2))
   expect([scopedSessions(failed, found), scopedSessions(script, failed)]).toEqual([null, null])
-  expect(lowestPrimary([{ Name: 'a', State: 'ok', PrimaryRemaining: 3.4 }, { Name: 'b', State: 'ok', PrimaryRemaining: 8 }, { Name: 'c', State: 'unknown', PrimaryRemaining: 0 }])).toBe(3)
-  expect(lowestPrimary([{ Name: 'a', State: 'unknown', PrimaryRemaining: 0 }, { Name: 'b', State: 'ok' }])).toBe(null)
-  expect([statusText(1, 3), statusText(0, null), statusText(null, 3), statusText(null, null)]).toEqual(['1 執行中 · 額度 3%', '0 執行中', '額度 3%', undefined])
+  expect([statusText(1), statusText(0), statusText(null)]).toEqual(['1 執行中', '0 執行中', undefined])
   expect(buildBoard(script, found, new Date()).scannedRoots).toEqual(doc.scannedRoots)
   expect(buildBoard(failed, found, new Date()).scannedRoots).toEqual([])
   expect(errorBoard('bad').scannedRoots).toEqual([])

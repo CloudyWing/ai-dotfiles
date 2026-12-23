@@ -907,7 +907,7 @@ test('P7 phase 3 quota store write failure keeps in-memory signature', options, 
   expect(writes).toBe(1)
   expect(toasts).toEqual(['Codex 5 小時額度：b 剩 5%'])
 })
-test('P7 phase 2 refresh publishes scoped running count and lowest quota', options, async ($, on) => {
+test('P7 phase 2 refresh publishes scoped running count without quota', options, async ($, on) => {
   const state = setup(on)
   const statuses: (string | undefined)[] = []
   state.sessions = [{ cwd: state.cwd, isRunning: true }, { cwd: state.cwd, isRunning: false }, { cwd: 'C:\\outside', isRunning: true }]
@@ -915,7 +915,7 @@ test('P7 phase 2 refresh publishes scoped running count and lowest quota', optio
   on('ui.status', (_, e) => { statuses.push(e.text); return { value: undefined } })
   await $.session.start({ cwd: state.cwd, surface: 'desktop', isInteractive: true })
   await finish(state)
-  expect(statuses).toEqual(['1 執行中 · 額度 3%'])
+  expect(statuses).toEqual(['1 執行中'])
 })
 test('P7 phase 2 status failure does not prevent snapshot update', options, async ($, on) => {
   const state = setup(on)

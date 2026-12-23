@@ -341,8 +341,8 @@ test('Z2a waiting sessions are listed first, old permission requests are grey an
   expect(snap.waitingCount).toBe(1)
   const detail = JSON.parse(snap.dispatchDetail ?? '{}')
   expect(detail.waiting.map((item: { sessionId: string; state: string; isRunning: unknown }) => [item.sessionId, item.state, item.isRunning])).toEqual([['long', 'stale', true], ['wait', 'active', false], ['answered', 'hidden', true], ['outside', 'active', true]])
-  expect(statusText(2, 40, 1)).toBe('1 等你 · 2 執行中 · 額度 40%')
-  expect(statusText(2, 40)).toBe('2 執行中 · 額度 40%')
+  expect(statusText(2, 1)).toBe('1 等你 · 2 執行中')
+  expect(statusText(2)).toBe('2 執行中')
   expect(buildBoard({ ok: false, error: 'x' }, { ok: true, value: sessions }, now, null, null, waiting).waitingCount).toBe(0)
 })
 test('Z2a self session id and shared script output helpers', () => {

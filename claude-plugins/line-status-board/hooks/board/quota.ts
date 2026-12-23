@@ -59,12 +59,8 @@ export function mergeAgyUsage(previous: AgyUsageState | null, dispatch: Dispatch
   if (dispatch === null || dispatch.error !== null || previous === null || (previous.usage === null && previous.error === null)) return dispatch
   return { ...dispatch, accounts: dispatch.accounts.map(account => isAntigravityAccount(account) && !account.Usage && !account.UsageError ? { ...account, Usage: previous.usage, UsageError: previous.error } : account) }
 }
-export function lowestPrimary(quota: Quota[]): number | null {
-  const values = quota.filter(account => account.State === 'ok').map(account => roundPercent(account.PrimaryRemaining)).filter((value): value is number => value !== null)
-  return values.length ? Math.min(...values) : null
-}
-export function statusText(running: number | null, lowest: number | null, waiting = 0): string | undefined {
-  const parts = [waiting > 0 ? `${waiting} 等你` : '', running === null ? '' : `${running} 執行中`, lowest === null ? '' : `額度 ${lowest}%`].filter(Boolean)
+export function statusText(running: number | null, waiting = 0): string | undefined {
+  const parts = [waiting > 0 ? `${waiting} 等你` : '', running === null ? '' : `${running} 執行中`].filter(Boolean)
   return parts.length ? parts.join(' · ') : undefined
 }
 type QuotaAlertAccount = { name: string; kind: 'high' | 'low' | 'limit' | 'login' | 'unknown'; percent: number | null; token: string; window: string | null }

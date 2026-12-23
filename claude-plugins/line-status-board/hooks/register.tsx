@@ -6,7 +6,7 @@ import { CLEANUP_DELETE_TIMEOUT_MS, CLEANUP_LIST_TIMEOUT_MS, parseCleanupOutput,
 import { QUOTA_EVERY_TICKS, REFRESH_MS, REFRESH_MS as CACHE_MAX_AGE_MS, USAGE_EVERY_TICKS, USAGE_TIMEOUT_MS } from './board/common'
 import type { Result } from './board/common'
 import { parseFeatureBranches } from './board/lines'
-import { agyUsageOf, mergeAgyUsage, includesQuota, lowestPrimary, mergeQuota, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY } from './board/quota'
+import { agyUsageOf, mergeAgyUsage, includesQuota, mergeQuota, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_KEY } from './board/quota'
 import type { QuotaMode } from './board/quota'
 import { parseScriptOutput, SCRIPT_BUDGET_MS, SCRIPT_CACHE_KEY, reusableScriptOutput, scriptSignature } from './board/script'
 import type { Document } from './board/script'
@@ -475,7 +475,7 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     const self = runtime.lastSelf
     if (located.dataAt !== null) await update($, refreshedAt, () => new Date(located.dataAt as number).toISOString())
     if (fetched.ok && includeQuota) runtime.lastQuota = { quota: fetched.value.quota, at: located.dataAt ?? Date.now(), agyUsage: agyUsageOf(fetched.value.dispatch ?? null) }
-    // 沒有查詢額度的更新沿用最近一次的額度結果（Codex 與 Antigravity）；之後的建置、提醒、狀態列與補上自己都使用替換後的資料。
+    // 沒有查詢額度的更新沿用最近一次的額度結果（Codex 與 Antigravity）；之後的建置、提醒與補上自己都使用替換後的資料。
     const script: Result<Document> = fetched.ok && !includeQuota
       ? { ok: true, value: { ...fetched.value, quota: mergeQuota(runtime.lastQuota?.quota ?? [], fetched.value.dispatch ?? null), dispatch: mergeAgyUsage(runtime.lastQuota?.agyUsage ?? null, fetched.value.dispatch ?? null) } }
       : fetched
@@ -489,7 +489,7 @@ async function refresh($: Engine, options: BoardOptions, cwd?: string, isCwdChan
     try {
       const scoped = scopedSessions(script, sessions, located.current, self)
       const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
-      $.ui.status(statusText(running, script.ok ? lowestPrimary(script.value.quota) : null, next.waitingCount))
+      $.ui.status(statusText(running, next.waitingCount))
     } catch { /* 狀態列失敗不影響面板更新 */ }
     const published: PublishedInput = { script, sessions, waiting, current: located.current, branches: located.branches, quotaKnown: includeQuota || runtime.lastQuota !== null, cacheHitPercent: hitPercent, usageKnown: knownSelfId !== null }
     void selfAnswer.then(late => lateSelf($, options, generation, late, self, published))
@@ -527,7 +527,7 @@ async function lateSelf($: Engine, options: BoardOptions, generation: number, la
     await update($, snapshot, () => next)
     const scoped = scopedSessions(input.script, input.sessions, input.current, late)
     const running = scoped === null ? null : scoped.filter(session => session.isRunning === true).length
-    $.ui.status(statusText(running, input.script.ok ? lowestPrimary(input.script.value.quota) : null, next.waitingCount))
+    $.ui.status(statusText(running, next.waitingCount))
   } catch { /* 補上自己失敗時維持已發佈的快照 */ }
 }
 // 發佈之後才查完的快取命中率：用同一批資料與目前已知的自己重建面板資料，不重跑腳本、不發提醒；期間已有新的更新時不覆寫。

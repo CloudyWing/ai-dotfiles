@@ -1,6 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import { roundPercent } from '../hooks/board/common'
-import { agyUsageOf, includesQuota, mergeAgyUsage, mergeQuota, quotaUpdatedText, quotaWindowDetail, quotaTone, quotaDotTone, quotaBarSvg, quotaBarText, loginCommand, loginDisplayMode, lowestPrimary, statusText, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_BELOW, QUOTA_ALERT_KEY, windowLabel } from '../hooks/board/quota'
+import { agyUsageOf, includesQuota, mergeAgyUsage, mergeQuota, quotaUpdatedText, quotaWindowDetail, quotaTone, quotaDotTone, quotaBarSvg, quotaBarText, loginCommand, loginDisplayMode, normalizeAlertSignature, quotaAlert, QUOTA_ALERT_BELOW, QUOTA_ALERT_KEY, windowLabel } from '../hooks/board/quota'
 import type { Quota } from '../hooks/board/quota'
 import type { Dispatch } from '../hooks/board/dispatch'
 
@@ -59,16 +59,12 @@ test('P3-h i quota thresholds', () => {
   expect(quotaDotTone(null, null)).toBe('inactive')
 })
 
-test('P14 quota alert and status text ignore a missing weekly window', () => {
+test('P14 quota alert ignores a missing weekly window', () => {
   const base = { Name: 'a', State: 'ok', PrimaryRemaining: 10, PrimaryResetsAtLocal: 'T' }
   const withSecondary = [{ ...base, SecondaryRemaining: 42 }]
   for (const quota of [[base], [{ ...base, SecondaryRemaining: null, SecondaryResetsAtLocal: null }]]) {
     expect(quotaAlert(quota, null)).toEqual(quotaAlert(withSecondary, null))
     expect(quotaAlert(quota, null)).toEqual({ alert: true, signature: 'a@T', text: 'Codex 5 小時額度：a 剩 10%' })
-    expect(lowestPrimary(quota)).toBe(lowestPrimary(withSecondary))
-    expect(lowestPrimary(quota)).toBe(10)
-    expect(statusText(1, lowestPrimary(quota))).toBe(statusText(1, lowestPrimary(withSecondary)))
-    expect(statusText(1, lowestPrimary(quota))).toBe('1 執行中 · 額度 10%')
   }
 })
 
