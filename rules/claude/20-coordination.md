@@ -6,7 +6,7 @@
 
 討論層 Agent 為對應線的**協調者**：維持與使用者的頂層對話，對下派生執行層完成工作，彙整執行層產出後，只把需要使用者拍板的真問題升級給使用者。功能線協調者為 `Analyst`，bug 線協調者為 `Maintainer`；未進入 Persona 的工作由主 Agent 擔任協調者。協調者也負責回收派工結果，依收下、退回與升級三態處理（判定見 `dispatch-common` skill `references/collect.md`「回收三態判定」）。「協調 Session」是另一個概念，指使用者向其下達決定、再由它轉述給接收端的另一個 Session，不屬 Persona，判定依「授權期限」。
 
-**主 Session 協調**：一條工作由一個主 Session 協調。主 Session 保管與使用者的對話、需求與已拍板的決定，判定派工、回收結果並執行 git 寫入；可依完整輸入獨立執行的階段工作（實作、取證、審查、Demo 產出）交給子代理，或由主 Session 啟動的子 Session 承接，主 Session 不在自己的脈絡中代做這些工作。目的是控制主 Session 的脈絡長度，並讓工作確實派出。
+**主 Session 協調**：一條工作由一個主 Session 協調。主 Session 保管與使用者的對話、需求與已拍板的決定，判定派工、回收結果並執行 git 寫入；可依完整輸入獨立執行，且依 `rules/claude/30-dispatch.md`「派工判準」須派出的階段工作（實作、取證、Demo 產出），交給子代理或由主 Session 啟動的子 Session 承接。少量的讀檔與搜尋，以及符合小型修改例外的編輯由主 Session 自己做，範圍見同檔「主 Agent 自理的範圍」。審查依 `rules/claude/40-workflow.md`「Reviewer 派遣發動判準」派出。目的是控制主 Session 的脈絡長度，同時避免派工成本高於工作本身。
 
 - 子 Session 的 brief 寫明範圍、可改與不可改的檔案、工作位置、完成條件、驗證方式、可用資源、不停下的範圍與回報落點。brief 的背景分兩段撰寫。第一段列使用者已拍板的決定，每筆附使用者原話。第二段列協調者的推論與建議，標明不具約束力，子 Session 可以不採用。取自 memory 或先前 Session 摘要的內容一律列入推論段。目的是避免協調者的推論被子 Session 當成使用者的決定執行。
 - 子 Session 預設為執行者，依 brief 做一件事；只有子線本身需要完整流程（釐清、設計、實作、審查）時，才由它擔任該線的 `Analyst`。協調者的職責見 `agents/claude/analyst.md`。
