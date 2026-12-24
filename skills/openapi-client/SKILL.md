@@ -12,13 +12,14 @@ policy.allow_implicit_invocation: true
 
 ### Code Generation 優先
 
-前端的 API Client 與型別定義應盡可能從後端的 OpenAPI（Swagger）規格檔自動產生，而非手動撰寫。
+前端的 API Client 與型別定義從後端的 OpenAPI（Swagger）規格檔自動產生。只有符合下節情境時才手動撰寫。
 
 ### 手動撰寫的適用情境
 
 - 後端尚未產出 OpenAPI spec。
 - API 來源為第三方，無法取得 spec。
 - 專案規模小，API 數量少於 10 個。
+- 既有專案已採手寫 Client，且本次工作不含改為自動產生。
 
 ## Axios 封裝
 

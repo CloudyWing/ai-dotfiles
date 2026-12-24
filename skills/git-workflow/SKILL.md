@@ -108,7 +108,7 @@ rebase 改寫歷史風險、衝突解決步驟等通用知識不在此複述，�
 | Workflow 線，Phase 數 = 1；資源派遣；Maintainer 單筆修正；使用者明確要求的單筆小改 | 直接在整合分支 commit |
 | 使用者明確指定另一種做法 | 依使用者指定，並記錄於回報 |
 
-Phase 數 >= 2 的 Workflow 線在 Design 驗收後依交接檢查點開新 Session，因此視為跨 Session 的線。
+Phase 數 >= 2 的 Workflow 線一律視為跨 Session 的線，因為工作可能中斷，由其他 Session 依交接檢查點接手。
 
 Session 已位於 Claude 桌面 app 或其他工具建立的連結工作樹，並在該工作樹登記線時，不依上表另開線分支，該工作樹的分支即線分支（外部工作樹形態）。
 

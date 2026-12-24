@@ -128,7 +128,7 @@ Write-Output ('sha256=' + (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA2
 | 以 FlaUI MCP 附加受測視窗、操作控制項、讀取文字與可見狀態 | 依登錄表選出的 `type=test` 執行者（標註 `-Type test -Tags desktop-control`，順序見 `candidates`），以選派結果的 `executor.entry` 發動：`scripts/Invoke-AgyRun.ps1` 見 `agy-dispatch` skill `references/run.md`，`scripts/Invoke-CodexRun.ps1` 見 `codex-dispatch` skill `references/run.md`「測試取證（test）的 Codex 入口」。派遣檔與回收依 `dispatch-common` skill `references/run.md`「測試取證（test）」；沒有可用的外部測試取證執行者時入口的 `fallback.selection` 選出 Claude 執行者，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」承接，截圖依「Claude 端桌面截圖留存」 | 命令沙盒唯讀，MCP 伺服器在沙盒外操作視窗；`windows_attach` 以行程識別碼附加，不列舉其他視窗 |
 | 判定畫面與視窗狀態是否符合預期、產出手動檢查清單、決定是否進入修正迴圈 | Claude 端 | 需要讀圖比對與需求脈絡 |
 | 需要系統管理員權限的命令（例如 `powercfg /requests`） | 使用者在已提升權限的主控台執行 | 派遣不得提權 |
-| 桌面畫面留存（存成檔案的截圖）、螢幕錄影 | Claude 端在沙盒外擷取，或由使用者手動留存 | `windows_screenshot` 只把影像回傳給模型，不存檔；留存方式與座標換算尚未定案 |
+| 桌面畫面留存（存成檔案的截圖）、螢幕錄影 | Claude 端在沙盒外擷取，或由使用者手動留存 | `windows_screenshot` 只把影像回傳給模型，不存檔。截圖依「Claude 端桌面截圖留存」留存；螢幕錄影的留存方式，以及截圖座標的換算，尚未定案 |
 
 派遣檔 `## 任務` 寫明受測程式的視窗標題與行程識別碼。由外部執行者承接且需要測試資料時，把測試環境資料檔填入派遣檔 `test_context_file`，它只提供測試資料資訊，不用於登入；由 Claude 執行者承接時省略該鍵，測試資料與不可操作的範圍寫在 `## 任務`。受測程式需要登入時，依 `executor-selection` skill「登入測試邊界」的桌面程式規定，由使用者先在視窗內以測試帳號登入，再派出取證者。要在報告記錄顯示器縮放比時由 Claude 端提供，外部執行者的命令環境不保證看得到受測程式的行程（Codex 的命令沙盒看不到；agy 未實測）。
 

@@ -28,7 +28,7 @@ policy.allow_implicit_invocation: true
   [McpServerToolType]
   public sealed class FooTools { ... }
 ```
-- 每個工具方法應標註 `[McpServerTool]`，並務必加上 `[Description("...")]` 在方法與參數上。
+- 每個工具方法標註 `[McpServerTool]`，並在方法與參數加上 `[Description("...")]`。
   > **請注意**：參數的 `Description` 將直接影響 LLM 決定何時呼叫此工具，描述越精準、型別宣告越清楚越好。
 
 ## 初始化與執行
