@@ -1,5 +1,6 @@
 ---
 status: accepted
+partially-superseded-by: 0045
 date: 2026-11-14
 ---
 

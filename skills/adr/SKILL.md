@@ -28,7 +28,7 @@ policy.allow_implicit_invocation: true
 - 先讀取 `docs/adr/` 的檔名，取目前最大四位數序號加一；不存在時從 `0001` 開始。
 - 在 repo 根目錄執行 `git check-ignore -q docs/adr/0000-check.md`（檔案不必存在）判定 ADR 是否進版控，以檔案路徑判定使 `docs/adr/` 與 `docs/adr/*.md` 兩種排除寫法都能命中。結束碼 0 為本機 ADR，照常建立，但進版控的文件、程式碼註解、XML 文件、commit 訊息與 PR 描述不引用其路徑或編號，見 `doc-placement` skill L3；結束碼 1 為進版控；非 Git 專案沒有版控，不套用引用限制。
 - 使用 `~/.ai-agents/templates/adr/0000-template.md` 的 frontmatter，`status` 為 `accepted` 或 `superseded`，`date` 填決定日，格式為 `yyyy-MM-dd`。補記既有決定時填決定日，並在 `Context` 註明是補記。尚未決定的事不成文。
-- 未被推翻的 ADR 刪除 frontmatter 的 `superseded-by` 欄，不保留空值。
+- 未被推翻的 ADR 刪除 frontmatter 的 `superseded-by` 欄，沒有被部分取代的刪除 `partially-superseded-by` 欄，不保留空值。
 - 正文的 `Context` 以 1 至 2 句話完成，`Decision` 與 `Consequences` 各以 1 至 3 句話完成，清單項目不計入句數。
 - `Context` 只寫迫使做決定的問題或限制，可附支持該問題的實測數據，只取影響決定的數字。使用者原話、當時的來源、實作位置（檔案、函式、腳本）與討論經過不寫入。決定日已在 frontmatter，日期只在本身就是限制時寫入，例如外部服務的停用日。
 - 當時的來源在提出候選時列給使用者，並保存在 `<work-root>/.local/ai-sessions/report/<lineSlug>/adr-sources.md`，不寫入 ADR。一份 ADR 一節，標題寫 ADR 序號，內容含決定的來源，以及每個被捨棄選項的提出位置與捨棄理由。沒有登記線時，先登記 `kind` 為 `adhoc` 的線。
@@ -38,10 +38,12 @@ policy.allow_implicit_invocation: true
   2. repo 沒有遠端、ADR 為本機 ADR（`git check-ignore` 結束碼 0），或專案不是 Git 專案時，本 Session 建立的 ADR 為尚未發佈，其餘為已發佈。
 - 尚未發佈的 ADR，決策在發佈前改變時直接修改該 ADR，不另建推翻它的新 ADR，也不另外取得使用者同意。`date` 改為新的決定日；修改後的內容仍須通過「寫入門檻」與本節的格式規定，被捨棄的選項同樣附決定當時的來源，寫入同一份 `adr-sources.md`。
 - 已發佈的 ADR 採追加式寫入，不覆寫或重排。若已發佈的決策被推翻，建立新序號的 ADR，並只更動舊 ADR 的 frontmatter：`status` 標為 `superseded`，`superseded-by` 填入新 ADR 的四位數序號，正文維持原樣。
+- 已發佈的決策只有一部分被取代時，同樣建立新序號的 ADR，正文寫明取代哪一部分、其餘決定仍有效。舊 ADR 只更動 frontmatter：`status` 維持 `accepted`，`partially-superseded-by` 填入新 ADR 的四位數序號，已有序號時以逗號分隔追加。目的是讓只讀舊 ADR 的人知道其中有內容已經失效。之後整份被推翻時，改依上一項標示，並保留 `partially-superseded-by`。
+- 發現較早的 ADR 漏標部分取代，而取代方已發佈且正文沒有指名該 ADR 時，不改取代方的正文，只補舊 ADR 的 `partially-superseded-by`。已標為 `superseded` 的 ADR 不改回 `accepted`，其中仍有效的部分以取代它的 ADR 正文為準。
 
 ## 驗證
 
 - 確認新檔案序號未與既有 ADR 衝突。
 - 確認 frontmatter 有 `status` 與 `date`，且正文每個區段符合「建立規則」的句數限制，`Context` 沒有該節列為不寫入的內容。
 - 確認 `Decision` 的被捨棄選項與理由都有決定當時的來源，來源已保存在同線報告，且已寫出維護者可能做出的違反修改。
-- 確認已發佈的 ADR 的正文未被改寫，推翻關係由新 ADR 的正文與舊 ADR 的 `superseded-by` 雙向表達。
+- 確認已發佈的 ADR 的正文未被改寫，推翻關係由新 ADR 的正文與舊 ADR 的 `superseded-by` 雙向表達，部分取代由新 ADR 的正文與舊 ADR 的 `partially-superseded-by` 雙向表達，補標漏標者只需後者。

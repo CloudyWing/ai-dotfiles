@@ -1,5 +1,6 @@
 ---
 status: accepted
+partially-superseded-by: 0063
 date: 2026-11-02
 ---
 

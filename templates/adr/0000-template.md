@@ -2,6 +2,7 @@
 status: accepted
 date: <yyyy-MM-dd 決定日；補記時填決定日>
 superseded-by: <推翻此決策的 ADR 序號，未被推翻時刪除此欄>
+partially-superseded-by: <取代此決策其中一部分的 ADR 序號，多份以逗號分隔，沒有時刪除此欄>
 ---
 
 # ADR-0000：<決策標題>
