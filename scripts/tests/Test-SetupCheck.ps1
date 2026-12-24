@@ -500,12 +500,36 @@ try {
         $text = [IO.File]::ReadAllText($cmdPath)
         $text = [regex]::Replace($text, '"path":"[^"]*"', ('"path":"' + $other.Replace('$', '$$') + '"'))
         [IO.File]::WriteAllText($cmdPath, $text, (New-Object Text.UTF8Encoding($false)))
-        $settings = '{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"pwsh scripts/hooks/post-edit-write-hook.ps1"}]}]}}'
+        $settings = '{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"pwsh -File C:/Users/user/.ai-agents/scripts/hooks/post-edit-write-hook.ps1"}]}]}}'
         [IO.File]::WriteAllText((Join-Path $fixture.UserProfile '.claude\settings.json'), $settings, (New-Object Text.UTF8Encoding($false)))
         $result = Invoke-CheckRun -Fixture $fixture
         Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
         Assert-True ((Get-ItemByPath -Items $result.Items -Category 'plugin-marketplace' -Suffix 'ai-agents-local').status -ceq 'wrong-target') 'marketplace 來源不同時應為指向錯誤位置'
         Assert-True ((Get-ItemByPath -Items $result.Items -Category 'legacy-hook' -Suffix 'settings.json').status -ceq 'mismatch') '殘留舊 hook 應為內容不符'
+        $true
+    }
+
+    Test-Case 'C05b-legacy-hook-all-retired-names-removed' {
+        $settingsPath = Join-Path (New-Fixture).Root 'legacy-settings.json'
+        $settings = '{"hooks":{"PostToolUse":[' +
+            '{"matcher":"Edit|Write","hooks":[{"type":"command","command":"powershell -NonInteractive -File C:/Users/user/.ai-agents/scripts/hooks/check-markdown-hook.ps1"}]},' +
+            '{"matcher":"Write","hooks":[{"type":"command","command":"powershell","args":["-File","C:\\Users\\user\\.ai-agents\\scripts\\hooks\\fix-encoding-hook.ps1"]},{"type":"command","command":"pwsh -File D:/other/scripts/hooks/lint-hook.ps1"}]}]}}'
+        [IO.File]::WriteAllText($settingsPath, $settings, (New-Object Text.UTF8Encoding($false)))
+
+        $setupPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'Setup-AIGlobalConfig.ps1'
+        $setupAst = [System.Management.Automation.Language.Parser]::ParseFile($setupPath, [ref]$null, [ref]$null)
+        $patternAst = $setupAst.Find({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$legacyHookPattern' }, $true)
+        $removeAst = $setupAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Remove-ClaudeLegacyHook' }, $true)
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\claude-user-config.ps1')
+        foreach ($ast in @($patternAst, $removeAst)) {
+            Assert-True ($null -ne $ast) 'Setup 找不到舊 hook 清理的變數或函式'
+            . ([scriptblock]::Create($ast.Extent.Text))
+        }
+        Remove-ClaudeLegacyHook -SettingsPath $settingsPath -BackupRoot (Join-Path (Split-Path -Parent $settingsPath) 'backups')
+
+        $groups = @(([IO.File]::ReadAllText($settingsPath) | ConvertFrom-Json).hooks.PostToolUse)
+        Assert-True ($groups.Count -eq 1 -and @($groups[0].hooks).Count -eq 1) '兩筆舊 hook 應移除，只保留其他專案的 hook'
+        Assert-True ($groups[0].hooks[0].command -clike '*D:/other/scripts/hooks/lint-hook.ps1') '其他專案的 hook 不應被移除'
         $true
     }
 

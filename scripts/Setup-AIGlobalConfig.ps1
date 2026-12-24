@@ -135,8 +135,8 @@ if ($agyInstalled) {
 # 其餘預期狀態：執行模式與 -Check 都讀這幾個值，不另存第二份。
 $expectedHooksPath = '.githooks'
 $claudeMarketplaceRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'claude-plugins'
-# 此路徑用來辨識舊 hook 項目。
-$legacyHookPattern = '*scripts/hooks/post-edit-write-hook.ps1*'
+# 此路徑用來辨識舊 hook 項目。scripts/hooks 目錄已移除，指向它的 hook 註冊一律失效。
+$legacyHookPattern = '*.ai-agents/scripts/hooks/*-hook.ps1*'
 # Claude 使用者層設定：settings.json 共用範本與 settings.json 的位置（執行模式的官方外掛與 settings 步驟和 -Check 共用）。
 $claudeSettingsTemplatePath = Join-Path $configRoot 'templates\claude-settings.shared.json'
 $claudeSettingsPath = Join-Path $claudeDir 'settings.json'
