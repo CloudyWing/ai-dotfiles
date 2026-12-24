@@ -119,7 +119,7 @@
 7. 合併：執行 `git switch main` 後，以 `git merge --no-ff -m "Merge branch '<分支>'" <分支>` 合併。`main` 已前進而分支尚未 rebase 時，先依「commit 落點與啟動 Workflow 檢查」的規則 rebase 再合併。
 8. 打標籤：`git tag -a vX.Y.Z -m "vX.Y.Z" <merge commit SHA>`，標籤只打在 merge commit。
 9. 依本體「推送程序」一次推送 `main` 與標籤，由發佈的確認框授權。沒有遠端時略過本步。使用者按拒絕時保留本機的合併與標籤並停止，由使用者決定是否撤回。
-10. 清理：標籤推送成功後，先處理備份分支。第 2 步整理的範圍不含已推送的 commit 時，備份分支已在整理驗證通過後刪除；含已推送的 commit 時，執行 `git switch <release 或 hotfix 分支>`，依 `history-rewrite.md` 第一層「刪除重整建立的分支」刪除備份分支，再執行 `git switch main`。之後依本體「刪除已合併與臨時分支」的「已合併分支」刪除本機的 release 或 hotfix 分支；遠端有同名分支時，同樣依該節的遠端條件刪除。
+10. 清理：標籤推送成功後，先處理備份分支。第 2 步整理的範圍不含已推送的 commit 時，備份分支已在整理驗證通過後刪除；含已推送的 commit 時，執行 `git switch <release 或 hotfix 分支>`，依 `history-rewrite.md` 第一層「刪除重整建立的分支」刪除備份分支，再執行 `git switch main`。整理後又因 rebase 或重做第 2 步改寫該分支時，該節的判定會保留備份分支，在回報列出名稱與 SHA，由使用者決定是否刪除。之後依本體「刪除已合併與臨時分支」刪除 release 或 hotfix 分支。遠端有同名分支時先刪除遠端分支，再依「已合併分支」刪除本機分支，因為改寫過已推送的 commit 而遠端分支仍在時，`git branch -d` 會拒絕刪除本機分支。
 
 ## hotfix 合併後同步
 
