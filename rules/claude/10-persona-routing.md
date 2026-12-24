@@ -35,6 +35,7 @@
 | 發動 `codex exec`、處理 Codex 帳號與檔位 | `codex-dispatch`（派遣檔與回收另載 `dispatch-common`） |
 | 發動 `scripts/Invoke-AgyRun.ps1`、處理 agy 健康記錄 | `agy-dispatch`（派遣檔與回收另載 `dispatch-common`） |
 | 需要主 Agent 以外的執行者：判定派工執行者、標註任務類型與標籤、發動選派入口、處理外部執行者離線或執行者轉移 | `executor-selection` |
+| 主 Agent、`Analyst` 或 `Maintainer` 自己修改程式碼 | `scoped-implementation` |
 | 執行或回收 `Clarify => Design => Implement => Review => Accept` Workflow、判定其共同收斂循環、發動審查（含 Workflow 以外的審查）、在提出 push 或發佈授權請求、依指示推送前判定外部審查、執行結案前文件同步（含 bug 線），或規劃 Workflow 驗證與交付 | `workflow-orchestration` |
 | 寫入或更新 Claude Code 自動記憶條目，或使用者要求整理記憶 | `doc-placement`（依「規則、本機檔案與自動記憶的分界」） |
 | 在 Git repo 執行 commit、建立分支、啟動 Workflow、整理或合併歷史、push | `git-workflow`（依專案 `AGENTS.local.md` 的 `git-workflow` 註記載入模式檔）；commit 時追加 `generate-commit` |
@@ -52,7 +53,8 @@
 | **Frontend Reviewer** | Developer 完成後或使用者要求 | `~/.ai-agents/agents/shared/frontend-reviewer.md` |
 | **Contract Auditor** | 使用者指定執行 | `~/.ai-agents/agents/shared/contract-auditor.md` |
 | **Refactorer** | 使用者明確要求，或屬技術債清理 / 語法現代化。模組邊界與依賴方向交由 `architecture-improvement` skill | `~/.ai-agents/agents/claude/refactorer.md` |
-| **Support Engineer** | 由 `Maintainer` 或主 Agent 依執行者登錄表派生。依 fix-plan、需求調整計畫或任務契約實作，不自行決定改動範圍 | `~/.ai-agents/agents/claude/support-engineer.md` |
+
+沒有 `design.md` 的單一工作（bug 修正、需求調整、`light` 線的實作）不設專屬角色。由主 Agent、`Analyst` 或 `Maintainer` 依 `rules/claude/30-dispatch.md`「派工判準」判定自己完成或派出，派出時派生選派入口選出的 Claude subagent。兩種情況都依 `scoped-implementation` skill 改檔，派生契約見 `workflow-orchestration` skill `references/implement-routing.md`「單一工作的 Claude 承接契約」。
 
 上表的規則來源同時是跨平台執行的依據。審查類角色在非其預設平台被叫起時（例如由選派入口選出的 Claude subagent 或外部審查者依 `reviewer.md` 審查），依此欄的路徑讀取規則檔，不因平台不同而改用簡化規則。
 

@@ -77,6 +77,7 @@
 | `powershell` | 知識型 | agent | PowerShell 腳本撰寫規範：嚴格模式、錯誤處理、參數宣告、Verb-Noun 命名、版本目標與 5.1 相容語法邊界。當撰寫或修改 `*.ps1` / `*.psm1` 腳本時自動套用。 |
 | `redis-caching` | 知識型 | agent | Redis 快取開發規範：Key 命名階層、TTL 策略、Cache-Aside 模式與 StackExchange.Redis 連線管理。當撰寫或修改快取邏輯時自動套用。 |
 | `requirement-context` | 知識型 | agent | 當使用者明確要求盤點需求上下文，或要求從專案文件、程式碼與資料庫查找需求相關背景資訊時使用；撰寫提問、待確認事項清單（含交給客戶的匯出檔）、Demo 待確認問題、設計盲點或其他依文件推得的判定，需要附依據標註時也使用。 |
+| `scoped-implementation` | 知識型 | agent | 依已確定的範圍修改程式的實作守則：改動範圍、同類寫法檢查、驗證回報、除錯輔助碼清除、修正輪的 finding 處置，以及依契約承接工作的停止條件與回報。Use when 維護工程師或主 Agent 要自己修改程式碼、被派出的 subagent 依 fix-plan、改動計畫或任務契約實作，或 Developer 依設計文件實作時；改檔前載入。 |
 | `scripting-conventions` | 知識型 | agent | Use when 選擇或撰寫 PowerShell、Shell 或 C# Script，需判斷執行平台、編碼與相依工具時。 |
 | `session-artifacts` | 知識型 | agent | Use when 建立、讀取、回收、保存或清理 .local/ai-sessions/ 下的交接檔、派遣單、報告或其他工作產物，需要確定分類與落點時；或用腳本改寫既有檔案前需建立、比對、還原或清理還原檢查點時。 |
 | `sql-query` | 知識型 | agent | SQL 撰寫規範：參數化查詢、索引友善寫法、效能陷阱迴避與可讀性格式要求，涵蓋 SQL Server（T-SQL）與 Oracle 雙資料庫的語法差異與語意陷阱，並依 AI-PROFILE 目標版本鍵避開不支援語法。當撰寫或審查原生 SQL 時自動套用。 |

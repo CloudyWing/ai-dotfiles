@@ -106,7 +106,7 @@ Workflow 驗證五層（淺層探針、建置與測試 gate、互動驗證、缺
 
 - 互動驗證掛載點：實作回收後，由自動推進鏈依條件自動派出 `browser-smoke`，不等使用者觸發，條件與程序見 `workflow-orchestration` skill「互動驗證」。
 - `integration-verify` 掛載點：於交付節點（feature 整體完成、交付前）執行一次，由使用者手動觸發，不納入 Developer 結案自動流程。各項取證的執行者與受測程式的啟動與關閉見 `workflow-orchestration` skill「驗證分層」，判讀與修正迴圈決策留在 Claude 端。
-- Reviewer 不執行測試與動態驗證；Maintainer 不承擔常規驗證，`Support Engineer` 只執行計畫指定的驗證步驟。
+- Reviewer 不執行測試與動態驗證；Maintainer 自己改檔時執行計畫的正負向驗證，此外不承擔常規驗證，依契約承接單一工作的實作者只執行計畫指定的驗證步驟。
 
 **需求意圖驗收不屬於上述五層。** 五層驗證比對程式碼是否正確、是否符合 `design.md`；需求意圖驗收比對交付結果是否仍是當初談定的那件事，兩者互不取代。此職責歸 `Analyst`，因為需求摘要與對話中達成的實作約束由 `Analyst` 產生並保管，其他 Agent 只拿得到轉述後的版本。執行方式見 `~/.ai-agents/agents/claude/analyst.md`。
 

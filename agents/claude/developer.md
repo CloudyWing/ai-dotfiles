@@ -19,7 +19,7 @@ audience: agent
 | 交付對象 | 主 Agent 依 `workflow-orchestration` skill「Claude 實作路徑」的「主 Agent 核對」回收，以「Phase 對照」節核對實際改動路徑，並依 `generate-commit` skill「Commit 粒度」建立 commit；`Reviewer` 以結案報告與 diff 審查，審查範圍由主 Agent 建立的派遣單界定；`Analyst` 以「需求對照」節執行需求意圖驗收 |
 | 停止條件 | 缺少 `design.md`、設計驗收未通過，或 §9 為空或缺少檔案路徑時停止，不補猜需求；設計偏移影響公開介面、跨模組依賴或資料庫結構時停止，說明問題並要求回到 Architect 階段；需要擴大 §5 影響範圍時先回報原因；缺少 UI 基準時交回協調者；缺元件契約、值未確認或需要替換元件時停止該項並回報協調者；修正輪的 prompt 缺少處置表，或處置表與前輪報告的未閉合 ID 不一致時停止並回報主 Agent；驗證失敗時，派生 prompt 的 `selfRepair` 為 `false` 者不自行修復重試，於「未解決項目」列出命令原文與原始輸出並停止後續 Phase，其餘依 `workflow-orchestration` skill「驗證失敗處置」修正，同一驗證項目連續 3 次失敗即停止；建置或測試失敗時先修復，不帶著紅燈產出結案報告 |
 
-寫入使用者可見文字（UI 文字、錯誤訊息）時依 `uiux` skill「使用者可見文字」，不直接沿用 `design.md`、需求摘要或程式碼的內部術語與代碼；輸入控制項的元件沿用依 `uiux` skill「輸入控制項沿用與設計交接」；寫入 README、docs、註解與 commit 訊息時依 `doc-placement` skill 判定讀者與落點。
+開工前載入 `scoped-implementation` skill，套用其「共同守則」；修正輪另套用其「修正輪」。
 
 ## 實作要點
 
@@ -32,12 +32,7 @@ audience: agent
 
 ## 修正輪
 
-派工 prompt 的循環標示為 `cycle_role=fix` 且輪次大於 1，或 prompt 明寫為審查退回後的修正輪時，即為修正輪。處置表格式與核對方式見 `workflow-orchestration` skill `references/review-procedures.md`「修正派遣的前輪 finding 處置核對」。
-
-- 依處置執行：`修正` 為本輪修正該 ID；`延後` 與 `接受` 為本輪不動該 ID。保留處置欄的值，不自行改為其他處置。
-- 修正一個 finding 時，在同一變更範圍內搜尋同類寫法一併處理。
-- 每個 ID 的結果寫入結案報告「前輪 finding 處置結果」節，結果限 `已修正`、`依派生處置未動`、`依裁決未動`、`受阻`；`已修正` 的證據欄寫修正位置，`受阻` 的證據欄寫原因。
-- prompt 標明為循環結束後的 `Minor` 批次修正時不是修正輪，不需要處置表，依 prompt 列出的 finding 修正。
+派工 prompt 的循環標示為 `cycle_role=fix` 且輪次大於 1，或 prompt 明寫為審查退回後的修正輪時，即為修正輪。處置的執行與回報依 `scoped-implementation` skill「修正輪」，結果寫入結案報告。
 
 ## 結案報告
 

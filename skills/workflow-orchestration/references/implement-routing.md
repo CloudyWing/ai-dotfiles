@@ -8,15 +8,15 @@
 
 - 以 Agent 工具派生，`subagent_type` 為 `general-purpose`，`model` 取自選派入口輸出的 `executor.model`。
 - prompt 另帶選派入口輸出的 `executor.selfRepair` 值。
-- prompt 指定規則來源為 `~/.ai-agents/agents/claude/support-engineer.md`，以 in-context 傳入下方「有效範圍契約欄位」的完整欄位。`modificationScope` 為列舉的檔案與符號，`acceptanceCriteria` 為驗證命令加至少 1 項負向檢查。審查退回後的修正輪另傳條件式欄位 `priorFindingDisposition`，值為「前輪未閉合 finding 處置」表（格式見 `review-procedures.md`「修正派遣的前輪 finding 處置核對」），非修正輪不傳。回收時依同一節比對處置集合。
-- prompt 指定回報檔落點 `<work-root>/.local/ai-sessions/report/<lineSlug>/support-engineer-report.md`，重派時覆寫同名舊檔。未完成次數不寫進 prompt 與回報檔，由協調者以 `scripts/Update-ExecutorIncomplete.ps1` 保存（見 `executor-selection` skill「執行者轉移與交接單」）。工作沒有登記線而無處寫回報檔時不指定落點。
+- prompt 指定規則來源為 `~/.ai-agents/skills/scoped-implementation/SKILL.md`，要求改檔前完整讀取，並以 in-context 傳入下方「有效範圍契約欄位」的完整欄位。`modificationScope` 為列舉的檔案與符號，`acceptanceCriteria` 為驗證命令加至少 1 項負向檢查。審查退回後的修正輪另傳條件式欄位 `priorFindingDisposition`，值為「前輪未閉合 finding 處置」表（格式見 `review-procedures.md`「修正派遣的前輪 finding 處置核對」），非修正輪不傳。回收時依同一節比對處置集合。
+- prompt 指定回報檔落點 `<work-root>/.local/ai-sessions/report/<lineSlug>/implementation-report.md`，重派時覆寫同名舊檔。未完成次數不寫進 prompt 與回報檔，由協調者以 `scripts/Update-ExecutorIncomplete.ps1` 保存（見 `executor-selection` skill「執行者轉移與交接單」）。工作沒有登記線而無處寫回報檔時不指定落點。
 - Workflow Phase 的規則來源為 `~/.ai-agents/agents/claude/developer.md`，契約見 `claude-implement.md`。
 - 驗證未通過時依 `claude-implement.md`「驗證失敗處置」處置。主 Agent 依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」判定殘餘處置。
 - 派生前依 `claude-implement.md`「主 Agent 核對」第 3 項步驟 1 記錄路徑雜湊基準。回收時依該項步驟 2 至 4 取得實際改動路徑集合，核對其落在 `modificationScope` 內。行數以 `git diff HEAD --numstat` 核對已追蹤檔，未追蹤新檔以檔案行數計。並核對驗證命令輸出。超出範圍時退回。
 
 ### 有效範圍契約欄位
 
-`Maintainer` 的 fix-plan 與改動計畫、主 Agent 交給 `Support Engineer` 的任務契約都以下列欄位承載有效範圍。欄位只保存可執行的目前結果，不傳遞完整對話歷史。
+`Maintainer` 的 fix-plan 與改動計畫、主 Agent 交給實作 subagent 的任務契約都以下列欄位承載有效範圍。欄位只保存可執行的目前結果，不傳遞完整對話歷史。
 
 - `confirmedGoal`：使用者已確認的目標與預期結果。
 - `effectiveScope`：目前允許修改的檔案、符號、端點或行為範圍。
