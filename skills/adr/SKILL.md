@@ -27,18 +27,21 @@ policy.allow_implicit_invocation: true
 - 建檔前必須取得使用者在對話中對該候選的同意，一般回覆即可。未取得同意不得建立檔案。由子代理或子 Session 承接撰寫時，同意由協調者向使用者取得，傳達方式依協調者取得同意的時點決定。派生或啟動之前已取得的，在 brief 附上使用者的原話。子代理派生之後才取得的，由派生它的協調者把使用者的原話直接傳給該子代理，或重新派生並在 brief 附上原話；子代理與協調者在同一個 Session，不經轉述。子 Session 啟動之後才取得的，不論候選何時提出，由協調 Session 依 `rules/claude/20-coordination.md`「授權期限」的轉述條件傳達，轉述成立即視為已取得同意，修改 brief 檔案不算傳達。執行者沒有收到使用者的原話，也沒有收到成立的轉述時，不得建檔。
 - 先讀取 `docs/adr/` 的檔名，取目前最大四位數序號加一；不存在時從 `0001` 開始。
 - 在 repo 根目錄執行 `git check-ignore -q docs/adr/0000-check.md`（檔案不必存在）判定 ADR 是否進版控，以檔案路徑判定使 `docs/adr/` 與 `docs/adr/*.md` 兩種排除寫法都能命中。結束碼 0 為本機 ADR，照常建立，但進版控的文件、程式碼註解、XML 文件、commit 訊息與 PR 描述不引用其路徑或編號，見 `doc-placement` skill L3；結束碼 1 為進版控；非 Git 專案沒有版控，不套用引用限制。
-- 使用 `~/.ai-agents/templates/adr/0000-template.md` 的 frontmatter，`status` 為 `accepted` 或 `superseded`，`date` 填決定日，格式為 `yyyy-MM-dd`。補記既有決定時填決定日，並在來源註明是補記。尚未決定的事不成文。
+- 使用 `~/.ai-agents/templates/adr/0000-template.md` 的 frontmatter，`status` 為 `accepted` 或 `superseded`，`date` 填決定日，格式為 `yyyy-MM-dd`。補記既有決定時填決定日，並在 `Context` 註明是補記。尚未決定的事不成文。
 - 未被推翻的 ADR 刪除 frontmatter 的 `superseded-by` 欄，不保留空值。
-- 正文的 `Context`、`Decision` 與 `Consequences` 各以 1 至 3 句話完成，清單項目不計入句數。`Decision` 寫選了什麼、沒選什麼、為什麼，被捨棄的選項以清單列出，每項一句。欄位名稱、門檻數值、函式名稱與表格不寫入，改以路徑指向規則檔、skill 或程式。
+- 正文的 `Context` 以 1 至 2 句話完成，`Decision` 與 `Consequences` 各以 1 至 3 句話完成，清單項目不計入句數。
+- `Context` 只寫迫使做決定的問題或限制，可附支持該問題的實測數據，只取影響決定的數字。使用者原話、當時的來源、實作位置（檔案、函式、腳本）與討論經過不寫入。決定日已在 frontmatter，日期只在本身就是限制時寫入，例如外部服務的停用日。
+- 當時的來源在提出候選時列給使用者，並保存在 `<work-root>/.local/ai-sessions/report/<lineSlug>/adr-sources.md`，不寫入 ADR。一份 ADR 一節，標題寫 ADR 序號，內容含決定的來源，以及每個被捨棄選項的提出位置與捨棄理由。沒有登記線時，先登記 `kind` 為 `adhoc` 的線。
+- `Decision` 寫選了什麼、沒選什麼、為什麼，被捨棄的選項以清單列出，每項一句。欄位名稱、門檻數值、函式名稱與表格不寫入，改以路徑指向規則檔、skill 或程式。
 - ADR 是否已發佈依下列順序判定，命中即停止。
   1. repo 有遠端（`git remote` 有輸出）且 ADR 進版控時，執行 `git log -1 --format=%H --remotes --follow -- <ADR 路徑>`。有輸出為已發佈，沒有輸出為尚未發佈；命令以非零結束碼失敗時視為已發佈。
   2. repo 沒有遠端、ADR 為本機 ADR（`git check-ignore` 結束碼 0），或專案不是 Git 專案時，本 Session 建立的 ADR 為尚未發佈，其餘為已發佈。
-- 尚未發佈的 ADR，決策在發佈前改變時直接修改該 ADR，不另建推翻它的新 ADR，也不另外取得使用者同意。`date` 改為新的決定日；修改後的內容仍須通過「寫入門檻」與本節的格式規定，被捨棄的選項同樣附決定當時的來源。
+- 尚未發佈的 ADR，決策在發佈前改變時直接修改該 ADR，不另建推翻它的新 ADR，也不另外取得使用者同意。`date` 改為新的決定日；修改後的內容仍須通過「寫入門檻」與本節的格式規定，被捨棄的選項同樣附決定當時的來源，寫入同一份 `adr-sources.md`。
 - 已發佈的 ADR 採追加式寫入，不覆寫或重排。若已發佈的決策被推翻，建立新序號的 ADR，並只更動舊 ADR 的 frontmatter：`status` 標為 `superseded`，`superseded-by` 填入新 ADR 的四位數序號，正文維持原樣。
 
 ## 驗證
 
 - 確認新檔案序號未與既有 ADR 衝突。
-- 確認 frontmatter 有 `status` 與 `date`，且正文每個區段符合 1 至 3 句話限制。
-- 確認 `Decision` 的被捨棄選項與理由都有決定當時的來源，且已寫出維護者可能做出的違反修改。
+- 確認 frontmatter 有 `status` 與 `date`，且正文每個區段符合「建立規則」的句數限制，`Context` 沒有該節列為不寫入的內容。
+- 確認 `Decision` 的被捨棄選項與理由都有決定當時的來源，來源已保存在同線報告，且已寫出維護者可能做出的違反修改。
 - 確認已發佈的 ADR 的正文未被改寫，推翻關係由新 ADR 的正文與舊 ADR 的 `superseded-by` 雙向表達。
