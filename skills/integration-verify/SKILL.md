@@ -18,7 +18,7 @@ policy.allow_implicit_invocation: true
 
 | 工作 | 執行端 | 標註 |
 | --- | --- | --- |
-| 建置、還原套件、可重跑測試專案的執行、API 呼叫與寫入回查 | 依 `rules/claude/30-dispatch.md` 派工判準選派：需要建置或測試命令者由選派入口選出的 Claude 執行者在沙盒外承接，符合小型修改例外才由主 Agent 自理 | `-Type test -Tags build-test`（API 與測試專案取證） |
+| 建置、還原套件、可重跑測試專案的執行、API 呼叫與寫入回查 | 依 `rules/claude/30-dispatch.md` 派工判準選派：需要建置或測試命令者由選派入口選出的 Claude 執行者在沙盒外承接，只有主 Agent 依小型修改例外自己改檔時，該次改動的驗證命令才由主 Agent 自理 | `-Type test -Tags build-test`（API 與測試專案取證） |
 | 啟動受測程式或服務 | 主 Agent 以背景進程啟動，驗證結束後依 `instructions.md` §1.4「背景進程清理」關閉 | 不派 |
 | 瀏覽器與桌面的臨場操作與取證（MCP 工具，需先由 Claude 端啟動受測對象） | 由外部測試取證執行者承接（順序見 `candidates`），以選派結果的 `executor.entry` 發動（`scripts/Invoke-AgyRun.ps1` 見 `agy-dispatch` skill `references/run.md`，`scripts/Invoke-CodexRun.ps1` 見 `codex-dispatch` skill `references/run.md`「測試取證（test）的 Codex 入口」，派遣檔與回收依 `dispatch-common` skill `references/run.md`「測試取證（test）」）；沒有可用的外部執行者時由選派入口選出的 Claude 執行者承接 | `-Type test`，依分支 skill 加 `-Tags browse` 或 `desktop-control` |
 | 單元測試與建置（步驟四） | 沿用實作者結案 gate 已執行的原始輸出；無可沿用輸出時派取證者 | `-Type survey -Tags build-test` |
