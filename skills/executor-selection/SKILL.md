@@ -271,7 +271,7 @@ prompt 必含：
 
 ## 執行者轉移與交接單
 
-執行者未完成工作的計次與轉移條件由 `rules/claude/30-dispatch.md`「執行者轉移」規定。同一任務累計三次未完成時，把該任務內各執行者的未完成次數（含先前已轉移走的執行者）以 `-Incomplete` 傳給選派入口。入口略過達到登錄表 `maxIncomplete` 的執行者，回傳候選清單的下一位。
+執行者未完成工作的計次與轉移條件由 `rules/claude/30-dispatch.md`「執行者轉移」規定。每次重新呼叫選派入口前，把該任務內各執行者的未完成次數（含先前已轉移走的執行者）以 `-Incomplete` 傳入。入口略過達到該類型上限的執行者，回傳候選清單的下一位；上限為 `maxIncompleteByType` 的值，未宣告時為登錄表 `maxIncomplete`。
 
 - 保存：次數由 `scripts/Update-ExecutorIncomplete.ps1` 存在 `<work-root>/.local/ai-sessions/report/<lineSlug>/executor-incomplete.json`，使用前同線須已登記（`line.json` 存在且 `line-slug` 相符，一次性工作登記為 `kind` 為 `adhoc` 的線），缺少時腳本以結束碼 2 拒絕；一條線可有多個任務，以 `-Task` 區分（Workflow 的 Developer 派工整體算一個任務）。腳本只保存與輸出，不判斷該不該計次；選派入口維持無副作用，不讀這個檔。交接檢查點、派遣輸入與回報檔不另抄寫次數。
 - 加一次：回收判定為未完成之後、下一次派出或轉移之前執行 `pwsh -NoProfile -File scripts/Update-ExecutorIncomplete.ps1 -Action Add -WorkRoot <work-root> -LineSlug <lineSlug> -Task <任務> -ExecutorId <執行者 id> -Reason <原因類別> -Evidence <證據位置>`。原因類別為 `acceptance-failed`、`collect-returned`、`review-rejected`、`self-reported`。經判定屬環境或硬能力成因而不計者不執行。
