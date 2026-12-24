@@ -80,7 +80,7 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 - `design`：讀報告與 `attempt.demo`，以本機 http 服務提供 Demo 目錄後在瀏覽器開啟（依 `browser-smoke` skill「驗證流程」第 2 步），雙擊 `file://` 開啟的情境列為人工確認項目，依 `uiux` skill「Demo 驗收」與 `workflow-orchestration` skill「Design 與 Demo 驗收」驗收。agy 只寫入 `ui-demo/<dispatch_slug>/`，其他位置的改動視為越界。
 - `generate`：確認 `attempt.images` 列出的影像都在輸出目錄的 `images` 內且非空，影像品質由人判斷，收下後把影像複製到派遣要求的落點。
-- `test`：依 `dispatch-common` skill `references/run.md`「測試取證（test）」的回收項，結果欄位讀 `attempt.*`。`mcp_tool_calls.attribution` 為 `stream`（取自 agy 的事件串流）時視同有紀錄。`mcp_tool_calls.failed` 不為 0 時報告須逐筆說明，報告沒有說明時以輸出檔的事件串流確認失敗的工具與錯誤訊息。`attempt.mcp_servers_unavailable` 非空時，該伺服器負責的驗收條件屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理。
+- `test`：依 `dispatch-common` skill `references/run.md`「測試取證（test）」的回收項，結果欄位讀 `attempt.*`。`mcp_tool_calls.attribution` 為 `stream`（取自 agy 的事件串流）時視同有紀錄。`mcp_tool_calls.failed` 不為 0 時報告須逐筆說明，報告沒有說明時以輸出檔的事件串流確認失敗的工具與錯誤訊息。`attempt.mcp_servers_unavailable` 非空時，該伺服器負責的驗收條件屬環境成因，依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」第 1 項處理。
 
 ## 健康記錄與改派
 
@@ -95,4 +95,4 @@ agy 只寫入自己的狀態目錄 `~\.gemini`，入口不把它視為改動。`
 
 ## 重跑
 
-審查的重跑先依 `dispatch-common` skill `references/run.md`「回收」表與 `rules/claude/30-dispatch.md`「審查者的未完成」判定是否為審查者計次，計次與換人的操作見 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」；結束碼 1 的 `timeout` 與報告無效同樣先判定再重跑。重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。`design` 重跑會覆寫同一個 Demo 目錄，覆寫前入口先備份。入口被強制終止時 agy 行程不會隨之結束，紀錄為 `pending`（待判定），依 `dispatch-common` skill `references/run.md`「執行紀錄的狀態」的處置重跑，子行程結束前不重派。
+審查的重跑先依 `dispatch-common` skill `references/run.md`「回收」表與 `executor-selection` skill `references/dispatch-outcomes.md`「審查者的未完成」判定是否為審查者計次，計次與換人的操作見 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」；結束碼 1 的 `timeout` 與報告無效同樣先判定再重跑。重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。`design` 重跑會覆寫同一個 Demo 目錄，覆寫前入口先備份。入口被強制終止時 agy 行程不會隨之結束，紀錄為 `pending`（待判定），依 `dispatch-common` skill `references/run.md`「執行紀錄的狀態」的處置重跑，子行程結束前不重派。

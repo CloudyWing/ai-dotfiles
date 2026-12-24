@@ -25,6 +25,7 @@ $RECYCLE.BIN/
 # Claude Code 產生的對話紀錄與內部狀態
 .claude/*
 !.claude/skills/
+!.claude/rules/
 
 # ---- 備份與暫存 ----
 *.bak

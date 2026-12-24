@@ -1,6 +1,6 @@
 # 實作分流程序
 
-本檔收錄實作工作由 Claude subagent 承接時的派生契約、隔離操作與 Workflow Phase 的記錄格式。誰承接由執行者登錄表與選派入口判定，判定流程見 `rules/claude/30-dispatch.md`「實作分流」「Claude 實作 subagent 隔離」「Workflow Phase 的實作分流」與 `executor-selection` skill。
+本檔收錄實作工作由 Claude subagent 承接時的派生契約、隔離操作與 Workflow Phase 的記錄格式。誰承接由執行者登錄表與選派入口判定，判定流程見 `rules/claude/30-dispatch.md`「實作分流」「Claude 實作 subagent 隔離」，以及 `executor-selection` skill 與其 `references/dispatch-outcomes.md`「Workflow Phase 的實作分流」。
 
 ## 單一工作的 Claude 承接契約
 
@@ -11,7 +11,7 @@
 - prompt 指定規則來源為 `~/.ai-agents/skills/scoped-implementation/SKILL.md`，要求改檔前完整讀取，並以 in-context 傳入下方「有效範圍契約欄位」的完整欄位。`modificationScope` 為列舉的檔案與符號，`acceptanceCriteria` 為驗證命令加至少 1 項負向檢查。審查退回後的修正輪另傳條件式欄位 `priorFindingDisposition`，值為「前輪未閉合 finding 處置」表（格式見 `review-procedures.md`「修正派遣的前輪 finding 處置核對」），非修正輪不傳。回收時依同一節比對處置集合。
 - prompt 指定回報檔落點 `<work-root>/.local/ai-sessions/report/<lineSlug>/implementation-report.md`，重派時覆寫同名舊檔。未完成次數不寫進 prompt 與回報檔，由協調者以 `scripts/Update-ExecutorIncomplete.ps1` 保存（見 `executor-selection` skill「執行者轉移與交接單」）。工作沒有登記線而無處寫回報檔時不指定落點。
 - Workflow Phase 的規則來源為 `~/.ai-agents/agents/claude/developer.md`，契約見 `claude-implement.md`。
-- 驗證未通過時依 `claude-implement.md`「驗證失敗處置」處置。主 Agent 依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」判定殘餘處置。
+- 驗證未通過時依 `claude-implement.md`「驗證失敗處置」處置。主 Agent 依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」判定殘餘處置。
 - 派生前依 `claude-implement.md`「主 Agent 核對」第 3 項步驟 1 記錄路徑雜湊基準。回收時依該項步驟 2 至 4 取得實際改動路徑集合，核對其落在 `modificationScope` 內。行數以 `git diff HEAD --numstat` 核對已追蹤檔，未追蹤新檔以檔案行數計。並核對驗證命令輸出。超出範圍時退回。
 
 ### 有效範圍契約欄位
@@ -66,11 +66,11 @@
 
 ## 未完成與轉移
 
-執行者驗證失敗、審查退回或自述無法完成時，依 `rules/claude/30-dispatch.md`「執行者轉移」計次。同一任務累計三次未完成時，依下列程序處理。
+執行者驗證失敗、審查退回或自述無法完成時，依 `executor-selection` skill `references/dispatch-outcomes.md`「執行者轉移」計次。同一任務累計三次未完成時，依下列程序處理。
 
 1. 以 `Update-ExecutorIncomplete.ps1 -Action Show` 取得本任務完整的未完成次數對照（含已轉移走的執行者），把 `incomplete_argument` 作為 `-Incomplete` 傳給選派入口，取得候選清單的下一位執行者。入口回傳 `needs-user-decision` 時停止並回報。
 2. 依 `executor-selection` skill「執行者轉移與交接單」整理交接單。
 3. 以交接單派生下一位執行者，不需使用者拍板，記 exceptions「替代方案」，依據含原執行者未完成的原因與證據的來源位置，內容含完整的未完成次數對照。
 4. 未完成 Phase 的下游 Phase 依 blocking edge 等待。
 
-不以相同條件反覆重派同一執行者。修正工作在小型修改例外門檻內時，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」處理。
+不以相同條件反覆重派同一執行者。修正工作在小型修改例外門檻內時，依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」處理。

@@ -5,7 +5,7 @@
 
 .DESCRIPTION
 次數存在 <WorkRoot>\.local\ai-sessions\report\<LineSlug>\executor-incomplete.json，一條線可有多個任務（-Task）。
-腳本只保存與輸出，不判斷該不該計次；計次規則見 rules\claude\30-dispatch.md「執行者轉移」。
+腳本只保存與輸出，不判斷該不該計次；計次規則見 skills\executor-selection\references\dispatch-outcomes.md「執行者轉移」。
 Select-DispatchExecutor.ps1 不讀這個檔，協調者把本腳本輸出的 incomplete_argument 傳給它。
 
 -Action Add：把 -ExecutorId 的次數加一，並記錄原因類別與證據位置。執行者 id 必須存在於登錄表。

@@ -42,7 +42,7 @@ Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` �
 
 - `round`：初次派生為第 1 輪，審查者退回後的每次修正增加 1 輪，以同一 `cycle_id` 的 `cycle_round` 計。`max-rounds` 為 6，以 `cycle_id` 為單位，依 `convergence.md`「循環識別與重新起算」另起的新循環從零起算。
 - `problem-key`：驗證項目使用 `<lineSlug>-impl` 加 `design.md` §6 Checkpoint 項目序號；互動驗證項目使用 `<lineSlug>-iv-<Phase 編號>-<序號>`；Review 沿用 `F-<三位數>`。`dispatch-return-count` 不適用（沒有 dispatch），Git 的 `return-count` 照常分開判定。
-- 停止訊號與判定順序沿用 `rules/claude/40-workflow.md` 共同收斂契約，不因執行者為 Claude 而放寬。
+- 停止訊號與判定順序沿用 `convergence.md`「收斂判定順序」，不因執行者為 Claude 而放寬。
 
 ## 審查與修正
 

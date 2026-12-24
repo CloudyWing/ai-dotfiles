@@ -29,7 +29,7 @@
 
 ### Finding 編號與前輪對照
 
-適用於產出 finding 的審查角色，例如 Reviewer、Frontend Reviewer 與 Contract Auditor。本節規定編號與前輪對照的共同步驟；finding 的分類、報告區段格式與 Reviewer manifest 由各角色規則檔定義。編號延續與停止判定的共同定義為 `rules/claude/40-workflow.md` 共同收斂契約的 `problem-key`，審查循環的 `problem-key` 即 finding ID。
+適用於產出 finding 的審查角色，例如 Reviewer、Frontend Reviewer 與 Contract Auditor。本節規定編號與前輪對照的共同步驟；finding 的分類、報告區段格式與 Reviewer manifest 由各角色規則檔定義。編號延續與停止判定的共同定義為 `workflow-orchestration` skill `references/convergence.md`「共同收斂契約」的 `problem-key`，審查循環的 `problem-key` 即 finding ID。
 
 1. 每項 finding 以 `F-<三位數>` 編號，自 `F-001` 起遞增。角色規則檔允許以其他識別承載者（例如 Reviewer 以 T-code 承載 Spec 判定）依該角色規定。
 2. 派遣檔 `required_reads` 或派工 prompt 列出同一角色的前輪報告時，先實讀前輪全部 finding ID 與各 ID 的前輪結束狀態。前輪報告讀取失敗時停止並回報缺件，不以本輪觀察推測前輪狀態。
@@ -38,7 +38,7 @@
 5. 本輪新發現的 finding 自前輪最大編號之後接續編號，不重用已出現過的 ID。
 6. 有前輪報告時，報告在「總覽」之後列出前輪 finding 狀態，每個前輪 ID 一列。
 
-停止判定依 `rules/claude/40-workflow.md` 共同收斂契約與其中「Review 修正與派遣回收循環的適用範圍」，不以更換 ID 規避計數。角色規則檔明定不備份的產出（例如 Reviewer 依派遣單覆寫的報告檔）不套用本節。以腳本或批次指令改寫既有檔案的還原點另依 `instructions.md` §1.4「腳本改寫安全」（Git 工作樹內為檢查點 ref，工作樹外為 `backups\<時間戳>\`），與本節的逐檔改名備份用途不同。
+停止判定依 `workflow-orchestration` skill `references/convergence.md`「收斂判定順序」與其中「Review 修正與派遣回收循環的適用範圍」，不以更換 ID 規避計數。角色規則檔明定不備份的產出（例如 Reviewer 依派遣單覆寫的報告檔）不套用本節。以腳本或批次指令改寫既有檔案的還原點另依 `instructions.md` §1.4「腳本改寫安全」（Git 工作樹內為檢查點 ref，工作樹外為 `backups\<時間戳>\`），與本節的逐檔改名備份用途不同。
 
 ### 邊界情境 finding 的判定
 
@@ -70,7 +70,7 @@ finding 的觸發條件依賴目標條文沒有明列的輸入組合、設定或
 
 回收覆核的外部事實查證由主 Agent 負責。主 Agent 可在回收階段使用可用的上網工具查證報告涉及的版本、規格、官方行為或其他驗收必要事實。報告的自述不取代查證，查證也不取代驗收條件的命令輸出。每筆查證證據必須保留查詢內容、來源連結、查證時間、相關原始輸出或摘錄，以及支持或不支持驗收結論的判定，寫入回收報告或同線查證證據。來源不足、查證失敗或結果矛盾時，標示未驗證並交由回收三態處理，不得以推測補足。
 
-以命令驗證而標示為受阻或未執行的條件一律計為未成立，不因回報語氣看似無礙而放行。主 Agent 對每條受阻條件與每條未執行條件執行補驗，補驗結果取代原判定並將該條狀態改記為已補驗；補驗不可行時該條維持未成立。受阻原因是工具呼叫被拒絕時，先依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」開頭的拒絕規定判定屬 `instructions.md` §1.2「拒絕不繞過」的防護或環境限制。屬防護時主 Agent 不補驗，該條維持未成立，修正派遣移除該動作後依修正後的條件驗收，或取得使用者核准後才補驗；屬環境限制時照常補驗。全部驗收條件成立的判定必須建立在「已執行且通過」與「已補驗且通過」兩種狀態之上，不得包含任何未補驗的受阻或未執行條件。
+以命令驗證而標示為受阻或未執行的條件一律計為未成立，不因回報語氣看似無礙而放行。主 Agent 對每條受阻條件與每條未執行條件執行補驗，補驗結果取代原判定並將該條狀態改記為已補驗；補驗不可行時該條維持未成立。受阻原因是工具呼叫被拒絕時，先依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定判定屬 `instructions.md` §1.2「拒絕不繞過」的防護或環境限制。屬防護時主 Agent 不補驗，該條維持未成立，修正派遣移除該動作後依修正後的條件驗收，或取得使用者核准後才補驗；屬環境限制時照常補驗。全部驗收條件成立的判定必須建立在「已執行且通過」與「已補驗且通過」兩種狀態之上，不得包含任何未補驗的受阻或未執行條件。
 
 執行端不建立 commit。
 
@@ -80,12 +80,12 @@ finding 的觸發條件依賴目標條文沒有明列的輸入組合、設定或
 | 退回 | 任一驗收條件不成立，且原因屬純技術可解，例如格式不符或欄位缺漏 | 以同一份派遣檔重跑（各派工 skill `references/run.md`「重跑」），在 `## 任務` 補一行指出未達成的條件，自動續行且不詢問使用者。該次執行為 `pending` 且子行程仍在執行時，子行程結束前不重派。完成後回到原站點 |
 | 升級 | 原因命中 `rules/claude/20-coordination.md` 升級兩道篩的三類拍板判準，或命中共同收斂契約的停止訊號 | 停止派遣，保留證據，回報未閉合清單與替代方向，等待使用者選擇方向 |
 
-執行端回報工具呼叫被拒絕的動作時，不依本表退回重跑，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」開頭的拒絕規定處理。收下後仍有殘餘工作時，依同節判定處置，紀錄與環境成因的處理見本節末「派工後的殘餘工作」。
+執行端回報工具呼叫被拒絕的動作時，不依本表退回重跑，依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定處理。收下後仍有殘餘工作時，依同節判定處置，紀錄與環境成因的處理見本節末「派工後的殘餘工作」。
 
 
 ### 回收收斂判定
 
-回收三態套用 `rules/claude/40-workflow.md` 的共同收斂契約。一次修正連同其驗收判定為一輪，初次執行為第 1 輪。派遣回收的 `problem-key` 使用 `dispatchSlug` 加派遣檔 `## 驗收條件` 的列序號，列序號在同一派遣的各輪保持不變。
+回收三態套用 `workflow-orchestration` skill `references/convergence.md`「收斂判定順序」。一次修正連同其驗收判定為一輪，初次執行為第 1 輪。派遣回收的 `problem-key` 使用 `dispatchSlug` 加派遣檔 `## 驗收條件` 的列序號，列序號在同一派遣的各輪保持不變。
 
 派遣回收的 `area-key` 為驗收條件所屬的目標物件檔案與節名。嚴重度映射如下。
 
@@ -95,22 +95,22 @@ finding 的觸發條件依賴目標條文沒有明列的輸入組合、設定或
 
 - 每輪逐條保存驗收結果、命令輸出、報告與事件證據。前輪未成立的驗收列在本輪相同 key 成立且沒有反證時標記 `closed`；本輪 key 不在前輪未成立集合且沒有同一 key 的改寫或重新命名時標記 `new-problem`。
 - `dispatch-return-count` 只記錄該派遣的退回稽核資料，不作一般停止條件。
-- 沒有未成立的 `Critical` 或 `Major` 驗收列時結束循環。驗收列仍是放行門檻。未成立的 `Minor` 驗收列由協調者依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」小型門檻補件收尾，超過門檻時退回執行端補件，全部驗收列成立後進入下一站，不為 `Minor` 單獨再開一輪複審。
-- 修正需要改變需求或已確認設計時停止，保留證據並提出替代方向。未成立的 `Critical` 或 `Major` 驗收列依 `rules/claude/30-dispatch.md`「執行者轉移」為執行者計次，適用範圍見 `rules/claude/40-workflow.md`「Review 修正與派遣回收循環的適用範圍」。
+- 沒有未成立的 `Critical` 或 `Major` 驗收列時結束循環。驗收列仍是放行門檻。未成立的 `Minor` 驗收列由協調者依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」小型門檻補件收尾，超過門檻時退回執行端補件，全部驗收列成立後進入下一站，不為 `Minor` 單獨再開一輪複審。
+- 修正需要改變需求或已確認設計時停止，保留證據並提出替代方向。未成立的 `Critical` 或 `Major` 驗收列依 `executor-selection` skill `references/dispatch-outcomes.md`「執行者轉移」為執行者計次，適用範圍見 `workflow-orchestration` skill `references/convergence.md`「收斂判定順序」的「Review 修正與派遣回收循環的適用範圍」。
 - 存在未成立的 `Critical` 或 `Major` 驗收列，這些問題均屬純技術可解，且未命中上述停止訊號時自動續行下一輪。新出現的 `Major` 在尚未形成停止訊號前依純技術路徑續行。
 
 
 ### 派工後的殘餘工作
 
-判定順序與使用者拍板條文見 `rules/claude/30-dispatch.md`「派工後的殘餘工作」，本節補充紀錄與處置細節。
+判定順序與使用者拍板條文見 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」，本節補充紀錄與處置細節。
 
-- 環境成因例示：缺外部前置條件。工具呼叫被拒絕時，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」開頭的拒絕規定處理，由協調者依 `instructions.md` §1.2「拒絕不繞過」判定屬防護或環境限制，不以「派工後補做」收尾。
-- 改派對象：依登錄表選出的其他執行者。外部執行者的入口回報全數不可用（`Invoke-CodexRun.ps1` 的 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted`，`Invoke-AgyRun.ps1` 的結束碼 4）時依 `rules/claude/30-dispatch.md`「離線改派」由選派入口回傳承接者（Codex 入口在此之前已自動更換帳號）。外部審查改由選派入口以 `-Tags external-review` 選出的另一位外部審查者承接，沒有時為 `omitted`，略過外部審查，不改由 Claude 補審；事實查核與測試取證改由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由 Claude 執行者承接。改派不屬補做。協調者判定環境成因而改派時記為 exceptions「替代方案」；因外部執行者不可用而由選派入口選出承接者時不另記。
+- 環境成因例示：缺外部前置條件。工具呼叫被拒絕時，依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定處理，由協調者依 `instructions.md` §1.2「拒絕不繞過」判定屬防護或環境限制，不以「派工後補做」收尾。
+- 改派對象：依登錄表選出的其他執行者。外部執行者的入口回報全數不可用（`Invoke-CodexRun.ps1` 的 `CodexAccountsAllUnavailable` 或 `CodexAccountsExhausted`，`Invoke-AgyRun.ps1` 的結束碼 4）時依 `executor-selection` skill `references/dispatch-outcomes.md`「離線改派」由選派入口回傳承接者（Codex 入口在此之前已自動更換帳號）。外部審查改由選派入口以 `-Tags external-review` 選出的另一位外部審查者承接，沒有時為 `omitted`，略過外部審查，不改由 Claude 補審；事實查核與測試取證改由選派入口選出的下一位外部執行者承接，沒有可用的外部執行者時由 Claude 執行者承接。改派不屬補做。協調者判定環境成因而改派時記為 exceptions「替代方案」；因外部執行者不可用而由選派入口選出承接者時不另記。
 - 補做紀錄：協調者在回收覆核後追加 exceptions「派工後補做」，收尾者為主 Agent 或 Claude subagent 皆同，固定四欄填寫如下。
   - 內容：補做範圍（檔案、行數、驗證命令）與來源 `dispatchSlug`。
   - 依據：派工端無法完成的原因，以及小型修改例外四項的實測值（檔案數、行數、驗證命令）。
   - 位置：檔案與行號或 T-code。
-- 重跑不計：回收覆核重跑既載命令、對照輸出與結論，不計入補做、不記錄。任何寫入改動即屬殘餘工作收尾，依 `rules/claude/30-dispatch.md` 的判定順序判定並記錄；只讀重跑不算補做。
+- 重跑不計：回收覆核重跑既載命令、對照輸出與結論，不計入補做、不記錄。任何寫入改動即屬殘餘工作收尾，依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」的判定順序判定並記錄；只讀重跑不算補做。
 
 ### 覆核取證助手
 

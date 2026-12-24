@@ -47,7 +47,7 @@ Claude 執行者承接時只寫一份 implement-closure-report.md，涵蓋承接
 
 ## 結案確認資料
 
-<!-- 供協調者彙整結案報告正文，收錄條件與筆數見 `rules/claude/20-coordination.md`「結案報告」第 2 至 4 區。沒有內容的小節寫「無」。 -->
+<!-- 供協調者彙整結案報告正文，收錄條件與筆數見 `session-artifacts` skill `references/closure-report.md`「結案報告」第 2 至 4 區。沒有內容的小節寫「無」。 -->
 
 ### 影響行為的自行決定
 

@@ -9,7 +9,7 @@ applyTo: "**/*"
 ## 2. Global Constraints
 
 - **Rule Zero**: **`.editorconfig` 擁有最高優先權**。若下述規則與專案設定衝突，以 `.editorconfig` 為準。
-- **Single Rule Policy**：規則依 branch test 判定歸屬。所有 Agent 與語言都會走到的常駐規則留在本檔；只有 Claude 端會走到的常駐規則寫入 `rules/claude/`；只有特定檔案類型、技術棧或工作內容會走到的規則下放至對應 Skill；只在維護本規範來源 repo 時才需要的規則依 §0 寫入該 repo 的 `AGENTS.md`。觸發對照表維持在 §1.5，避免規則下放後失去載入依據。
+- **Single Rule Policy**：規則依 branch test 判定歸屬。所有 Agent 與語言都會走到的常駐規則留在本檔；只有 Claude 端會走到的常駐規則寫入 `rules/claude/`；只有特定檔案類型、技術棧或工作內容會走到的規則下放至對應 Skill；只在維護本規範來源 repo 時才需要的規則寫入該 repo 的 `AGENTS.md`。各層的責任與落點判定見該 repo 的 `.claude/skills/repo-rule-change/SKILL.md`「三層責任索引」。Skill 的條文與規則層（本檔、`rules/claude/` 與 `agents/`）不一致時以規則層為準，規則層指明以某個 Skill 檔案為準的條文除外。觸發對照表維持在 §1.5，避免規則下放後失去載入依據。
 - **規則與工具內建行為**：執行環境內建的任務清單、收尾摘要、子代理、多 Session 與訊息傳遞負責呈現與機制，依工具提供的方式使用，本檔不另定格式。本檔與 `rules/claude/` 負責判定誰執行、哪些動作需要授權、哪些結果須落檔與驗證。兩者對同一事項規定不同時，授權、驗證與落檔依本檔與 `rules/claude/`；同一份內容兩者都要求輸出時，寫在工具提供的位置一次，不在同一回合重複輸出兩套格式。執行環境的安全限制高於本檔。
 - **Encoding Strategy**: 除非檔案有特殊相容性需求，否則**預設皆須使用 UTF-8 (無 BOM)**。例外情境（必須強制使用 UTF-8 with BOM）：
   - **PowerShell 腳本與模組 (`*.ps1`、`*.psm1`)**: 確保向下相容 Windows PowerShell 5.1（5.1 會把無 BOM 的 UTF-8 誤判為 ANSI）。此為 ps1 與 psm1 編碼的唯一權威來源，其他章節提及兩者的編碼一律回指本條。
@@ -42,24 +42,6 @@ applyTo: "**/*"
   - **禁止硬編碼機密資料**：API Key、密碼、連線字串等一律透過環境變數、Secret Manager 或 Key Vault 注入，不得出現在原始碼中。
   - **輸入驗證**：所有外部輸入（使用者輸入、API 參數、檔案內容）在進入業務邏輯前必須經過驗證與消毒。
   - **依賴套件安全性**：定期執行漏洞掃描（如 `dotnet list package --vulnerable`），不忽略已知的高風險漏洞。
-
-## 0. 三層責任索引
-
-規範分三層承擔。判定某條規則應寫在哪一層，或應到哪一層尋找執行方式時，依本表定位。本節只定位，不重複各層內容。
-
-| 層 | 主要責任 | 收容內容 | 明確排除 |
-| --- | --- | --- | --- |
-| 規則層 | 決定角色、權責、放行條件、證據門檻、例外升級與不可變前提 | 本檔的全域規則、`rules/claude/` 下的 Claude 端規則、`agents/` 下各 Agent 的角色契約 | 命令參數、路徑、進程識別、檔案搬移與逐步操作配方 |
-| Skill 層 | 提供可執行的工作路徑與失敗恢復導引 | `skills/` 下各 SKILL.md 的時機、正常路徑、輸入、操作順序、產物、下游與恢復方式 | 重新定義角色權責，或複製規則層的全域政策 |
-| 腳本與範本層 | 提供可機械驗證的入口、資料結構與操作契約 | `scripts/` 的 CLI 與派遣檔入口、欄位驗證、事件流、執行紀錄；`templates/` 的固定結構 | 取代角色判斷、業務語意裁決與需求意圖驗收 |
-
-規則層是判定來源。Skill 層不得以操作步驟重新定義判定來源，Skill 的條文與規則層不一致時以規則層為準。腳本與範本層只保證其可觀測的輸入、輸出與狀態，不保證執行者對業務語意的理解。
-
-上表三層描述責任。判定一條規則的落點時，先判定適用範圍，再判定責任層。在其他專案使用這套規範時仍須遵守者屬全域範圍，依上表寫入本檔、`rules/claude/`、`agents/`、`skills/`、`scripts/` 或 `templates/`。全域範圍的規則層條文依載入端分置，Claude 與 Codex 兩端都需要者寫入本檔，只有 Claude 端需要的 Persona、協調、授權、派工與 Workflow 審查規則寫入 `rules/claude/`，該目錄只由 Claude 端載入。只在維護本規範來源 repo（`~/.ai-agents`）的檔案、Hook、生成器或設定散佈時才需要者屬專案範圍，寫入該 repo 根目錄的 `AGENTS.md`。同一段同時包含兩種範圍時拆句分置。專案範圍描述適用對象，不構成第四種責任層。
-
-各 Agent 的角色契約固定包含六項：目的、決策權、必要輸入、必須回答的問題、交付對象、停止條件。共同流程、命令配方、報告欄位與實際路徑不在角色契約內，改由 Skill 層與腳本範本層承擔。
-
-新增或擴充規則時，在同一次改動中指出同時移除或合併的既有段落。找不到可移除的段落時，寫明不加這條規則會發生的具體情況。流程類規則各用一句話寫明它要防止的情況。
 
 ## 1. Behavioral Directives
 
@@ -141,11 +123,7 @@ applyTo: "**/*"
   - 對既有檔案做原地覆寫或刪除，而非輸出至新檔。
   - 目標檔案非本 Session 自行產生。
 
-  還原點依目標檔案的位置選擇方式。一次改寫的目標分屬兩種位置時，兩種都建立。
-
-  - **Git 工作樹內**（含未追蹤與被 Git 忽略的檔案）：以 `~/.ai-agents/scripts/Invoke-AICheckpoint.ps1` 建立還原檢查點，在回報記下輸出的 ref，命令與參數見 `session-artifacts` skill「還原檢查點」。沒有 `lineSlug` 的一次性改寫，先登記 `kind` 為 `adhoc` 的線。
-  - **Git 工作樹外**（非 Git 專案、repo 以外的路徑，例如網路磁碟上的手冊）：將受影響的檔案複製到 `<work-root>/.local/ai-sessions/backups/<時間戳>/`（保留原始相對路徑），並附一行 `manifest.txt` 記錄該次操作。
-  - **檢查點清理**：線落地後，主 Agent 在環境清理時只刪除內容可由整合分支歷史取回的檢查點，是否可取回由 `session-artifacts` skill「還原檢查點」表中「線落地後清理」的命令判定，不由 Agent 自行判斷，也不刪除該線的全部檢查點。保留下來的檢查點，以及該 repo 超過 30 天的舊檢查點，列入結案報告第 7 區的保留產物，刪除與否由使用者決定。目的是避免 ref 無限累積，同時不刪除只存在於檢查點的內容。
+  Git 工作樹內建立還原檢查點，工作樹外複製備份，一次改寫的目標分屬兩種位置時，兩種都建立。作法與檢查點的清理見 `session-artifacts` skill「還原檢查點」，該節是判定來源，建立還原點前與線落地後清理時讀取。
 - **背景進程清理（Background Process Cleanup）**：本流程自行啟動的背景進程（無頭瀏覽器、dev server、背景 worker、驗證用容器等），同一用途重用單一實例，不重複 spawn；預設於任務結束時關閉。刻意保留的進程（如 dev server 供使用者繼續開發），必須在結案報告中註明仍在執行，並附 port 或 PID。
   - 清理對象僅限本流程自行啟動的進程。資料庫、MCP server、既有服務，以及非本流程建立的連線一律不碰。
   - 此規範僅涉及進程關閉，不涉及任何資料異動。破壞性或不可逆的資料操作另依驗證流程的資料異動安全規範處理。
@@ -154,7 +132,7 @@ applyTo: "**/*"
   - 任務執行完畢時，刪除 `<work-root>/.local/ai-sessions/scratch/` 的全部內容。「任務執行完畢」指主 Agent 完成回收判定之後，不是執行端單一 turn 結束；執行端在自己的 turn 結束時不清理 scratch，否則會刪除主 Agent 回收時要複核的驗證證據。隔離工作樹內的 `scratch/` 一律不清理，它隨工作樹移除一併消失。
   - 清理由主 Agent 執行，不派工，即使它涉及檔案刪除。清理需要判斷哪些是本輪產物、哪些屬保留清單，該脈絡只有主 Agent 具備；派工時保留清單描述漏項就會刪錯，且刪除不可逆。此例外只涵蓋本流程產生的暫存，不涵蓋任何交付物或目標物件。
   - 清理 `.local/ai-sessions/handoff/` 的其他項目時，保留每個 `<lineSlug>/` 目錄中的 `line.json`、`requirement-summary.md` 與 `design.md`。這三種線層資料分別保存線歸屬、需求意圖驗收與跨 Session 的設計驗收依據。`report/`、`history/`、`backups/`、`inputs/`、`screenshots/`、`style-baselines/`、`ui-demo/` 與 `test-context/` 屬保留性質，留存與刪除由使用者決定。
-- **Exceptions 紀錄**：目的是留下 Agent 自行決定的紀錄，讓事後能驗證這些選擇是否適當或已走偏。執行層 Agent 發生偏離設計、自行採用假設、採用替代方案、發現範圍外既有問題、未涵蓋決策或繞過授權時，立即將條目追加至 `<work-root>/.local/ai-sessions/report/<lineSlug>/exceptions.md`。其中「未涵蓋決策」表示需求摘要與對話 context 未提供答案，記錄者拒絕自行拍板並交由上游判斷。「繞過授權」限於使用者當輪授權後繞過某項限制；工具呼叫被拒絕的動作依 §1.2「拒絕不繞過」處理，記錄不取代停止。「派工後補做」由協調者在回收覆核後追加條目，收尾者為主 Agent 或 Claude subagent 皆同，觸發條件與欄位填寫見 `rules/claude/30-dispatch.md`「派工後的殘餘工作」。`Maintainer` 作為 bug 線協調者時，診斷中排除的假設由 fix-plan 記錄，不另記 exceptions；未經使用者確認就自行採用的假設、改變的修正方向與擴大的範圍，照常追加條目。照某條規則執行的結果與當下任務衝突時，追加「規則與任務衝突」條目，條件與處置見本節後段。寫入前驗證 `lineSlug` 與同線 `line.json` 的 `line-slug` 欄位一致。第一次追加時才建立檔案，不批次累積至結案；純技術可解的命名、分層、實作路徑、測試步驟與交接檔格式不記錄。
+- **Exceptions 紀錄**：目的是留下 Agent 自行決定的紀錄，讓事後能驗證這些選擇是否適當或已走偏。執行層 Agent 發生偏離設計、自行採用假設、採用替代方案、發現範圍外既有問題、未涵蓋決策或繞過授權時，立即將條目追加至 `<work-root>/.local/ai-sessions/report/<lineSlug>/exceptions.md`。其中「未涵蓋決策」表示需求摘要與對話 context 未提供答案，記錄者拒絕自行拍板並交由上游判斷。「繞過授權」限於使用者當輪授權後繞過某項限制；工具呼叫被拒絕的動作依 §1.2「拒絕不繞過」處理，記錄不取代停止。「派工後補做」由協調者在回收覆核後追加條目，收尾者為主 Agent 或 Claude subagent 皆同，觸發條件與欄位填寫見 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」。`Maintainer` 作為 bug 線協調者時，診斷中排除的假設由 fix-plan 記錄，不另記 exceptions；未經使用者確認就自行採用的假設、改變的修正方向與擴大的範圍，照常追加條目。照某條規則執行的結果與當下任務衝突時，追加「規則與任務衝突」條目，條件與處置見本節後段。寫入前驗證 `lineSlug` 與同線 `line.json` 的 `line-slug` 欄位一致。第一次追加時才建立檔案，不批次累積至結案；純技術可解的命名、分層、實作路徑、測試步驟與交接檔格式不記錄。
 
   條目格式如下：
 
@@ -178,7 +156,7 @@ applyTo: "**/*"
 
   - **授權、安全、編碼與 `.editorconfig` 規則**（授權分類、§2 的 Security Baseline、Sensitive File Guard、Encoding Strategy 與 Rule Zero）：照規則執行，只記錄。
   - **其他規則**：照字面執行會造成重工或違反驗收條件時，停止與該規則相依的部分，回報協調者，由協調者交使用者決定本次是否例外處理；使用者決定前不偏離規則。協調者不以自行吸收處理這項停止，Claude 端把它列為「連續推進」的停下情況（`rules/claude/20-coordination.md`）。不會造成這兩種影響時，照規則執行，只記錄。
-  - **彙整**：協調者回收或自行記錄時，追加一行到 `~/.ai-agents/.local/rule-conflicts.md`，格式為 `<yyyy-MM-dd HH:mm:ss> | <work-root 絕對路徑> | <規則位置> | <exceptions.md 路徑與條目標題>`，檔案不存在時建立。結案報告的列法見 `rules/claude/20-coordination.md`「交接與結案」的結案報告第 1 區。維護規則時讀取該檔，處理過的列刪除。
+  - **彙整**：協調者回收或自行記錄時，追加一行到 `~/.ai-agents/.local/rule-conflicts.md`，格式為 `<yyyy-MM-dd HH:mm:ss> | <work-root 絕對路徑> | <規則位置> | <exceptions.md 路徑與條目標題>`，檔案不存在時建立。結案報告的列法見 `session-artifacts` skill `references/closure-report.md` 第 1 區。維護規則時讀取該檔，處理過的列刪除。
 
 ### 1.5 Skill 載入與工作範圍
 
@@ -211,7 +189,7 @@ applyTo: "**/*"
 | 新增或修改顯示給使用者的文字（UI 文字、副標、提示、Tooltip、空狀態、錯誤訊息，位於 `*.cs`、`*.razor`、`*.xaml`、`*.vue`、`*.ts`、`*.tsx` 或資源檔） | `uiux`（依「使用者可見文字」） |
 | 修改跨模組介面、分層或依賴方向 | `codebase-design` |
 | 向使用者提出 ADR 候選，或撰寫、修改 `docs/adr/` 下的檔案 | `adr` |
-| 撰寫或修改 `instructions.md`、`rules/claude/` 下的規則檔與任何 `SKILL.md` | `writing-for-agents` |
+| 撰寫或修改 `instructions.md`、`rules/claude/` 下的規則檔、任何 skill 的 `SKILL.md` 與 `references/` 下的檔案 | `writing-for-agents` |
 | 撰寫提問、待確認事項清單或依文件推得的判定 | `requirement-context`（依「依據標註」） |
 | 建立、讀取、回收、保存或清理 `.local/ai-sessions/` 交接物與報告 | `session-artifacts` |
 | 依 §1.4「腳本改寫安全」須建立、比對、還原或清理還原檢查點 | `session-artifacts` |
@@ -223,17 +201,11 @@ applyTo: "**/*"
 
 - **`work-root` 定義**：本輪任務的交接檔與報告檔所屬根目錄。固定名稱交接檔與報告一律透過 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/` 或 `<work-root>/.local/ai-sessions/report/<lineSlug>/` 定位；`lineSlug` 由協調者依 §1.4「工作產物落點」登記並以 `line.json` 驗證。
 - **`task anchor` 定義**：本輪任務判定 `work-root` 的起點，代表使用者真正想處理的範圍。**不得直接以 Agent 執行命令時的 process cwd 作為 `task anchor`**，process cwd 只代表目前 Agent 所在的工作區，不一定等於本輪指定的檔案或子系統。
-- **`task anchor` 判定順序**：
-  1. 使用者本輪明確指定的目標，依目錄、檔案、子系統的優先序解析。
-  2. 本輪沒有新指定路徑，但對話上下文明確延續同一個已討論檔案或目錄時，沿用該檔案或目錄。
-  3. 上述皆無法取得時，才使用目前工作區目錄作為 fallback。
-- **`work-root` 判定順序**：
-  1. 先依上述順序取得 `task anchor`。
-  2. 從 `task anchor` 往上找最近的技術棧根標記，找到即以該目錄為 `work-root`。
-  3. 若找不到技術棧根標記，再往上找 `git root`，找到即以 `git root` 為 `work-root`。
-  4. 若連 `git root` 都沒有，才以 `task anchor` 為 `work-root`。
-- **連結工作樹**：Session 的工作目錄位於 git 連結工作樹（worktree）時，指向主工作樹內的 `task anchor` 改以工作樹內的對應路徑判定，`work-root` 因此落在工作樹內，線的交接檔與報告寫入工作樹的 `.local/ai-sessions/`。工作樹不是經 `git-workflow` skill「建立程序」建立，而主工作樹已有同線的交接物時，先依該程序第 5 步把同線交接物複製進工作樹並比對雜湊，再寫入；雜湊不一致時停止並回報，不移除工作樹。落地時依 `git-workflow` skill「落地程序」歸還主工作樹。目的是避免線進行中的產物寫入主工作樹，與工作樹隔離的用意相反。
-- 指定目標的解析方式、技術棧根標記清單與多技術棧時的取捨見 `session-artifacts` skill「work-root 判定細則」。
+- **連結工作樹**：Session 的工作目錄位於 git 連結工作樹（worktree）時，指向主工作樹內的 `task anchor` 改以工作樹內的對應路徑判定，`work-root` 因此落在工作樹內，線的交接檔與報告寫入工作樹的 `.local/ai-sessions/`。目的是避免線進行中的產物寫入主工作樹，與工作樹隔離的用意相反。
+- `task anchor` 與 `work-root` 的判定順序、指定目標的解析方式、技術棧根標記清單、多技術棧時的取捨，以及連結工作樹內同線交接物的複製與歸還，見 `session-artifacts` skill「work-root 判定細則」，該節是判定來源。下列時機先讀取該節。派遣檔或 `LineContext` 已給出 `work-root` 或同線交接檔與報告目錄的絕對路徑時，不需為第一項讀取。
+  - 寫入或讀取 `.local/ai-sessions/`，或以 `work-root` 為起點掃描之前。
+  - 非 Git 專案依 §2「Config Hierarchy」以 `work-root` 定位專案根目錄之前。
+  - 協調者在連結工作樹接續既有的線之前，即使已有 `LineContext`。由協調者派出的執行端不需為本項讀取。
 
 #### 禁止提前修改程式碼
 

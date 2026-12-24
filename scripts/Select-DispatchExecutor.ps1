@@ -623,6 +623,8 @@ function Invoke-Selector {
         reason               = $selection.Reason
         considered           = @($selection.Considered)
         dispatchLine         = (Get-DispatchLine -Selection $selection -TypeName $Type -TypeDef $typeDef -Flags $flags -LabelText $Label)
+        # 派工未完成、被拒絕或離線時的處置規則，位置相對於 repo 根目錄。
+        handlingReference    = 'skills/executor-selection/references/dispatch-outcomes.md'
     }
     return [pscustomobject]@{ Json = (ConvertTo-AsciiJson -Json ($document | ConvertTo-Json -Depth 6)); ExitCode = (Get-StatusExitCode -Status $selection.Status) }
 }

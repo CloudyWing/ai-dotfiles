@@ -8,7 +8,7 @@ policy.allow_implicit_invocation: true
 
 # Workflow 推進與收斂
 
-本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、互動驗證、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與放寬範圍由 `rules/claude/40-workflow.md`「Workflow 深度」規定。角色權責、授權類停頓、升級與收斂停止的判定順序由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定；交接檢查點的寫入時點與閘門依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」，寫入與接手步驟及欄位見本 Skill「交接檢查點欄位」。執行者由執行者登錄表選出，見 `executor-selection` skill。
+本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、互動驗證、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與升級判定見 `references/workflow-depth.md`，兩種深度的共同規定見 `rules/claude/40-workflow.md`「Workflow 深度」。角色權責、授權類停頓與升級停止由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定，收斂判定順序見 `references/convergence.md`；交接檢查點的寫入時點與閘門依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」，寫入與接手步驟及欄位見本 Skill「交接檢查點欄位」。執行者由執行者登錄表選出，見 `executor-selection` skill。
 
 ## 需求確認後的分派
 
@@ -44,7 +44,7 @@ policy.allow_implicit_invocation: true
 2. 逐項核對檢查清單。Design 依下方「Design 驗收檢查清單」，Demo 依 `uiux` skill「Demo 驗收」。
    - Demo 需要在瀏覽器操作才能判定的項目，以本機 http 服務提供 Demo 目錄後取證，自己操作或派給測試取證者都一樣，服務的啟動與關閉依 `browser-smoke` skill「驗證流程」第 2 步，不以 `file://` 取證。雙擊 `file://` 開啟的情境列為人工確認項目，寫入驗收結果交給使用者操作，不寫成已驗證。
 3. 有任一項不合格時先判定缺漏類型。缺漏清單全部是可機械對照的項目，且已指明修改位置與目標內容（例如同步計數、刪除段落、改寫編號或補上明文句）時，依 `rules/claude/30-dispatch.md` 實作分流，以 `-Type edit -E true -T false` 選派的執行者修改（`design.md` 與 Demo 位於 `.local\`，隔離判定視為無他人項目），完成後自動續行同一驗收循環。只剩 `Minor` 的批次修正不計輪，修正後只核對被修正的項目。缺漏涉及重新設計或需求重新解讀時，再次派生 `Architect` 或 `Prototyper`，將具體缺漏清單作為輸入傳入，計為新一輪。
-4. 每輪以完整檢查清單產生結果，保留檢查項目 key、`area-key`（Design 為 `Design/<檢查項目區段>`，Demo 為 `Demo/<檢查項目區段>`）、`problem-key`（檢查清單的完整項目名稱）、嚴重度與證據，依 `rules/claude/40-workflow.md` 共同收斂判定續行或停止。兩個循環各自保存 `round` 與問題集合。
+4. 每輪以完整檢查清單產生結果，保留檢查項目 key、`area-key`（Design 為 `Design/<檢查項目區段>`，Demo 為 `Demo/<檢查項目區段>`）、`problem-key`（檢查清單的完整項目名稱）、嚴重度與證據，依 `references/convergence.md`「收斂判定順序」續行或停止。兩個循環各自保存 `round` 與問題集合。
 5. 沒有未閉合的 `Critical` 或 `Major` 且剩餘 `Minor` 已完成批次修正與核對，或使用者明確表示「目前版本可接受」時結束循環。
 
 嚴重度依檢查項目影響映射。
@@ -78,7 +78,7 @@ Design 驗收向使用者呈現下列內容，`design.md` 是給 Developer 的 A
 2. 驗收檢查結果：通過項目、未解決項目（若有）、循環輪數。
 3. 升級過濾結果：需使用者拍板的真問題（若有），以及已自行吸收的項目數。
 4. `Architect` 標注為「建議建立 ADR」的選型項目（若有），連同每項的被捨棄選項、維護者可能做出的違反修改與當時的來源，以及建檔須經使用者同意的說明，讓使用者看了就能直接回覆要不要建。
-5. 下一步：Design 驗收通過後，主 Agent 依 `rules/claude/30-dispatch.md`「Workflow Phase 的實作分流」派生 `Developer`；未通過時不派生。
+5. 下一步：Design 驗收通過後，主 Agent 依 `executor-selection` skill `references/dispatch-outcomes.md`「Workflow Phase 的實作分流」派生 `Developer`；未通過時不派生。
 
 Demo 驗收向使用者呈現 Demo 目錄路徑、各版本入口檔路徑與開啟方式、版面決策說明表、驗收結果與循環輪數，以及需使用者拍板的項目。Demo 確認後，將訪談結果回填需求摘要，再依「需求確認後的分派」第 3 點派生 `Architect`。
 
@@ -87,9 +87,9 @@ Demo 驗收向使用者呈現 Demo 目錄路徑、各版本入口檔路徑與開
 Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢查點依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」的時點，以本 Skill「交接檢查點欄位」的步驟與欄位建檔，寫完後原 Session 直接繼續。
 
 1. 分支前置。啟動 Workflow 屬 `git-workflow` 註記的阻擋範圍，先依 `git-workflow` skill「git-workflow 註記與模式載入」確認註記有效。再依該 skill「線分支與獨立 worktree」的適用判定決定直接在整合分支或開線分支；`release-flow` 已有版本標籤且目前位於主分支（`git-workflow` skill「主分支判定」的結果）時停止並詢問版號，尚無版本標籤時主分支即整合分支（見 `references/release-flow.md`「初次發佈前」）。Session 已位於登記本線的外部工作樹時，該工作樹的分支即線分支（該 skill「線分支的判定」），不另開線分支。開線分支時執行該節的建立程序並切換 work-root，之後的 `design-accepted` 交接檢查點、派工與回收都使用新 work-root。
-2. 依 `rules/claude/30-dispatch.md` Workflow Phase 的實作分流逐 Phase 呼叫選派入口，將結果記入 `design-accepted` 交接檢查點「下一站」欄（格式 `Developer 派工：全部 Phase=<執行者>`，見 `references/implement-routing.md`「Workflow Phase 的判定記錄」），再依本 Skill「Claude 實作路徑」（`references/claude-implement.md`）派生 Developer。
+2. 依 `executor-selection` skill `references/dispatch-outcomes.md`「Workflow Phase 的實作分流」逐 Phase 呼叫選派入口，將結果記入 `design-accepted` 交接檢查點「下一站」欄（格式 `Developer 派工：全部 Phase=<執行者>`，見 `references/implement-routing.md`「Workflow Phase 的判定記錄」），再依本 Skill「Claude 實作路徑」（`references/claude-implement.md`）派生 Developer。
 3. 派生 Developer 並回收結果。單一 Claude 執行者依宣告順序完成全部 Phase，直接修改來源工作樹，執行者不建立 commit。回收依 `references/claude-implement.md`「主 Agent 核對」。回收「收下」後，主 Agent 立即依同檔「回收後的 commit」建立 commit，不等審查與需求意圖驗收。
-4. 完成 Developer 回收後寫入 `developer-collected` 交接檢查點，並更新「下一站」欄的執行者（見 `references/implement-routing.md`「Workflow Phase 的判定記錄」）。回收後仍有殘餘工作時，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」判定處置，紀錄欄位見 `dispatch-common` skill `references/collect.md`「派工後的殘餘工作」。
+4. 完成 Developer 回收後寫入 `developer-collected` 交接檢查點，並更新「下一站」欄的執行者（見 `references/implement-routing.md`「Workflow Phase 的判定記錄」）。回收後仍有殘餘工作時，依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」判定處置，紀錄欄位見 `dispatch-common` skill `references/collect.md`「派工後的殘餘工作」。
 5. 互動驗證。`design.md` §6 含互動驗證子節時，依「互動驗證」節執行，結果寫入 `report/<lineSlug>/interaction-verify.md`；沒有子節時記錄「無互動驗證 Phase」後直接進入下一步。需要登入且選出 Claude 執行者時，登入路徑依該節。
 6. 文件同步。`design.md` §5「使用者文件」子節列有受影響文件時，依 `references/doc-sync.md` 執行一致性檢查、事實修正、最終編輯與事實核對，結果寫入 `report/<lineSlug>/doc-sync-report.md`；子節為「無」時記錄理由後直接進入下一步。
 7. 命中 Reviewer 必發清單時，依 `rules/claude/40-workflow.md`「審查者判定」決定層級與審查者並直接派出，不詢問使用者。發動方式依本 Skill「審查的發動」，各執行者的審查者共用同一份派遣檔。未命中時記錄一句不發理由，直接進入 Analyst 需求意圖驗收。
@@ -146,13 +146,13 @@ Workflow 的 Phase 由 Claude subagent 承接時的契約見 `references/claude-
 
 ## light 路徑
 
-有效深度為 `light` 的線，在使用者確認需求摘要後依下列步驟推進。有效深度、升級判定與 Reviewer 放寬的權責條款由 `rules/claude/40-workflow.md`「Workflow 深度」與「Reviewer 派遣發動判準」規定。
+有效深度為 `light` 的線，在使用者確認需求摘要後依下列步驟推進。有效深度與升級判定見 `references/workflow-depth.md`，Reviewer 放寬的權責條款由 `rules/claude/40-workflow.md`「Reviewer 派遣發動判準」規定。
 
 1. 讀取同線 `requirement-summary.md` 的 `## Workflow 深度` 節取得有效深度，不重新解析。該節不存在時視為 `full`，改依「自動推進鏈」。
 2. 確認不派生 `Architect`、不做影響範圍盤點、不寫入 `design-accepted` 與 `developer-collected` 交接檢查點，也不派出 `Developer`。
 3. 依 `rules/claude/30-dispatch.md` 派工判準判定實作工作的執行者，照常輸出 `[派工]` 判定行。執行者為主 Agent 小型修改例外，或選派入口選出的 Claude subagent（`references/implement-routing.md`「light 線的實作工作」）。
 4. 撰寫實作驗收契約。Claude subagent 的 `acceptanceCriteria` 與主 Agent 自理的驗收列列出目標檔案絕對路徑、`requirement-summary.md` 絕對路徑與相關「已確定的實作約束」所在位置；每列標註〔需求 #n〕，每個需求編號至少被一列涵蓋（或列於需求摘要的排除項目），並含至少一個建置或測試命令與至少一項負向靜態檢查。驗收契約另含一列「文件同步」，列出受影響使用者文件的絕對路徑、段落標題與寫入深度（取值見 `references/doc-sync.md`「盤點」）並標註〔需求 #n〕，無影響時寫「不需要：<理由>」。變更影響 Web UI 互動（`browser-smoke`「啟動條件」第 2 項）時，驗收契約再含一列「UI 互動」，欄位同「互動驗證」節的子節格式（入口、登入、步驟、極端條件、寫入）並標註〔需求 #n〕；不影響時不加此列。主 Agent 動手前把驗收列原文寫入同線 `report/<lineSlug>/` 下的檔案，作為回收、審查與需求意圖驗收的比對來源。
-5. 回收時檢查執行端報告與 diff。變更命中 Reviewer 必發清單第 2 項、改動 `library` 公開 API，或本線 UI 線別為「版面規劃」或「先做 Demo」時，停止後續實作站點，交 `Analyst` 依 `rules/claude/40-workflow.md`「Workflow 深度」改為 `full`，自 Design 起算。未命中時，回收並覆核後立即依 `generate-commit` skill「Commit 粒度」建立 commit（線分支上為回收檢查點 commit），不等審查與需求意圖驗收；commit 在線分支上時不需授權，直接在整合分支上進行時 commit 即落地，須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。其後各步的修正同樣於覆核後立即 commit。
+5. 回收時檢查執行端報告與 diff。變更命中 Reviewer 必發清單第 2 項、改動 `library` 公開 API，或本線 UI 線別為「版面規劃」或「先做 Demo」時，停止後續實作站點，交 `Analyst` 依 `references/workflow-depth.md` 改為 `full`，自 Design 起算。未命中時，回收並覆核後立即依 `generate-commit` skill「Commit 粒度」建立 commit（線分支上為回收檢查點 commit），不等審查與需求意圖驗收；commit 在線分支上時不需授權，直接在整合分支上進行時 commit 即落地，須符合 `rules/claude/20-coordination.md`「授權分類」的落地條件。其後各步的修正同樣於覆核後立即 commit。
 6. 互動驗證。驗收契約有「UI 互動」列時，依「互動驗證」節執行；沒有時記錄「無互動驗證 Phase」後進入下一步。
 7. 文件同步。驗收契約的「文件同步」列有受影響文件時，依 `references/doc-sync.md` 執行；該列為「不需要」時直接進入下一步。
 8. 依 `rules/claude/40-workflow.md`「Reviewer 派遣發動判準」的 `light` 調整判定是否發動審查；發動時派遣單依 `references/review-procedures.md`「light 線的 Reviewer 派遣單與回收」。
@@ -191,12 +191,12 @@ Implement 回收之後，改動影響 Web UI 互動時，主 Agent 自動派出 
    - 選出外部執行者：派遣檔填 `test_context_file`，登入方式依 `browser-smoke`「登入與測試帳號」。
    - 選出 Claude 執行者：先執行 `pwsh -NoProfile -File scripts/Use-LoginState.ps1 -Action Status -WorkRoot <work-root>`。`status` 不是 `valid` 時，依 `browser-smoke`「登入與測試帳號」以 Terminal 面板發動 `wing-ai login-state` 並等使用者完成，再依 `executor-selection` skill「瀏覽器與桌面操作」的登入狀態路徑派生取證者。
 4. 回收與判讀。回收核對依 `executor-selection` skill「瀏覽器與桌面操作」，回收三態依 `dispatch-common` skill `references/collect.md`。判讀依 `browser-smoke`「驗證流程」第 4、5、7 步與子節列出的極端條件，並逐條核對子節各步驟的預期。每個 finding 判定與本次改動的關聯：相關者為缺陷，進入第 6 步；與本次改動無關的既有問題寫入未解事項清單，依 `rules/claude/20-coordination.md`「範圍外問題的處置」處理，不進修正循環。嚴重度以主要流程無法完成、寫入非預期資料為 `Critical`，與本次改動相關的 console error、主要功能的 4xx 或 5xx、步驟預期不符為 `Major`，局部的版面或回饋問題為 `Minor`。
-5. `blocked` 處置。取證者回報 `blocked: login-state`、`blocked: login-boundary`、`blocked: tool-unavailable`，或受測服務啟動失敗、選派結果為 `stopped` 時，屬環境成因，不計未完成次數。暫停互動驗證，把項目寫入未解事項清單與報告的「未驗證項目」，文件同步與審查照常推進。取證者回報 `blocked: tool-denied` 時同樣暫停並記錄，該拒絕屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計未完成次數，處置依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」開頭的拒絕規定，能以修正派遣避開該工具時修正後重跑第 3 步，否則未經使用者核准不重派、不改派，也不以其他工具補足。`blocked: login-state` 時請使用者重新執行 `wing-ai login-state`，`Status` 為 `valid` 後重跑第 3 步。
-6. 修正循環。缺陷由同一個 Developer 執行者依 `references/claude-implement.md`「審查與修正」的路徑修正（含小型修改例外重判），修正回收並覆核後立即 commit，再回到第 1 步重跑。計數比照 Review 修正與派遣回收循環，適用 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」判定順序 1、3 至 6 與「執行者轉移」；`area-key` 為 `Verify/Phase <n>`，`problem-key` 為 `<lineSlug>-iv-<Phase 編號>-<序號>`。同一問題另受 `integration-verify`「修正迴圈」的 3 次上限，先到者停止並回報。
+5. `blocked` 處置。取證者回報 `blocked: login-state`、`blocked: login-boundary`、`blocked: tool-unavailable`，或受測服務啟動失敗、選派結果為 `stopped` 時，屬環境成因，不計未完成次數。暫停互動驗證，把項目寫入未解事項清單與報告的「未驗證項目」，文件同步與審查照常推進。取證者回報 `blocked: tool-denied` 時同樣暫停並記錄，該拒絕屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計未完成次數，處置依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定，能以修正派遣避開該工具時修正後重跑第 3 步，否則未經使用者核准不重派、不改派，也不以其他工具補足。`blocked: login-state` 時請使用者重新執行 `wing-ai login-state`，`Status` 為 `valid` 後重跑第 3 步。
+6. 修正循環。缺陷由同一個 Developer 執行者依 `references/claude-implement.md`「審查與修正」的路徑修正（含小型修改例外重判），修正回收並覆核後立即 commit，再回到第 1 步重跑。計數比照 Review 修正與派遣回收循環，適用 `references/convergence.md`「收斂判定順序」的順序 1、3 至 6 與 `executor-selection` skill `references/dispatch-outcomes.md`「執行者轉移」；`area-key` 為 `Verify/Phase <n>`，`problem-key` 為 `<lineSlug>-iv-<Phase 編號>-<序號>`。同一問題另受 `integration-verify`「修正迴圈」的 3 次上限，先到者停止並回報。
 7. 報告。結果寫入 `<work-root>/.local/ai-sessions/report/<lineSlug>/interaction-verify.md`，覆寫前依 `session-artifacts` skill「覆寫前備份」。欄位為輪次、執行環境判定（依據至少 3 種與結論）、每個 Phase 的入口、執行者、逐步判定、console 與 network 摘要、截圖路徑、finding（`problem-key`、嚴重度、與本次改動的關聯判定）與未驗證項目。截圖收下後複製到 `<work-root>/.local/ai-sessions/screenshots/<lineSlug>-iv-<Phase 編號>-<序號>.png`，審查派遣單的 `required_reads` 含本報告（見 `references/review-procedures.md`）。沒有互動驗證 Phase 時，報告只寫「無互動驗證 Phase」。
 ## 共同收斂契約
 
-各循環共用的收斂術語機械定義表、「Minor 的批次修正與候選」與「過度設計評估」見 `references/convergence.md`，判定循環收斂、處理 `Minor`、標示循環或收斂判定順序 3 的邊界情境訊號成立時讀取。
+各循環共用的收斂術語機械定義表、「收斂判定順序」「Minor 的批次修正與候選」與「過度設計評估」見 `references/convergence.md`，判定循環收斂、處理 `Minor`、標示循環或收斂判定順序 3 的邊界情境訊號成立時讀取。
 
 ### 循環識別與重新起算
 
@@ -214,7 +214,17 @@ Workflow 的驗證職責按深度分五層，各層不重複執行他層的驗�
 | 缺陷審查 | 選派入口依「審查者判定」的層級選出的 Claude 審查者（深審與輕審的執行者見 `rules/claude/40-workflow.md`「審查者判定」），命中外部審查條件時另加外部審查者 | diff-scoped 靜態審查，不執行測試 | 主 Agent 依 Reviewer 派遣判準與審查者判定以派遣單發動 |
 | 完整煙霧 | `integration-verify` skill，瀏覽器與桌面的臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具執行（順序見 `candidates`），沒有可用的外部執行者時由 Claude 執行者以 Claude 端登記的 MCP 承接，建置、啟動與 API 取證由 Claude 端執行，判讀在 Claude 端 | 多情境、寫入回查、持久化往返 | 交付節點 |
 
-`integration-verify` 的觸發方式與需求意圖驗收的歸屬見 `rules/claude/40-workflow.md`「驗證分層與 integration-verify 掛載點」。完整煙霧的分工如下。
+掛載點與不屬於五層的工作如下。本節是判定來源，由 `rules/claude/40-workflow.md`「驗證分層與 integration-verify 掛載點」指定。
+
+- 互動驗證掛載點：實作回收後，由自動推進鏈依條件自動派出 `browser-smoke`，不等使用者觸發，條件與程序見「互動驗證」。
+- `integration-verify` 掛載點：於交付節點（feature 整體完成、交付前）執行一次，由使用者手動觸發，不納入 Developer 結案自動流程。各項取證的執行者與受測程式的啟動與關閉見本節，判讀與修正迴圈決策留在 Claude 端。
+- Reviewer 不執行測試與動態驗證；Maintainer 自己改檔時執行計畫的正負向驗證，此外不承擔常規驗證，依契約承接單一工作的實作者只執行計畫指定的驗證步驟。
+
+**需求意圖驗收不屬於上述五層。** 五層驗證比對程式碼是否正確、是否符合 `design.md`；需求意圖驗收比對交付結果是否仍是當初談定的那件事，兩者互不取代。此職責歸 `Analyst`，因為需求摘要與對話中達成的實作約束由 `Analyst` 產生並保管，其他 Agent 只拿得到轉述後的版本。執行方式見 `~/.ai-agents/agents/claude/analyst.md`。
+
+**結案前文件同步也不屬於上述五層。** 它比對使用者文件是否與改動後的行為一致、是否以讀者角度定稿，不取代 Reviewer 審查。受影響文件清單非空時，主 Agent 依 `references/doc-sync.md` 執行，`Analyst` 於需求意圖驗收核對其完成。
+
+完整煙霧的分工如下。
 
 - 瀏覽器與桌面臨場取證由選派入口以 `type=test` 選出的外部執行者以 MCP 工具操作（順序見 `candidates`），沒有可用的外部執行者時由選派入口選出的 Claude 執行者以 Claude 端登記的 MCP 工具承接。
 - 建置、可重跑測試專案與 API 取證依派工判準選派，由選派入口選出的 Claude 執行者在沙盒外執行。

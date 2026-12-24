@@ -90,7 +90,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 - 以逗號連接 `-Tags`、`-Prefer`、`-Offline` 與 `-Incomplete` 的多個值，不含空白，例如 `-Offline <執行者 id>,<執行者 id>`。`pwsh -File` 與同一行程 `&` 呼叫都適用這個寫法。以空白分隔時，多餘的值會成為位置參數，入口以結束碼 2、錯誤碼 `SelectorParameterBinding` 拒絕。
 - 傳入 `-Incomplete` 的次數為 0 至 999 的整數，同一 id 只能出現一次（重複時即使次數相同也以 `SelectorIncompleteInvalid` 拒絕）。上限 999 與登錄表 `maxIncomplete` 的上限相同。
-- 輸出 stdout 單一 JSON 物件（schema `ai-agents.executor-selection.v1`），欄位含 `status`、`executor`、`unmetPreferences`、`candidates`、`skipped`、`requiresUserDecision`、`reason`、`considered` 與 `dispatchLine`。Claude 執行者的 `executor` 含 `model` 與 `selfRepair`（驗證失敗時可否自行修正重跑）；Codex 執行者的 `executor` 含 `profile` 與 `entry`，`entry` 的值為該執行者使用的入口腳本；Antigravity 執行者的 `executor` 含 `model`、`effort` 與 `entry`（`scripts/Invoke-AgyRun.ps1`），派遣檔的 `profile` 填 `executor.id`。
+- 輸出 stdout 單一 JSON 物件（schema `ai-agents.executor-selection.v1`），欄位含 `status`、`executor`、`unmetPreferences`、`candidates`、`skipped`、`requiresUserDecision`、`reason`、`considered`、`dispatchLine` 與 `handlingReference`（派工未完成、被拒絕或離線時要讀取的處置規則，路徑相對於 `~/.ai-agents`）。Claude 執行者的 `executor` 含 `model` 與 `selfRepair`（驗證失敗時可否自行修正重跑）；Codex 執行者的 `executor` 含 `profile` 與 `entry`，`entry` 的值為該執行者使用的入口腳本；Antigravity 執行者的 `executor` 含 `model`、`effort` 與 `entry`（`scripts/Invoke-AgyRun.ps1`），派遣檔的 `profile` 填 `executor.id`。
 - 輸出 `dispatchLine` 原文作為本輪的 `[派工]` 判定行，不自行改寫。該行格式為 `[派工] 交給 <執行者顯示名>：<做什麼>，<條件的白話說明>`，選中者未滿足優先條件或有執行者被略過時，於行尾以分號附白話說明，對照見「判定行的白話對照」。`type`、`E`、`T` 只用於標註與 JSON 欄位，不出現在判定行。
 - 查詢 `-Describe` 取得登錄表目前的類型、旗標需求、優先條件、未完成次數上限與執行者，不做選擇。
 - 選派入口無副作用，讀取登錄表、Codex 帳號健康狀態檔與 agy 健康狀態檔，不寫檔、不呼叫網路、不查額度。前者由 `Invoke-CodexRun.ps1` 寫入，後者（`agy-health.json`）由 `Invoke-AgyRun.ps1` 寫入，選派入口只讀；未完成次數由呼叫端傳入，入口不保存。
@@ -181,7 +181,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 ## 離線與帳號判定
 
-離線的政策由 `rules/claude/30-dispatch.md`「離線改派」規定，本節補充執行方式。
+離線的政策由 `references/dispatch-outcomes.md`「離線改派」規定，本節補充執行方式。
 
 - 判定離線的唯一來源是服務端拒絕，額度數值不參與。拒絕包含 usage-limit、401、model not supported、rate limit，以及尚無 item 進度即以未分類錯誤終局失敗者。其中寫入健康記錄的拒絕由各入口決定（Codex 入口為 usage-limit 與尚無進度時的 model not supported，寫入帳號健康狀態檔；agy 入口為 usage-limit 與 model-not-supported，寫入 `agy-health.json`），記錄有效期間選派入口與派工入口依下一項的範圍略過；其餘拒絕不寫入，只在當次派工換帳號（換帳號只適用 Codex）。model not supported 表示該帳號的方案不含檔位設定的 model，停用訂閱的帳號也以此訊息呈現，視為該帳號在該檔位上的該 model 不可用。
 - 派工時不指定 `-CodexHome`。`Invoke-CodexRun.ps1` 依 `machine.json` `codex_accounts` 登記順序選第一個可用帳號，遭服務端拒絕且尚無 item 進度時自動改試下一個帳號；已有進度後才因額度用完或未授權被拒時（`test` 除外），在下一個帳號整筆重跑。重試只限換帳號，同一帳號不重送。帳號在尚無進度時回報 model not supported 後記入帳號健康狀態檔，24 小時內略過該帳號與檔位 model 的組合，該帳號仍可用其他備援 model。帳號被 usage-limit 拒絕時，不論是否已有進度、任務類型為何都記入健康狀態檔，略過該帳號的全部檔位。全部帳號都在 usage-limit 記錄期間內時，入口不啟動 Codex，直接回報 `CodexAccountsAllUnavailable`。細節見 `codex-dispatch` skill `references/run.md`「帳號」。
@@ -251,7 +251,7 @@ prompt 必含：
 5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。
 6. 網頁取證：主 Agent 啟動受測服務時把存取紀錄導向檔案，回收時確認紀錄含報告宣稱開啟的路徑，且時間在 Start 之後。受測服務不是主 Agent 啟動、取不到存取紀錄時，在回收結果註明此項無法核對。
 7. `source_changed` 與 `mcp_stray_output.exists` 為 `true` 時的處置同 `dispatch-common` skill `references/run.md`「測試取證（test）」。
-8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: tool-denied` 依 `rules/claude/30-dispatch.md`「派工後的殘餘工作」開頭的拒絕規定處理，屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計次。能以修正派遣避開該工具時修正後重派；否則未經使用者核准不重派、不改派給其他執行者，也不以其他工具補足。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
+8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `references/dispatch-outcomes.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: tool-denied` 依 `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定處理，屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計次。能以修正派遣避開該工具時修正後重派；否則未經使用者核准不重派、不改派給其他執行者，也不以其他工具補足。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
 9. 收下後把需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
 10. 派遣含登入狀態路徑時，不論回收結果，主 Agent 在 End 之後以同一個 `run_key` 執行 `Use-LoginState.ps1 -Action Clear` 一次，使取證者中斷時暫存的狀態檔副本也被刪除；輸出 `absent` 表示取證者已清除。
 
@@ -271,7 +271,7 @@ prompt 必含：
 
 ## 執行者轉移與交接單
 
-執行者未完成工作的計次與轉移條件由 `rules/claude/30-dispatch.md`「執行者轉移」規定。每次重新呼叫選派入口前，把該任務內各執行者的未完成次數（含先前已轉移走的執行者）以 `-Incomplete` 傳入。入口略過達到該類型上限的執行者，回傳候選清單的下一位；上限為 `maxIncompleteByType` 的值，未宣告時為登錄表 `maxIncomplete`。
+執行者未完成工作的計次與轉移條件由 `references/dispatch-outcomes.md`「執行者轉移」規定。每次重新呼叫選派入口前，把該任務內各執行者的未完成次數（含先前已轉移走的執行者）以 `-Incomplete` 傳入。入口略過達到該類型上限的執行者，回傳候選清單的下一位；上限為 `maxIncompleteByType` 的值，未宣告時為登錄表 `maxIncomplete`。
 
 - 保存：次數由 `scripts/Update-ExecutorIncomplete.ps1` 存在 `<work-root>/.local/ai-sessions/report/<lineSlug>/executor-incomplete.json`，使用前同線須已登記（`line.json` 存在且 `line-slug` 相符，一次性工作登記為 `kind` 為 `adhoc` 的線），缺少時腳本以結束碼 2 拒絕；一條線可有多個任務，以 `-Task` 區分（Workflow 的 Developer 派工整體算一個任務）。腳本只保存與輸出，不判斷該不該計次；選派入口維持無副作用，不讀這個檔。交接檢查點、派遣輸入與回報檔不另抄寫次數。
 - 加一次：回收判定為未完成之後、下一次派出或轉移之前執行 `pwsh -NoProfile -File scripts/Update-ExecutorIncomplete.ps1 -Action Add -WorkRoot <work-root> -LineSlug <lineSlug> -Task <任務> -ExecutorId <執行者 id> -Reason <原因類別> -Evidence <證據位置>`。原因類別為 `acceptance-failed`、`collect-returned`、`review-rejected`、`self-reported`。經判定屬環境或硬能力成因而不計者不執行。

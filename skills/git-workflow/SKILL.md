@@ -131,7 +131,7 @@ Session 已位於 Claude 桌面 app 或其他工具建立的連結工作樹，�
 
 ### 建立程序
 
-由 `workflow-orchestration`「自動推進鏈」第 1 步執行。本程序只建立建立程序形態；外部工作樹形態不執行本程序，同線交接物的複製依 `instructions.md` §1.5「連結工作樹」。
+由 `workflow-orchestration`「自動推進鏈」第 1 步執行。本程序只建立建立程序形態；外部工作樹形態不執行本程序，同線交接物的複製依 `session-artifacts` skill「work-root 判定細則」的「連結工作樹的交接物」。
 
 1. 確認前置條件：註記有效；目前分支是整合分支（整合分支名稱見模式檔）；`git rev-parse --verify -q refs/heads/feature/<lineSlug>` 沒有輸出；目標路徑不存在。線分支已存在且 `git worktree list --porcelain` 列出對應 worktree 時沿用，視為續行；線分支存在但沒有 worktree 時停止回報。
 2. 決定 worktree 路徑為 `<repo 根目錄的上一層>\<repo 目錄名>.wt\<lineSlug>`。放在 repo 之外，也縮短路徑。
@@ -156,6 +156,7 @@ Session 已位於 Claude 桌面 app 或其他工具建立的連結工作樹，�
 3. 在主 checkout 先確認 `git branch --show-current` 是整合分支，不是時停止回報，不切換分支，此時主 checkout 可能有進行中的整理。確認後執行 `git merge --ff-only <線分支>`。整合分支已前進而被拒時，重做第 2 步一次；仍被拒時停止回報。主 checkout 含其他線未 commit 的改動時不 stash、不還原，git 因檔案重疊拒絕時停止回報。
 4. 歸還本機資料：將 worktree 的 `.local\ai-sessions\handoff\<lineSlug>\`、`.local\ai-sessions\report\<lineSlug>\` 與 `.local\ai-sessions\history\<lineSlug>\` 複製回主 checkout 同路徑，`.local\ai-sessions\backups\` 下的各時間戳目錄複製到主 checkout 的 `backups\` 下（存在者才複製）。這些目錄屬保留性質，第 5 步移除 worktree 時會一併刪除；外部工作樹形態的工作樹在 Session 封存時移除，被 Git 忽略的 `.local` 一併刪除，本步須在線工作樹的 Session 封存前完成。覆蓋前先將主 checkout 的原目錄移到 `.local\ai-sessions\backups\<時間戳>\` 並附一行 `manifest.txt`；`backups\` 下已有同名時間戳目錄時，兩邊逐檔 SHA-256 相同者（外部工作樹形態前次落地已歸還）略過，不同時停止回報，不覆蓋。複製後逐檔比對 SHA-256。檢查點 ref 為 repo 共用，不需歸還。另比對兩邊的 `AGENTS.local.md` 在 `AI-PROFILE` 區塊以外的內容，有差異時列出差異，由使用者決定是否帶回。`AI-PROFILE` 的讀寫位置是主工作樹那一份時，區塊以主工作樹為準，不比對也不帶回；讀寫位置是線工作樹那一份時（repo 沒有主工作樹），區塊一併比對，有差異時同樣列出差異，由使用者決定是否帶回。
 5. 建立程序形態執行 `git worktree remove "<路徑>"`（不加 `--force`，有未提交內容時 git 會拒絕，此時停止回報），再執行 `git branch -d feature/<lineSlug>`。外部工作樹形態不移除工作樹，也不刪分支，工作樹屬建立它的 Session，由該工具封存時處理；在回報與跨線全貌文件記為「待封存」。封存後線分支依「刪除已合併與臨時分支」處理。
+6. 依 `session-artifacts` skill「還原檢查點」的「檢查點清理」清理本線的檢查點，保留者列入結案報告第 7 區。
 
 ## 刪除已合併與臨時分支
 
@@ -293,7 +294,7 @@ Rebase 或解衝突完成後，先確認重整後的 commit 數量與專案可�
 
 ## 當輪授權
 
-當輪授權指使用者在執行端當輪的直接回覆，或符合 `rules/claude/20-coordination.md`「授權期限」的協調 Session 轉述。轉述授權的判定依 `rules/claude/20-coordination.md`「授權期限」。
+當輪授權指使用者在執行端當輪的直接回覆，或符合 `rules/claude/20-coordination.md`「授權期限」的協調 Session 轉述。轉述授權的判定依 `session-artifacts` skill `references/relayed-authorization.md`。
 
 | 動作 | 可否轉述 | 條件 |
 | --- | --- | --- |

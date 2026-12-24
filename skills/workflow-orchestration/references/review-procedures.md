@@ -74,7 +74,7 @@
 
 ## 審查者未完成的計次與換人
 
-計次的判定與各層換人見 `rules/claude/30-dispatch.md`「審查者的未完成」，各回收項目是否計次見 `dispatch-common` skill `references/run.md`「回收」表的「計入審查者未完成」欄。操作依下列步驟。
+計次的判定與各層換人見 `executor-selection` skill `references/dispatch-outcomes.md`「審查者的未完成」，各回收項目是否計次見 `dispatch-common` skill `references/run.md`「回收」表的「計入審查者未完成」欄。操作依下列步驟。
 
 1. 計次：`pwsh -NoProfile -File scripts/Update-ExecutorIncomplete.ps1 -Action Add -WorkRoot <work-root> -LineSlug <lineSlug> -Task <任務識別> -ExecutorId <審查者 id> -Reason <acceptance-failed|collect-returned> -Evidence <證據位置>`。任務識別為內部深審 `review-<cycle_id>-deep`、內部輕審 `review-<cycle_id>-light`、外部審查 `review-<cycle_id>`（外部循環的 `cycle_id` 已含 `-ext`）。深審與輕審分開計，使深審的未完成不消耗輕審後備 `opus` 的次數。
 2. 取值：以 `-Action Show` 取得 `incomplete_argument`；`pass_incomplete` 為 `false` 時重新選派不帶 `-Incomplete`。

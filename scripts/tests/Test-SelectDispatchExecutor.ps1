@@ -702,7 +702,9 @@ try {
         $r = Invoke-Fixture '-Type check -Offline bravo' $fixture
         $r.ExitCode -eq 0 -and $r.Json.status -eq 'selected' -and $r.Json.executor.id -eq 'charlie' -and @($r.Json.unmetPreferences).Count -eq 0 -and
         $r.Json.requiresUserDecision -eq $false -and $null -eq $r.Json.PSObject.Properties['degradations'] -and
-        $r.Json.dispatchLine -ceq '[派工] 交給 Charlie：check；已略過 bravo（離線）'
+        $r.Json.dispatchLine -ceq '[派工] 交給 Charlie：check；已略過 bravo（離線）' -and
+        # 處置規則的位置須指向存在的檔案。
+        (Test-Path -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) $r.Json.handlingReference) -PathType Leaf)
     }
     Test-Case U02 {
         # 選派入口不保存不可用狀態：下一次不帶 -Offline 的呼叫仍先選首選。

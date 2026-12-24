@@ -8,9 +8,9 @@ E1 的 (b) 所稱錨點如下。
 
 | 主題 | 條文位置 |
 | --- | --- |
-| 授權分類 | `rules/claude/20-coordination.md`「授權分類」「授權期限」 |
+| 授權分類 | `rules/claude/20-coordination.md`「授權分類」「授權期限」；`session-artifacts` skill `references/relayed-authorization.md` |
 | push 或發佈 | `rules/claude/20-coordination.md` 的 push 條與發佈條；`git-workflow` skill「push 授權請求」「改寫與 force push 邊界」；`git-workflow` skill `references/release-flow.md`「合併前流程」 |
-| 刪除 | `rules/claude/20-coordination.md`「授權分類」中規定刪除的各列；`instructions.md` §1.4「腳本改寫安全」「環境清理」 |
+| 刪除 | `rules/claude/20-coordination.md`「授權分類」中規定刪除的各列；`instructions.md` §1.4「腳本改寫安全」「環境清理」；`session-artifacts` skill「還原檢查點」的檢查點清理 |
 | Security Baseline | `instructions.md` §2 Security Baseline |
 | Sensitive File Guard | `instructions.md` §2 Sensitive File & Build Output Guard |
 | 編碼 | `instructions.md` §2 Encoding Strategy |

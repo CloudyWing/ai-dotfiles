@@ -123,4 +123,4 @@ execution root 是子目錄時，沙盒可經由 git 讀到 execution root 以�
 
 ## 重跑
 
-審查的重跑先依 `dispatch-common` skill `references/run.md`「回收」表與 `rules/claude/30-dispatch.md`「審查者的未完成」判定是否為審查者計次，計次與換人的操作見 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」。重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。逾時的執行已由入口終止並寫入結果，直接重跑。主 Agent 手動終止背景命令時，入口隨之消失而 Codex 行程可能仍在執行，紀錄為 `pending`（待判定），依 `dispatch-common` skill `references/run.md`「執行紀錄的狀態」的處置重跑，子行程結束前不重派。
+審查的重跑先依 `dispatch-common` skill `references/run.md`「回收」表與 `executor-selection` skill `references/dispatch-outcomes.md`「審查者的未完成」判定是否為審查者計次，計次與換人的操作見 `workflow-orchestration` skill `references/review-procedures.md`「審查者未完成的計次與換人」。重跑使用同一份派遣檔與同一個 `dispatch_slug`，入口以時間戳與隨機碼區分每次執行，不會覆寫前一次的輸出。逾時的執行已由入口終止並寫入結果，直接重跑。主 Agent 手動終止背景命令時，入口隨之消失而 Codex 行程可能仍在執行，紀錄為 `pending`（待判定），依 `dispatch-common` skill `references/run.md`「執行紀錄的狀態」的處置重跑，子行程結束前不重派。

@@ -1,6 +1,6 @@
 ---
 name: session-artifacts
-description: 'Use when 建立、讀取、回收、保存或清理 .local/ai-sessions/ 下的交接檔、派遣單、報告或其他工作產物，需要確定分類與落點時；或用腳本改寫既有檔案前需建立、比對、還原或清理還原檢查點時。'
+description: 'Use when 建立、讀取、回收、保存或清理 .local/ai-sessions/ 下的交接檔、派遣單、報告或其他工作產物，需要確定分類、落點或 work-root 時；或用腳本改寫既有檔案前需建立、比對、還原或清理還原檢查點時。'
 audience: agent
 dispatch: inline
 policy.allow_implicit_invocation: true
@@ -24,8 +24,18 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 
 ## work-root 判定細則
 
-`task anchor` 與 `work-root` 的定義與判定順序見 `instructions.md` §1.5「work-root 判定」，本節是其中各步的細則。
+`task anchor` 與 `work-root` 的定義見 `instructions.md` §1.5「work-root 判定」。本節是判定順序與各步細則的判定來源，由該條指定。
 
+- **`task anchor` 判定順序**：
+  1. 使用者本輪明確指定的目標，依目錄、檔案、子系統的優先序解析。
+  2. 本輪沒有新指定路徑，但對話上下文明確延續同一個已討論檔案或目錄時，沿用該檔案或目錄。
+  3. 上述皆無法取得時，才使用目前工作區目錄作為 fallback。
+- **`work-root` 判定順序**：
+  1. 先依上述順序取得 `task anchor`。
+  2. 從 `task anchor` 往上找最近的技術棧根標記，找到即以該目錄為 `work-root`。
+  3. 若找不到技術棧根標記，再往上找 `git root`，找到即以 `git root` 為 `work-root`。
+  4. 若連 `git root` 都沒有，才以 `task anchor` 為 `work-root`。
+- **連結工作樹的交接物**：工作樹不是經 `git-workflow` skill「建立程序」建立，而主工作樹已有同線的交接物時，先依該程序第 5 步把同線交接物複製進工作樹並比對雜湊，再寫入；雜湊不一致時停止並回報，不移除工作樹。落地時依 `git-workflow` skill「落地程序」歸還主工作樹。
 - **指定目標的解析**（`task anchor` 判定順序第 1 步，依下列優先序）：
   - 目錄：直接以該目錄為 `task anchor`。
   - 檔案：以該檔案所在目錄為 `task anchor`。若只提供檔名或相對路徑，先在可見 workspace 內解析成實際路徑；同名檔案有多個且無法判斷時，先回報候選並要求確認。
@@ -60,7 +70,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 登記者與登記時機由 `instructions.md` §1.4「工作產物落點」規定。登記操作如下。
 
 1. 從需求的核心目的推導小寫英數單字，以連字號串接為候選值，確認符合 `^[a-z0-9]+(?:-[a-z0-9]+)*$`。無法取得有效候選值時，停止派遣並要求使用者補充需求的核心目的，不設定預設 slug。
-2. 對尚未登記線的對話，以不帶 `-Force` 的目錄建立操作保留 `<work-root>/.local/ai-sessions/handoff/<candidate>/`。目錄已存在或建立競爭失敗時，依序改用 `<candidate>-2`、`<candidate>-3`，直到成功建立為止。已存在但缺少 `line.json` 的目錄仍視為已占用。work-root 屬於有多個工作樹的 repo 時，同一 repo 其他工作樹（`git worktree list --porcelain` 列出者，含主 checkout 與連結工作樹）的 `.local/ai-sessions/handoff/<candidate>/` 存在也視為已占用，例外是該目錄是本線要接續的同一條線（依 `instructions.md` §1.5「連結工作樹」複製進來）。目的是避免落地歸還本機資料時覆蓋另一條同名的線。
+2. 對尚未登記線的對話，以不帶 `-Force` 的目錄建立操作保留 `<work-root>/.local/ai-sessions/handoff/<candidate>/`。目錄已存在或建立競爭失敗時，依序改用 `<candidate>-2`、`<candidate>-3`，直到成功建立為止。已存在但缺少 `line.json` 的目錄仍視為已占用。work-root 屬於有多個工作樹的 repo 時，同一 repo 其他工作樹（`git worktree list --porcelain` 列出者，含主 checkout 與連結工作樹）的 `.local/ai-sessions/handoff/<candidate>/` 存在也視為已占用，例外是該目錄是本線要接續的同一條線（依「work-root 判定細則」的「連結工作樹的交接物」複製進來）。目的是避免落地歸還本機資料時覆蓋另一條同名的線。
 3. 目錄保留成功後立即寫入 `line.json`。寫入失敗時停止後續交接檔寫入，保留該目錄作為已占用的候選值，並回報錯誤。
 
 ```json
@@ -107,7 +117,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 
 - 不寫歷史經過、已結案線的細節與各線報告的內容。這些由 `git log` 與各線的 `handoff/<lineSlug>/`、`report/<lineSlug>/` 承載，全貌文件需要時只寫路徑。
 - 各線的站名只寫一個詞，細節與該線的未決事項留在該線的 `handoff-checkpoint.md`。「等使用者決定」只收須使用者回覆的問題。
-- 「已拍板的決定」記錄決定本身，不構成授權。決策權交付字樣的效力依 `rules/claude/20-coordination.md`「授權期限」。
+- 「已拍板的決定」記錄決定本身，不構成授權。決策權交付字樣的效力依 `rules/claude/20-coordination.md`「授權期限」，跨 Session 轉述依 `references/relayed-authorization.md`。
 - 篇幅以協調者能整份載入為準。前三個區塊合計超過 300 行時，移除混入的歷史經過、已結案線的細節與各線報告的重抄；「已拍板的決定」不計入此上限，也不因篇幅壓縮。
 
 接手時依下列步驟進行。
@@ -119,7 +129,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 
 ## 結案標記檔
 
-寫入時點與寫入者依 `rules/claude/20-coordination.md`「結案報告」的結案標記檔，本節是其細則。
+寫入時點與寫入者依 `rules/claude/20-coordination.md`「結案報告」的結案標記檔，本節是其細則。結案報告各區的收錄條件與格式見 `references/closure-report.md`。
 
 - 寫入前取得已驗證的 `LineContext`，檔案已存在時先依「覆寫前備份」處理。
 - `kind` 為 `adhoc` 的線與 bug 線同樣適用；保留 slug `coordination` 的全貌文件線不適用。未登記線的工作不為寫標記而登記線。
@@ -138,7 +148,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 - **已確定的實作約束**（若有）：對話過程中已由使用者拍板的實作面限制，例如指定沿用某既有機制、指定使用某既有元件而非自行實作、指定不得改動某模組。每條註明來源為使用者拍板，並保留當初的具體措辭，不改寫成抽象敘述。這類共識既非需求項目也非驗收方向，缺少此欄時會在整理摘要的過程中流失。
 - **假設清單**（若有）：若需補充資訊時的合理假設，每條附依據與性質，格式依 `requirement-context` skill「依據標註」。
 - **驗收方向**：各項目的完成判斷依據。
-- **Workflow 深度**：本線的有效深度，解析優先序依 `rules/claude/40-workflow.md`「Workflow 深度」，升級判定在使用者確認需求摘要前完成。
+- **Workflow 深度**：本線的有效深度，解析優先序依 `workflow-orchestration` skill `references/workflow-depth.md`，升級判定在使用者確認需求摘要前完成。
 
 程式面與功能面兩欄各自使用 `## 程式面項目` 與 `## 功能面項目` 二級標題，各出現恰好一次。節內只能是一個 `| # | 項目 | 內容 |` 表格，`#` 欄為純數字編號，兩節合併後不得重複；表格前後不得有說明段落、清單或其他表格，補充說明寫在「需求背景」或其他欄位。沒有項目的一節保留標題，節內只寫一行「無」。驗收方向寫入「內容」欄的完整句子，不另加第四欄，表頭第三欄不得改名。項目取自文件時，在「內容」欄句末附「依據：<來源文件>，<位置>：「<原文摘錄>」」，寫法依 `requirement-context` skill「依據標註」。`Architect` 的 `〔需求 #n〕` 標註、Developer 的「需求對照」節與主 Agent 的結構核對都以此編號為鍵。
 
@@ -197,7 +207,15 @@ UI 線別為「先做 Demo」時另寫 `## Demo 版本` 節，其他線別不寫
 
 ## 還原檢查點
 
-本節的還原檢查點是 `instructions.md` §1.4「腳本改寫安全」在 Git 工作樹內建立的還原點，存在 `refs/ai-checkpoints/` 下；與本 skill 其他節的交接檢查點 `handoff-checkpoint.md` 是不同產物。何時必須建立、何時清理依該條規定，本節只收命令。命令在 repo 根目錄執行，以 `-RepoRoot` 指定其他 repo。
+本節的還原檢查點是 `instructions.md` §1.4「腳本改寫安全」在 Git 工作樹內建立的還原點，存在 `refs/ai-checkpoints/` 下；與本 skill 其他節的交接檢查點 `handoff-checkpoint.md` 是不同產物。何時必須建立依該條規定。本節是建立方式與清理的判定來源，由該條指定。
+
+還原點依目標檔案的位置選擇方式。一次改寫的目標分屬兩種位置時，兩種都建立。
+
+- **Git 工作樹內**（含未追蹤與被 Git 忽略的檔案）：以 `~/.ai-agents/scripts/Invoke-AICheckpoint.ps1` 建立還原檢查點，在回報記下輸出的 ref，命令與參數見下表。沒有 `lineSlug` 的一次性改寫，先登記 `kind` 為 `adhoc` 的線。
+- **Git 工作樹外**（非 Git 專案、repo 以外的路徑，例如網路磁碟上的手冊）：將受影響的檔案複製到 `<work-root>/.local/ai-sessions/backups/<時間戳>/`（保留原始相對路徑），並附一行 `manifest.txt` 記錄該次操作。
+- **檢查點清理**：線落地後，主 Agent 在環境清理時只刪除內容可由整合分支歷史取回的檢查點，是否可取回由下表「線落地後清理」的命令判定，不由 Agent 自行判斷，也不刪除該線的全部檢查點。保留下來的檢查點，以及該 repo 超過 30 天的舊檢查點，列入結案報告第 7 區的保留產物，刪除與否由使用者決定。目的是避免 ref 無限累積，同時不刪除只存在於檢查點的內容。
+
+命令在 repo 根目錄執行，以 `-RepoRoot` 指定其他 repo。
 
 | 用途 | 命令 | 結果 |
 | --- | --- | --- |

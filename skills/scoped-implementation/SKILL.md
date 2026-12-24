@@ -69,5 +69,5 @@ dispatch: either
 
 - 實際改動的檔案、符號與測試結果，逐項對照 `modificationScope` 與 `acceptanceCriteria`，正向與負向驗證都要執行，周邊行為沒有迴歸。
 - 涉及輸入控制項時，寫明是否依元件契約保留必要資源、顯示格式、綁定值格式與空值語意。
-- 改到程式碼檔時附「結案確認資料」（影響行為的自行決定、建議看的改動、怎麼試），收錄條件與筆數依 `rules/claude/20-coordination.md`「結案報告」第 2 至 4 區，沒有內容的項目寫「無」。
+- 改到程式碼檔時附「結案確認資料」（影響行為的自行決定、建議看的改動、怎麼試），收錄條件與筆數依 `session-artifacts` skill `references/closure-report.md`「結案報告」第 2 至 4 區，沒有內容的項目寫「無」。
 - 修正輪附「前輪 finding 處置結果」表。
