@@ -1,0 +1,4 @@
+{
+  "name": "authorization-gate",
+  "description": "Confirmation dialogs for actions that cannot be undone"
+}

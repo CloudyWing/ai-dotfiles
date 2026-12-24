@@ -236,7 +236,18 @@ mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目，先手�
 
 ### Claude Code Hook
 
-hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `claude-plugins/`，由 Setup 安裝並啟用。各 hook 的用途見 [claude-plugins/ai-agents-hooks/README.md](./claude-plugins/ai-agents-hooks/README.md)。
+hook 由下列兩個 plugin 提供，原始碼位於 `claude-plugins/`，由 Setup 安裝並啟用。已開啟的 Session 執行 `/reload-plugins` 後生效。
+
+| Plugin | 用途 |
+| --- | --- |
+| `ai-agents-hooks@ai-agents-local` | 命令與檔案編輯的提醒與檢查，見 [claude-plugins/ai-agents-hooks/README.md](./claude-plugins/ai-agents-hooks/README.md) |
+| `authorization-gate@ai-agents-local` | 推送、安裝相依性與明確危險的刪除執行前跳出確認框，按同意才執行，見 [claude-plugins/authorization-gate/README.md](./claude-plugins/authorization-gate/README.md) |
+
+需要暫時停用確認框時，在自己的終端機執行下列命令，恢復時把 `disable` 改成 `enable`。停用期間推送入口不會執行推送，可自行使用 `git push`，或以文字同意後由 Agent 執行；停用前剛跳出過確認框的推送是例外，見該 plugin 說明的「停用與恢復」。
+
+```powershell
+claude plugin disable authorization-gate@ai-agents-local
+```
 
 ---
 
@@ -304,6 +315,15 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 
 其餘派工腳本（選派、執行、紀錄、額度查詢）供 Agent 使用，用法見 `dispatch-common`、`codex-dispatch`、`agy-dispatch` 與 `executor-selection` skill。
 
+**推送與安裝的確認**
+
+| 腳本 | 用途 |
+| --- | --- |
+| `Invoke-GatedPush.ps1` | 檢查待推送的 commit、標籤與未解事項，通過後才能推送；由 Agent 執行時會跳出確認框 |
+| `Register-InstallApproval.ps1` | 登記同意安裝的套件清單，清單內的項目之後不再跳出確認框 |
+
+兩支腳本供 Agent 使用，用法見 [claude-plugins/authorization-gate/README.md](./claude-plugins/authorization-gate/README.md)。
+
 **狀態與成本**
 
 | 腳本 | 用途 |
@@ -323,7 +343,7 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 
 ## 維護這個 repo
 
-維護規則寫在 [AGENTS.md](./AGENTS.md)，這裡只列日常會遇到的三件事。
+維護規則寫在 [AGENTS.md](./AGENTS.md)，這裡只列日常會遇到的四件事。
 
 **Git Hook。** Setup 會把本 repo 的 `core.hooksPath` 設為 `.githooks`。之後每次 `git commit` 會執行下列檢查。
 
@@ -335,6 +355,8 @@ hook 由 plugin `ai-agents-hooks@ai-agents-local` 提供，原始碼位於 `clau
 在主 checkout 以 `git pull` 或 `git rebase` 更新後，另會執行 Setup 的 `-Check` 並列出需要處理的項目，見「安裝」的「更新」。
 
 **生成檔。** `agents/codex/*.toml`、`docs/agents.md`、`docs/skills.md` 與 `scripts/codex-profiles/*.config.toml` 由上述 Hook 產生，不要手動編輯。
+
+**推送。** Agent 推送時由確認框徵求同意，框內列出遠端、分支與 commit。自己在終端機推送時照常使用 `git push`，不受影響。
 
 **測試。** 測試位於 `scripts/tests/`，以單一入口一次執行全部非 live 測試。
 

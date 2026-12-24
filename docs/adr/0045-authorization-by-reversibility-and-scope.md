@@ -1,6 +1,6 @@
 ---
 status: accepted
-partially-superseded-by: 0049, 0054, 0062
+partially-superseded-by: 0049, 0054, 0062, 0065
 date: 2026-11-17
 ---
 

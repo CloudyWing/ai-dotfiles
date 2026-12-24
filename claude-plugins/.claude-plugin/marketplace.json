@@ -3,6 +3,7 @@
   "owner": { "name": "CloudyWing" },
   "plugins": [
     { "name": "ai-agents-hooks", "source": "./ai-agents-hooks" },
+    { "name": "authorization-gate", "source": "./authorization-gate" },
     { "name": "line-status-board", "source": "./line-status-board" }
   ]
 }

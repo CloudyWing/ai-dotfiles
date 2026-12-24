@@ -44,7 +44,7 @@ policy.allow_implicit_invocation: true
 - 回報受測程式缺少的接縫（可覆寫的資料位置、測試帳號、穩定定位），停止等待使用者決定，接縫議定依 `csharp-nunit`「測試接縫需先議定」。
 - 套用 `integration-verify`「資料異動安全規範」於會寫入資料的流程。
 - 限制 E2E 只在必要操作時影響使用者，因為使用者可能同時在使用電腦。操作一律用 UIA pattern 或 CDP，不移動真實游標或鍵盤；受測程式以測試模式啟動，不搶前景，也不以最小化迴避；需要真實輸入或前景的測試標 `[Category("RealInput")]`，操作後立即還原焦點，並在回報註明；網站以 headless 執行。
-- 新增 NuGet、npm 套件或下載瀏覽器屬安裝相依性，依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條，以列出名稱、來源與版本的清單取得使用者同意後才執行。
+- 新增 NuGet、npm 套件或下載瀏覽器屬安裝相依性，依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條登記安裝清單並取得使用者同意後才執行。
 
 ## 關鍵流程選取
 

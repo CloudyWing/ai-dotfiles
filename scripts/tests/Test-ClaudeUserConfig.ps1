@@ -899,7 +899,7 @@ try {
     }
     $allPluginsInstalled = {
         param($Arguments)
-        , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'microsoft-docs@claude-plugins-official'; enabled = $true })
+        , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'authorization-gate@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'microsoft-docs@claude-plugins-official'; enabled = $true })
     }
     Test-Case 'F01 PATH 上只有假的 claude：Get-Command 找到的是測試的假命令，不會呼叫到真實的 CLI' {
         $found = @(Get-Command -Name 'claude' -CommandType Application -All -ErrorAction SilentlyContinue)
@@ -989,7 +989,7 @@ try {
     # ---- 外掛安裝失敗時 settings.json 不寫入該外掛的 enabledPlugins ----
     Test-Case 'PL01 外掛未安裝（安裝失敗或略過）時，settings 步驟略過該外掛的 enabledPlugins 並在警告說明原因，其餘項目照常寫入' {
         Reset-Stubs
-        $script:ListHandler = { param($Arguments) , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }) }
+        $script:ListHandler = { param($Arguments) , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'authorization-gate@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }) }
         $fixture = New-SettingsFixture
         Copy-Item -LiteralPath $settingsTemplatePath -Destination $fixture.Template -Force
         $captured = Invoke-Captured { Invoke-ClaudeSettingsStep -SettingsPath $fixture.Settings -TemplatePath $fixture.Template -BackupRoot $fixture.Backups }
@@ -1001,8 +1001,8 @@ try {
     }
     Test-Case 'PL02 已有 settings.json 且外掛未安裝：既有內容與使用者值不變，只略過該項；重跑（外掛補裝後）才補上' {
         Reset-Stubs
-        $script:ListHandler = { param($Arguments) , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }) }
-        $fixture = New-SettingsFixture -ExistingText '{"theme":"light","enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"line-status-board@ai-agents-local":true}}'
+        $script:ListHandler = { param($Arguments) , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'authorization-gate@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }) }
+        $fixture = New-SettingsFixture -ExistingText '{"theme":"light","enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"authorization-gate@ai-agents-local":true,"line-status-board@ai-agents-local":true}}'
         Copy-Item -LiteralPath $settingsTemplatePath -Destination $fixture.Template -Force
         $hash = Get-TestHash $fixture.Settings
         $first = Invoke-Captured { Invoke-ClaudeSettingsStep -SettingsPath $fixture.Settings -TemplatePath $fixture.Template -BackupRoot $fixture.Backups }
@@ -1019,7 +1019,7 @@ try {
         $fixture = New-SettingsFixture
         Copy-Item -LiteralPath $settingsTemplatePath -Destination $fixture.Template -Force
         $captured = Invoke-Captured { Invoke-ClaudeSettingsStep -SettingsPath $fixture.Settings -TemplatePath $fixture.Template -BackupRoot $fixture.Backups }
-        $null -eq $captured.Error -and @($captured.Result[0].Skipped).Count -eq 3 -and @($captured.Warnings | Where-Object { $_.Contains('無法讀取已安裝的外掛清單') -and $_.Contains('plugin list failed') }).Count -eq 3 -and -not (Test-Path -LiteralPath $fixture.Settings)
+        $null -eq $captured.Error -and @($captured.Result[0].Skipped).Count -eq 4 -and @($captured.Warnings | Where-Object { $_.Contains('無法讀取已安裝的外掛清單') -and $_.Contains('plugin list failed') }).Count -eq 4 -and -not (Test-Path -LiteralPath $fixture.Settings)
     }
     Test-Case 'PL04 -WhatIf 預演不做外掛篩選，列出完整的將新增項目' {
         Reset-Stubs
@@ -1035,8 +1035,8 @@ try {
         $written = (Read-ClaudeSettingsFile -Path $fixture.Settings).Object
         $other = New-SettingsFixture
         Copy-Item -LiteralPath $settingsTemplatePath -Destination $other.Template -Force
-        $all = Invoke-ClaudeSettingsApply -SettingsPath $other.Settings -TemplatePath $other.Template -BackupRoot $other.Backups -ExcludePluginId @('ai-agents-hooks@ai-agents-local', 'line-status-board@ai-agents-local', 'microsoft-docs@claude-plugins-official')
-        $partial.Status -eq 'created' -and @($partial.Skipped).Count -eq 1 -and @($written.enabledPlugins.PSObject.Properties).Count -eq 2 -and $all.Status -eq 'unchanged' -and @($all.Skipped).Count -eq 3 -and -not (Test-Path -LiteralPath $other.Settings)
+        $all = Invoke-ClaudeSettingsApply -SettingsPath $other.Settings -TemplatePath $other.Template -BackupRoot $other.Backups -ExcludePluginId @('ai-agents-hooks@ai-agents-local', 'authorization-gate@ai-agents-local', 'line-status-board@ai-agents-local', 'microsoft-docs@claude-plugins-official')
+        $partial.Status -eq 'created' -and @($partial.Skipped).Count -eq 1 -and @($written.enabledPlugins.PSObject.Properties).Count -eq 3 -and $all.Status -eq 'unchanged' -and @($all.Skipped).Count -eq 4 -and -not (Test-Path -LiteralPath $other.Settings)
     }
 
     # ---- 使用者在 settings.json 把官方外掛設為 false：Setup 不安裝、不啟用，只回報 ----
@@ -1059,7 +1059,7 @@ try {
     }
     Test-Case 'PL06 settings 步驟：被使用者設為 false 且未安裝的外掛不算安裝失敗：沒有略過警告，值保持 false，其餘項目照常新增' {
         Reset-Stubs
-        $script:ListHandler = { param($Arguments) , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }) }
+        $script:ListHandler = { param($Arguments) , @([pscustomobject]@{ id = 'ai-agents-hooks@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'authorization-gate@ai-agents-local'; enabled = $true }, [pscustomobject]@{ id = 'line-status-board@ai-agents-local'; enabled = $true }) }
         $fixture = New-SettingsFixture -ExistingText '{"theme":"light","enabledPlugins":{"microsoft-docs@claude-plugins-official":false}}'
         Copy-Item -LiteralPath $settingsTemplatePath -Destination $fixture.Template -Force
         $captured = Invoke-Captured { Invoke-ClaudeSettingsStep -SettingsPath $fixture.Settings -TemplatePath $fixture.Template -BackupRoot $fixture.Backups }
@@ -1201,12 +1201,12 @@ try {
         }
         elseif ($Node -is [array]) { foreach ($item in $Node) { Get-AllPropertyName $item } }
     }
-    Test-Case 'T03 settings 範本可剖析、無 BOM，頂層只有 enabledPlugins，內容為三個外掛且皆為 true' {
+    Test-Case 'T03 settings 範本可剖析、無 BOM，頂層只有 enabledPlugins，內容為四個外掛且皆為 true' {
         $bytes = [IO.File]::ReadAllBytes($settingsTemplatePath)
         $plugins = $settingsTemplateRead.Object.enabledPlugins
         $names = @($plugins.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
         $null -eq $settingsTemplateRead.Error -and -not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB) -and ((@($settingsTemplateRead.Object.PSObject.Properties | ForEach-Object { $_.Name }) -join ',') -ceq 'enabledPlugins') -and
-        ($names -join ',') -ceq 'ai-agents-hooks@ai-agents-local,line-status-board@ai-agents-local,microsoft-docs@claude-plugins-official' -and @($plugins.PSObject.Properties | Where-Object { $_.Value -ne $true }).Count -eq 0
+        ($names -join ',') -ceq 'ai-agents-hooks@ai-agents-local,authorization-gate@ai-agents-local,line-status-board@ai-agents-local,microsoft-docs@claude-plugins-official' -and @($plugins.PSObject.Properties | Where-Object { $_.Value -ne $true }).Count -eq 0
     }
     Test-Case 'T04 settings 範本不含授權、偏好與機器專屬的鍵，也不含磁碟機路徑、使用者目錄或權杖樣式' {
         $forbidden = @('permissions', 'allow', 'ask', 'deny', 'skipDangerousModePermissionPrompt', 'model', 'effortLevel', 'modelSettings', 'advisorModel', 'extraKnownMarketplaces', 'pluginConfigs', 'additionalDirectories', 'hooks', 'env', 'apiKeyHelper')

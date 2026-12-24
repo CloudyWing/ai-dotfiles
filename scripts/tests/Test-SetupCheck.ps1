@@ -566,7 +566,7 @@ try {
         $settings = @($result.Items | Where-Object { $_.category -ceq 'claude-settings' })
         Assert-True ($settings.Count -eq 1 -and $settings[0].status -ceq 'ok' -and $settings[0].path.EndsWith('settings.json#enabledPlugins')) 'claude-settings 應為 enabledPlugins 一項且為 ok'
         $plugins = @($result.Items | Where-Object { $_.category -ceq 'plugin' })
-        Assert-True ($plugins.Count -eq 3 -and @($plugins | Where-Object { $_.path -ceq 'microsoft-docs@claude-plugins-official' -and $_.status -ceq 'ok' }).Count -eq 1) 'plugin 應含 microsoft-docs 官方外掛且為 ok'
+        Assert-True ($plugins.Count -eq 4 -and @($plugins | Where-Object { $_.path -ceq 'microsoft-docs@claude-plugins-official' -and $_.status -ceq 'ok' }).Count -eq 1) 'plugin 應含 microsoft-docs 官方外掛且為 ok'
         $expectedExit = if (@($result.Items | Where-Object { $_.status -cne 'ok' }).Count -eq 0) { 0 } else { 1 }
         Assert-True ($result.Run.ExitCode -eq $expectedExit) ("結束碼應為 $expectedExit，實際 $($result.Run.ExitCode)")
         $true
@@ -611,7 +611,7 @@ try {
         [IO.File]::WriteAllText($settingsPath, '{"enabledPlugins":{"ai-agents-hooks@ai-agents-local":true}}', $utf8)
         $partial = Invoke-CheckRun -Fixture $fixture
         $partialItem = Get-ItemByPath -Items $partial.Items -Category 'claude-settings' -Suffix 'settings.json#enabledPlugins'
-        Assert-True ($partialItem.status -ceq 'missing' -and $partialItem.detail.Contains('enabledPlugins.microsoft-docs@claude-plugins-official') -and $partialItem.detail.Contains('enabledPlugins.line-status-board@ai-agents-local') -and -not $partialItem.detail.Contains('enabledPlugins.ai-agents-hooks')) ('缺少部分子項目時應只列出缺少的鍵名：' + $partialItem.detail)
+        Assert-True ($partialItem.status -ceq 'missing' -and $partialItem.detail.Contains('enabledPlugins.microsoft-docs@claude-plugins-official') -and $partialItem.detail.Contains('enabledPlugins.line-status-board@ai-agents-local') -and $partialItem.detail.Contains('enabledPlugins.authorization-gate@ai-agents-local') -and -not $partialItem.detail.Contains('enabledPlugins.ai-agents-hooks')) ('缺少部分子項目時應只列出缺少的鍵名：' + $partialItem.detail)
 
         [IO.File]::WriteAllText($settingsPath, '{ not json', $utf8)
         $unreadable = Invoke-CheckRun -Fixture $fixture
@@ -628,14 +628,14 @@ try {
         $noTemplate = Invoke-CheckRun -Fixture $fixture
         Assert-True (@($noTemplate.Items | Where-Object { $_.category -ceq 'claude-settings' }).Count -eq 0) '範本不存在時 claude-settings 類別不輸出'
         Assert-True (@($noTemplate.Json.notes | Where-Object { $_.Contains('settings 共用範本不存在') }).Count -eq 1) '範本不存在時應有備註'
-        Assert-True (@($noTemplate.Items | Where-Object { $_.category -ceq 'plugin' }).Count -eq 2) '範本不存在時沒有官方外掛項目'
+        Assert-True (@($noTemplate.Items | Where-Object { $_.category -ceq 'plugin' }).Count -eq 3) '範本不存在時沒有官方外掛項目'
         $true
     }
 
     Test-Case 'C18-settings-differing-values-are-notes-only' {
         $fixture = New-Fixture
         $settingsPath = Join-Path $fixture.UserProfile '.claude\settings.json'
-        [IO.File]::WriteAllText($settingsPath, '{"enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"line-status-board@ai-agents-local":true,"microsoft-docs@claude-plugins-official":false}}', (New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText($settingsPath, '{"enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"authorization-gate@ai-agents-local":true,"line-status-board@ai-agents-local":true,"microsoft-docs@claude-plugins-official":false}}', (New-Object Text.UTF8Encoding($false)))
         $result = Invoke-CheckRun -Fixture $fixture
         Assert-True $result.Unchanged '-Check 執行前後檔案系統有變動'
         Assert-True ((Get-ItemByPath -Items $result.Items -Category 'claude-settings' -Suffix 'settings.json#enabledPlugins').status -ceq 'ok') '值與範本不同但鍵存在時共用部分視為齊備'
@@ -670,7 +670,7 @@ try {
         Assert-True ($stillMissing.status -ceq 'missing' -and $stillMissing.detail.Contains('已安裝但未啟用')) 'settings.json 沒有設為 false 而外掛停用時應為缺少'
 
         $settingsPath = Join-Path $fixture.UserProfile '.claude\settings.json'
-        [IO.File]::WriteAllText($settingsPath, '{"enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"line-status-board@ai-agents-local":true,"microsoft-docs@claude-plugins-official":false}}', (New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText($settingsPath, '{"enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"authorization-gate@ai-agents-local":true,"line-status-board@ai-agents-local":true,"microsoft-docs@claude-plugins-official":false}}', (New-Object Text.UTF8Encoding($false)))
         $userDisabled = Invoke-CheckRun -Fixture $fixture
         Assert-True $userDisabled.Unchanged '-Check 執行前後檔案系統有變動'
         $item = Get-ItemByPath -Items $userDisabled.Items -Category 'plugin' -Suffix 'microsoft-docs@claude-plugins-official'
@@ -692,7 +692,7 @@ try {
         Assert-True ($missing.status -ceq 'missing' -and $missing.detail.Contains('重新執行 Setup 會安裝')) '沒有設為 false 且未安裝時應為缺少'
 
         $settingsPath = Join-Path $fixture.UserProfile '.claude\settings.json'
-        [IO.File]::WriteAllText($settingsPath, '{"enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"line-status-board@ai-agents-local":true,"microsoft-docs@claude-plugins-official":false}}', (New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText($settingsPath, '{"enabledPlugins":{"ai-agents-hooks@ai-agents-local":true,"authorization-gate@ai-agents-local":true,"line-status-board@ai-agents-local":true,"microsoft-docs@claude-plugins-official":false}}', (New-Object Text.UTF8Encoding($false)))
         $userDisabled = Invoke-CheckRun -Fixture $fixture
         Assert-True $userDisabled.Unchanged '-Check 執行前後檔案系統有變動'
         $item = Get-ItemByPath -Items $userDisabled.Items -Category 'plugin' -Suffix 'microsoft-docs@claude-plugins-official'

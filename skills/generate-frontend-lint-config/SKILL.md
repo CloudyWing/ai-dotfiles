@@ -86,7 +86,7 @@ policy.allow_implicit_invocation: false
 
 寫入完成後，提醒使用者下列事項（不自動執行）：
 
-1. **安裝相依套件**：依專案的套件管理器以 dev dependency 安裝 `eslint`、`@eslint/js`、`typescript-eslint`、`eslint-plugin-vue`、`eslint-config-prettier`、`prettier`（`npm install -D`、`pnpm add -D` 或 `yarn add -D`）。若專案非 Vue，移除 `eslint-plugin-vue`。
+1. **安裝相依套件**：依專案的套件管理器以 dev dependency 安裝 `eslint`、`@eslint/js`、`typescript-eslint`、`eslint-plugin-vue`、`eslint-config-prettier`、`prettier`（`npm install -D`、`pnpm add -D` 或 `yarn add -D`）。若專案非 Vue，移除 `eslint-plugin-vue`。使用者要求由 Agent 安裝時，依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條授權。
 
 2. **加入 npm scripts**（若 `package.json` 尚無對應 scripts）：`"lint": "eslint . --fix"` 與 `"format": "prettier --write ."`。
 

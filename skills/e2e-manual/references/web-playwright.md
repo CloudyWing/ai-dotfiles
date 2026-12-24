@@ -6,13 +6,13 @@
 
 - .NET 專案：建立 `tests/<ProjectName>.E2ETests`，參考 `Microsoft.Playwright.NUnit`、`NUnit`、`NUnit3TestAdapter`、`Microsoft.NET.Test.Sdk`。測試類別繼承 `PageTest`，由基底類別提供 `Page`、`Context` 與 `Browser`。
 - Node 專案：使用 `@playwright/test`，測試放在 `e2e/`，spec 檔命名為 `<功能>.spec.ts`，紀錄契約依 `recorder.md`「Node 專案」。
-- 版本：套件版本沿用專案的 Central Package Management 或 `package.json` 既有設定，新增套件前依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條取得使用者對安裝清單的同意。
+- 版本：套件版本沿用專案的 Central Package Management 或 `package.json` 既有設定，新增套件前依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條登記安裝清單並取得使用者同意。
 
 ## 瀏覽器安裝
 
 - .NET 專案在建置後執行建置輸出目錄下的 `playwright.ps1`，例如 `pwsh tests/<ProjectName>.E2ETests/bin/Debug/<tfm>/playwright.ps1 install chromium`。
 - Node 專案執行 `npx playwright install chromium`。
-- 下載瀏覽器屬安裝相依性，執行前依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條取得使用者對安裝清單的同意。
+- 下載瀏覽器屬安裝相依性，執行前依 `rules/claude/20-coordination.md`「授權分類」的安裝相依性條登記安裝清單並取得使用者同意。
 
 ## 受測站台
 
