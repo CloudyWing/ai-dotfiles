@@ -348,15 +348,26 @@ exit 1
     }
     Test-Case 'E02 Invoke-EntryElevatedSetup 未帶 -Elevate（已提權的情境）以隱藏的子行程執行包裝腳本，印出記錄並清除暫存檔' {
         $repo = New-FakeSetupRepo -SetupBody "Write-Host 'fake setup line two'`nexit 4"
-        $before = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'ai-agents-setup-*' -ErrorAction SilentlyContinue).Count
-        $output = @(Invoke-EntryElevatedSetup -RepoRoot $repo -PwshPath $pwshPath 6>&1)
+        # 暫存目錄導向本檔專用的目錄，不計入同時執行的其他測試建立的檔案。
+        $privateTemp = New-TestDirectory -Name 'elevated-temp'
+        $savedTmp = $env:TMP
+        $savedTemp = $env:TEMP
+        try {
+            $env:TMP = $privateTemp
+            $env:TEMP = $privateTemp
+            $output = @(Invoke-EntryElevatedSetup -RepoRoot $repo -PwshPath $pwshPath 6>&1)
+        }
+        finally {
+            $env:TMP = $savedTmp
+            $env:TEMP = $savedTemp
+        }
         $result = $output | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] } | Select-Object -Last 1
         $text = (@($output | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { [string]$_ }) -join "`n")
         Assert-Equal 'completed' $result.Status
         Assert-Equal 4 $result.ExitCode
         Assert-True ($text.Contains('fake setup line two')) ('應印出記錄檔內容：' + $text)
-        $after = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'ai-agents-setup-*' -ErrorAction SilentlyContinue).Count
-        Assert-True ($after -le $before) '記錄檔與 .exit 旁檔應已刪除'
+        $remaining = @(Get-ChildItem -LiteralPath $privateTemp -Filter 'ai-agents-setup-*' -ErrorAction SilentlyContinue)
+        Assert-True ($remaining.Count -eq 0) '記錄檔與 .exit 旁檔應已刪除'
         $true
     }
     Test-Case 'E02b Invoke-EntryElevatedSetup 提權啟動拋出 Win32Exception(1223)（使用者拒絕 UAC）判為 declined，其他 Win32Exception 與一般例外判為 failed，並把提權旗標傳給啟動接縫' {
@@ -405,7 +416,9 @@ finally {
         if (@(Get-ChildItem -LiteralPath $testKeyParent -ErrorAction SilentlyContinue).Count -eq 0) { Remove-Item -LiteralPath $testKeyParent -Force -ErrorAction SilentlyContinue }
     }
 }
-if (Test-Path -LiteralPath $testKeyParent) { $failed++; Write-Output "FAIL N03 測試機碼 $testKeyParent 未清除" }
+# 只檢查本檔建立的機碼，父機碼可能仍由同時執行的其他測試使用。
+$remainingKeys = @($createdKeys | Where-Object { Test-Path -LiteralPath $_ })
+if ($remainingKeys.Count -gt 0) { $failed++; Write-Output "FAIL N03 測試機碼未清除：$($remainingKeys -join '、')" }
 else { $passed++; Write-Output 'PASS N03 測試機碼已清除' }
 Write-Output "PASSED: $passed"
 Write-Output "FAILED: $failed"
