@@ -36,7 +36,7 @@ audience: agent
 
 - 使用者陳述的需求。以既有專案為前提時，先依 `requirement-context` skill 讀取同線需求脈絡檔，讀取成功時沿用其中已確認的事實與範圍，讀取失敗或沒有檔案時才掃描 repo。
 - 協調時另需跨線全貌文件（有則讀取）與各子線的回報、diff 與測試輸出。
-- 子線沒有需求摘要時，以 brief 作為改檔的依據。brief 須自成一體，寫明絕對路徑、可改與不可改的檔案、完成條件、驗證輸出、禁止事項、不停下的範圍與可用資源，據以改檔的內容取自使用者已拍板的決定；欄位見 `rules/claude/20-coordination.md`「主 Session 協調」。
+- 子線沒有需求摘要時，以 brief 作為改檔的依據。brief 須自成一體，寫明絕對路徑、可改與不可改的檔案、完成條件、驗證輸出、禁止事項、不停下的範圍與可用資源，據以改檔的內容取自使用者已拍板的決定；欄位見 `workflow-orchestration` skill `references/child-sessions.md`「brief 與角色」。
 - UI 線別為「版面規劃」或「先做 Demo」時另需 app-name、baseline-path、sample-path、confirmed-choices。
 - UI 線別為「先做 Demo」時另需版本與支援裝置（向使用者詢問），以及用途。
 

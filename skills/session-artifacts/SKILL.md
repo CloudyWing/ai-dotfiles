@@ -104,7 +104,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 - **固定 slug 的登記**：`coordination` 是保留給全貌文件的 slug，需求線登記時不使用。`handoff/coordination/` 與其 `line.json` 已存在時沿用，不依「線登記與 LineContext」的遞增規則改用 `coordination-2`，否則接手者會另建一份而遺棄原檔。目錄存在但缺少 `line.json` 時補寫 `line.json` 後沿用。`line.json` 的 `line-slug` 不是 `coordination`，或 `kind` 不是 `adhoc` 時，停止並回報使用者，不另建其他目錄。目錄不存在時才登記。
 - **保留**：檔案屬同線報告，依 `instructions.md` §1.4 的保留清單保留，不在自動清理範圍。
 - **範本**：`templates/coordination-overview.md.template`，區塊標題與表頭固定，不增減區塊。建立實際文件時刪除範本內的全部註解。
-- **維護者**：由啟動各線的主 Session 手動維護，不設腳本或檢查。擔任該線 `Analyst` 的子 Session 不寫入，分工見 `rules/claude/20-coordination.md`「主 Session 協調」。
+- **維護者**：由啟動各線的主 Session 手動維護，不設腳本或檢查。擔任該線 `Analyst` 的子 Session 不寫入，分工見 `workflow-orchestration` skill `references/child-sessions.md`「子線的分工」。
 
 四個區塊的內容與更新方式如下。
 
@@ -131,6 +131,7 @@ Agent 執行任務產生的檔案依用途分為下列七類，存放於固定�
 
 寫入時點與寫入者依 `rules/claude/20-coordination.md`「結案報告」的結案標記檔，本節是其細則。結案報告各區的收錄條件與格式見 `references/closure-report.md`。
 
+- 由協調者自行寫入，不派工。線仍在進行中的中途總結不寫。
 - 寫入前取得已驗證的 `LineContext`，檔案已存在時先依「覆寫前備份」處理。
 - `kind` 為 `adhoc` 的線與 bug 線同樣適用；保留 slug `coordination` 的全貌文件線不適用。未登記線的工作不為寫標記而登記線。
 - 此檔是工作總覽面板判定線已結案的訊號，檔名固定為 `closure-report.md`，與 Developer 的 `implement-closure-report.md` 是不同檔案。
@@ -192,7 +193,7 @@ UI 線別為「先做 Demo」時另寫 `## Demo 版本` 節，其他線別不寫
 
 - 協調 Session 指示：依 `rules/claude/20-coordination.md`「授權期限」記錄的使用者決定。狀態寫「已處理」，處置寫決定內容、以「」包住的使用者原話、協調 Session 的識別與含時區的時間。推送檢查以「」判定有沒有原話，處置欄的其他文字不使用「」，指示沒有附原話時寫明沒有原話。
 - 更新：狀態改變時就地更新該筆的狀態與處置欄，不刪除條目。
-- 已決的判定：「使用者已接受」「協調者判定」兩種狀態在推送與發佈時是否算已決、對哪些動作有效，以及各自須附的原話、出處或查證紀錄，依 `rules/claude/20-coordination.md`「未解事項清單」的已決與未決。
+- 已決的判定：「使用者已接受」「協調者判定」兩種狀態在推送與發佈時是否算已決、對哪些動作有效，以及各自須附的原話、出處或查證紀錄，依 `git-workflow` skill `references/open-items-before-push.md`「已決與未決」。
 - 保存：本檔屬 `report/` 的保留性質，結案後不刪除。
 
 ## 覆寫前備份

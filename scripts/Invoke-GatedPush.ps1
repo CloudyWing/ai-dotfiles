@@ -47,6 +47,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList @($false)
 
 $script:StandardEntry = '~/.ai-agents/scripts/Invoke-GatedPush.ps1'
+$script:OpenItemsGuide = '~/.ai-agents/skills/git-workflow/references/open-items-before-push.md'
 $script:RemoteTimeoutMs = 40000
 $script:CommitDisplayLimit = 30
 $script:DescribedLifetimeHours = 2
@@ -757,6 +758,7 @@ function Invoke-Check {
     if ($null -ne $snapshot.Items) {
         $items = $snapshot.Items
         Write-Output ''
+        Write-Output "未解事項的判定依據，推送前先讀：$script:OpenItemsGuide"
         if (-not $items.HasAnyList) { Write-Output '沒有找到未解事項清單' }
         else {
             foreach ($file in $items.Files) { Write-Output "檢查的未解事項清單：$($file.slug) → $($file.path)" }

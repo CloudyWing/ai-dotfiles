@@ -132,6 +132,17 @@ try {
         Assert-True (Test-Path -LiteralPath (Get-PlanFile $state.Plan)) '沒有通過紀錄'
     }
 
+    Test-Case 'P31 檢查通過與有缺項時都印出未解事項的判定依據，且檔案存在' {
+        $guide = 'skills/git-workflow/references/open-items-before-push.md'
+        Assert-True (Test-Path -LiteralPath (Join-Path $repositoryRoot $guide)) "檔案不存在：$guide"
+        $fixture = New-Fixture 'guide'
+        $passed = Invoke-Gate $fixture.Work @('-Check', '-Ref', 'main')
+        Assert-True ($passed.ExitCode -eq 0 -and $passed.Text.Contains("~/.ai-agents/$guide")) $passed.Text
+        Set-OpenItem $fixture.Work 'demo' (New-Entry 'O-001' '未處理')
+        $blocked = Invoke-Gate $fixture.Work @('-Check', '-Ref', 'main')
+        Assert-True ($blocked.ExitCode -eq 1 -and $blocked.Text.Contains("~/.ai-agents/$guide")) $blocked.Text
+    }
+
     Test-Case 'P02 沒有經過確認框時不推送' {
         $result = Invoke-Gate $basic.Work @('-ConfirmPlan', $state.Plan)
         Assert-True ($result.ExitCode -eq 1 -and $result.Text.Contains('沒有經過確認框')) "$($result.ExitCode) $($result.Text)"

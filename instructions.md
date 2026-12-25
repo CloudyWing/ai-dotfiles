@@ -116,7 +116,7 @@ applyTo: "**/*"
   - 執行時需要的事實寫入檔案，因為 Codex 與冷啟動的執行者只讀得到檔案。Claude Code 自動記憶的分界只在 Claude 端適用，見 `doc-placement` skill「規則、本機檔案與自動記憶的分界」。
   - 專案根目錄留有舊版的 `CONTEXT.local.md` 時，開工時一併讀取，不再寫入；在首次回應提議把其中的耐久環境事實移入 `AGENTS.local.md`、進度類內容刪除，由使用者決定。
 - **工作產物落點（Artifact Placement）**：Agent 執行任務產生的檔案依用途存放於固定目錄，不散落於 process cwd 或系統暫存目錄。各類產物的分類、路徑與命名依 `session-artifacts` skill「產物分類與落點」。下列線層門檻常駐於本節：
-  - **線層登記**：協調者在首次需要建立線層產物或發動派遣前登記 `lineSlug`，登記不代表需求已確認。需求線（`line.json` 的 `kind` 為 `workflow`，缺少時視同）由 `Analyst` 登記；不屬任何需求線的一次性取證（`kind` 為 `adhoc`）由負責該任務的主 Agent、`Analyst` 或 `Maintainer` 登記。`requirement-summary.md` 只在使用者確認需求摘要後寫入。同線沒有需求摘要時，只能發動唯讀資源派遣，或依協調者撰寫的 brief 派出改檔工作；brief 據以改檔的內容須取自使用者已拍板的決定，協調者的推論另段標明，欄位見 `rules/claude/20-coordination.md`「主 Session 協調」。
+  - **線層登記**：協調者在首次需要建立線層產物或發動派遣前登記 `lineSlug`，登記不代表需求已確認。需求線（`line.json` 的 `kind` 為 `workflow`，缺少時視同）由 `Analyst` 登記；不屬任何需求線的一次性取證（`kind` 為 `adhoc`）由負責該任務的主 Agent、`Analyst` 或 `Maintainer` 登記。`requirement-summary.md` 只在使用者確認需求摘要後寫入。同線沒有需求摘要時，只能發動唯讀資源派遣，或依協調者撰寫的 brief 派出改檔工作；brief 據以改檔的內容須取自使用者已拍板的決定，協調者的推論另段標明，欄位見 `workflow-orchestration` skill `references/child-sessions.md`「brief 與角色」。
   - **線脈絡驗證**：固定名稱交接檔或報告的寫入者必須取得已驗證的 `LineContext`；缺少 `lineSlug` 時停止寫入並交由上游建立線脈絡。
 - **腳本改寫安全（Script Rewrite Safety）**：用腳本或批次指令大量改寫檔案時，優先採「讀來源、寫新檔」，不原地覆寫輸入檔，使來源檔本身即為還原依據。當下列條件同時成立時，改寫前必須先建立還原點：
   - 透過腳本或批次指令改檔，而非單次 `Edit` / `Write` 工具操作。
