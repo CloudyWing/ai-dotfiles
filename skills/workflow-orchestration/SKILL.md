@@ -42,7 +42,7 @@ policy.allow_implicit_invocation: true
 
 1. 以 Read 工具實讀 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/design.md`，或 Demo 目錄 `<work-root>/.local/ai-sessions/ui-demo/<demo-name>/`，不依賴 sub-agent 回傳內容自述。
 2. 逐項核對檢查清單。Design 依下方「Design 驗收檢查清單」，Demo 依 `uiux` skill「Demo 驗收」。
-   - Demo 需要在瀏覽器操作才能判定的項目，以本機 http 服務提供 Demo 目錄後取證，自己操作或派給測試取證者都一樣，服務的啟動與關閉依 `browser-smoke` skill「驗證流程」第 2 步，不以 `file://` 取證。雙擊 `file://` 開啟的情境列為人工確認項目，寫入驗收結果交給使用者操作，不寫成已驗證。
+   - Demo 需要在瀏覽器操作才能判定的項目，以本機 http 服務提供 Demo 目錄後取證，執行者依 `rules/claude/30-dispatch.md`「畫面驗證」判定，服務的啟動與關閉依 `browser-smoke` skill「驗證流程」第 2 步，不以 `file://` 取證。雙擊 `file://` 開啟的情境列為人工確認項目，寫入驗收結果交給使用者操作，不寫成已驗證。
 3. 有任一項不合格時先判定缺漏類型。缺漏清單全部是可機械對照的項目，且已指明修改位置與目標內容（例如同步計數、刪除段落、改寫編號或補上明文句）時，依 `rules/claude/30-dispatch.md` 實作分流，以 `-Type edit -E true -T false` 選派的執行者修改（`design.md` 與 Demo 位於 `.local\`，隔離判定視為無他人項目），完成後自動續行同一驗收循環。只剩 `Minor` 的批次修正不計輪，修正後只核對被修正的項目。缺漏涉及重新設計或需求重新解讀時，再次派生 `Architect` 或 `Prototyper`，將具體缺漏清單作為輸入傳入，計為新一輪。
 4. 每輪以完整檢查清單產生結果，保留檢查項目 key、`area-key`（Design 為 `Design/<檢查項目區段>`，Demo 為 `Demo/<檢查項目區段>`）、`problem-key`（檢查清單的完整項目名稱）、嚴重度與證據，依 `references/convergence.md`「收斂判定順序」續行或停止。兩個循環各自保存 `round` 與問題集合。
 5. 沒有未閉合的 `Critical` 或 `Major` 且剩餘 `Minor` 已完成批次修正與核對，或使用者明確表示「目前版本可接受」時結束循環。

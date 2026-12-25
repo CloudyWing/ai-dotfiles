@@ -136,8 +136,8 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 | 原因 | 適用 |
 | --- | --- |
 | `需要對話脈絡` | 命中 `rules/claude/30-dispatch.md` 的不派清單 |
-| `小改動` | 三題全否或符合小型修改例外 |
-| `難以交代清楚` | 工作需要對話脈絡、無法寫成任務標註，且不會污染主 Agent context |
+| `小改動` | 三題全否、符合小型修改例外，或符合 `rules/claude/30-dispatch.md`「畫面驗證」第 2 項 |
+| `難以交代清楚` | 工作需要對話脈絡、無法寫成任務標註，且不會污染主 Agent context；或符合同檔「畫面驗證」第 3 項 |
 
 ### 狀態處置
 
@@ -251,7 +251,7 @@ prompt 必含：
 5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。
 6. 網頁取證：主 Agent 啟動受測服務時把存取紀錄導向檔案，回收時確認紀錄含報告宣稱開啟的路徑，且時間在 Start 之後。受測服務不是主 Agent 啟動、取不到存取紀錄時，在回收結果註明此項無法核對。
 7. `source_changed` 與 `mcp_stray_output.exists` 為 `true` 時的處置同 `dispatch-common` skill `references/run.md`「測試取證（test）」。
-8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `references/dispatch-outcomes.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: tool-denied` 依 `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定處理，屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計次。能以修正派遣避開該工具時修正後重派；否則未經使用者核准不重派、不改派給其他執行者，也不以其他工具補足。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作。
+8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `references/dispatch-outcomes.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: tool-denied` 依 `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定處理，屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計次。能以修正派遣避開該工具時修正後重派；否則未經使用者核准不重派、不改派給其他執行者，也不以其他工具補足。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作，`rules/claude/30-dispatch.md`「畫面驗證」第 3 項的輸入項目除外。
 9. 收下後把需要保留的截圖複製到 `<work-root>/.local/ai-sessions/screenshots/` 並在報告引用。
 10. 派遣含登入狀態路徑時，不論回收結果，主 Agent 在 End 之後以同一個 `run_key` 執行 `Use-LoginState.ps1 -Action Clear` 一次，使取證者中斷時暫存的狀態檔副本也被刪除；輸出 `absent` 表示取證者已清除。
 

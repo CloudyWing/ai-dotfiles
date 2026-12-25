@@ -18,7 +18,7 @@ policy.allow_implicit_invocation: true
 | 以 Playwright MCP 開啟頁面、執行操作流程（含以測試帳號登入）、擷取截圖與 console、network 證據 | 由外部測試取證執行者承接（順序見 `candidates`）；沒有可用的外部執行者時由選派入口選出的 Claude 執行者承接 | `-Type test -Tags browse`，以選派結果的 `executor.entry` 發動：`scripts/Invoke-AgyRun.ps1` 見 `agy-dispatch` skill `references/run.md`，`scripts/Invoke-CodexRun.ps1` 見 `codex-dispatch` skill `references/run.md`「測試取證（test）的 Codex 入口」。派遣檔與回收依 `dispatch-common` skill `references/run.md`「測試取證（test）」 |
 | 判讀截圖與證據是否符合預期、決定是否進入修正迴圈、產出報告 | Claude 端 | 不派 |
 
-需要使用者本人已登入的瀏覽器 session 時屬 `rules/claude/30-dispatch.md` 不派清單，由 Claude 端操作。Claude 執行者承接時依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」，登入流程限於同 skill 的「登入測試邊界」。載入使用者以測試帳號產生的登入狀態檔不屬「帶使用者登入 session 的瀏覽器操作」，不在不派清單內，由選派結果承接，見「登入與測試帳號」。
+主 Agent 可自己操作的情況只限 `rules/claude/30-dispatch.md`「畫面驗證」所列各項。需要使用者本人已登入的瀏覽器 session 時屬 `rules/claude/30-dispatch.md` 不派清單，由 Claude 端操作。Claude 執行者承接時依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」，登入流程限於同 skill 的「登入測試邊界」。載入使用者以測試帳號產生的登入狀態檔不屬「帶使用者登入 session 的瀏覽器操作」，不在不派清單內，由選派結果承接，見「登入與測試帳號」。
 
 ## 啟動條件
 
