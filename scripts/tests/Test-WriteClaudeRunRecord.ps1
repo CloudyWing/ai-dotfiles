@@ -975,7 +975,10 @@ try {
         finally {
             try { $outer.Kill($true) } catch { $null = $_ }
             $null = $outer.WaitForExit(10000)
-            foreach ($path in @($outerOut, ($outerOut + '.err'))) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) } }
+            # WaitForExit 只等外層行程，同一行程樹的子行程可能仍握著輸出檔，刪除失敗時重試。
+            foreach ($path in @($outerOut, ($outerOut + '.err'))) {
+                Assert-True (Wait-TestCondition -TimeoutSeconds 10 -Condition { [IO.File]::Delete($path); $true }) ('輸出檔在 10 秒內沒有釋放：' + $path)
+            }
         }
         $afterKill = Get-Content -LiteralPath (Get-Records)[0].FullName -Raw | ConvertFrom-Json
         Assert-True ($null -eq $afterKill.result) '強制終止後 result 仍為 null'
