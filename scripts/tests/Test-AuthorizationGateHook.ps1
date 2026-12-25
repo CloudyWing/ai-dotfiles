@@ -669,6 +669,33 @@ try {
         }
     }
 
+    Test-Case 'H43 密碼含引號或未編碼字元時同樣遮住並拒絕登記' {
+        Remove-ApprovalList
+        foreach ($source in @("https://user:a's3cret@example.invalid/simple", "https://a's3cret@example.invalid/simple", 'https://user:p@s3cret@example.invalid/simple', "https://example.invalid/simple?token=a's3cret")) {
+            $denied = Invoke-Hook "pwsh -NoProfile -File $register -Items `"pip|demo|1.0.0|$source`"" 'PowerShell'
+            Assert-True ($denied.Decision -ceq 'deny' -and $denied.Reason.Contains('認證') -and -not $denied.Reason.Contains('s3cret')) "$source $($denied.Decision) $($denied.Reason)"
+            $output = @(& pwsh -NoProfile -File $register -Items "pip|demo|1.0.0|$source") -join "`n"
+            Assert-True ($LASTEXITCODE -eq 1 -and $output.Contains('example.invalid') -and -not $output.Contains('s3cret')) "$source $LASTEXITCODE $output"
+            $result = Invoke-Hook "pip install demo==1.0.0 -i `"$source`""
+            Assert-True ($result.Decision -ceq 'ask' -and $result.Reason.Contains('example.invalid') -and -not $result.Reason.Contains('s3cret')) "$source $($result.Decision) $($result.Reason)"
+        }
+        $quoted = Invoke-Hook ('pip install demo==1.0.0 -i {0}https://user:a"s3cret@example.invalid/simple{0}' -f [char]39)
+        Assert-True ($quoted.Decision -ceq 'ask' -and -not $quoted.Reason.Contains('s3cret')) $quoted.Reason
+        $listPath = Join-Path $env:LOCALAPPDATA 'ai-agents\install-approvals.json'
+        Assert-True (-not (Test-Path -LiteralPath $listPath)) '清單被寫入'
+        foreach ($plain in @('https://example.invalid:4873/@scope/registry', 'https://example.invalid/@scope/registry', 'http://[::1]:4873/@scope/registry')) {
+            $output = @(& pwsh -NoProfile -File $register -Items "npm|demo|1.0.0|$plain") -join "`n"
+            Assert-True ($LASTEXITCODE -eq 0 -and $output.Contains($plain)) "$plain $LASTEXITCODE $output"
+            Assert-Decisions @(, @("pwsh -NoProfile -File $register -Items 'npm|demo|1.0.0|$plain'", 'ask', 'PowerShell'))
+            Assert-True (Invoke-Hook "pip install demo==1.0.0 -i $plain").Reason.Contains($plain) $plain
+        }
+        Remove-ApprovalList
+        $query = (Invoke-Hook 'pip install demo==1.0.0 -i "https://example.invalid?x=s3cret@other.invalid"').Reason
+        Assert-True ($query.Contains('https://example.invalid?…') -and -not $query.Contains('s3cret')) $query
+        $joined = (Invoke-Hook 'pip install demo==1.0.0 -i https://mirror.invalid:8080 --extra-index-url https://user:s3cret@example.invalid/simple').Reason
+        Assert-True ($joined.Contains('https://mirror.invalid:8080、https://example.invalid/simple') -and -not $joined.Contains('s3cret')) $joined
+    }
+
     Test-Case 'H41 日常命令不跳框' {
         $repo = New-TestRepository 'daily'
         Assert-Decisions @(

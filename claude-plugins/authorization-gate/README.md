@@ -76,6 +76,7 @@ pwsh -NoProfile -File ~/.ai-agents/scripts/Register-InstallApproval.ps1 -Items '
 - 間接執行的命令不判定，例如 `eval`、`xargs`、`git submodule foreach`、`find -delete`、執行檔寫成變數，以及經管線傳給 shell 的內容。
 - `uvx`、`uv tool run` 與 `pipx run` 在隔離環境執行工具，不跳框。`yarn workspaces foreach` 與 `yarn workspaces run` 之後的命令不判定。
 - 刪除的目標是變數或相對路徑時不跳框。`git reset --hard` 與強制移除工作樹的目錄寫成變數時也不跳框；目錄因為 `popd`、`pushd +1`、`pushd -n`、`cd -` 或 `cd +` 而推算不出來時跳框。
+- 網址的密碼含未編碼的 `/`、`?` 或 `#` 時，密碼可能顯示在確認框，登記安裝清單時也可能不被拒絕而寫入清單檔，因為依網址語法那不是帳號密碼。
 - `popd +1` 或 `popd -n` 之後再 `popd`，以及 `pushd -n` 之後的 `cd -`，推算的目錄可能與實際不同，`git reset --hard` 會檢查到別的目錄。
 - 強制移除工作樹時，被 Git 忽略的檔案（例如 `.local/`）不列入檢查。
 - 目標版本只改了檔名大小寫時，Windows 上的 `git reset --hard` 可能多跳一次框。

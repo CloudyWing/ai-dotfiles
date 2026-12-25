@@ -41,8 +41,8 @@ function Stop-Registration {
 # 與 Invoke-GatedPush.ps1 的 Hide-UrlCredential 同一條規則。
 function Hide-UrlCredential {
     param([string]$Text)
-    $hidden = [regex]::Replace($Text, '(?<=[A-Za-z][A-Za-z0-9+.-]*://)[^/\s''"]*@', '')
-    return [regex]::Replace($hidden, '(?<=[A-Za-z][A-Za-z0-9+.-]*://[^\s''"?#]*)\?[^\s''"#、，]*', '?…')
+    $hidden = [regex]::Replace($Text, '(?<=[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]*@', '')
+    return [regex]::Replace($hidden, '(?<=[A-Za-z][A-Za-z0-9+.-]*://[^\s?#]*)\?[^\s#、，]*', '?…')
 }
 
 function ConvertTo-ApprovalItem {

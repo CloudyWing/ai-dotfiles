@@ -58,9 +58,9 @@ function Split-List {
 
 function Hide-UrlCredential {
     param([string]$Text)
-    # 密碼可能含未編碼的 @，遮到下一個 / 之前的最後一個 @。
-    $hidden = [regex]::Replace($Text, '(?<=[A-Za-z][A-Za-z0-9+.-]*://)[^/\s''"]*@', '')
-    return [regex]::Replace($hidden, '(?<=[A-Za-z][A-Za-z0-9+.-]*://[^\s''"?#]*)\?[^\s''"#、，]*', '?…')
+    # 密碼可能含引號與未編碼的 @，遮到下一個 /、? 或 # 之前的最後一個 @。
+    $hidden = [regex]::Replace($Text, '(?<=[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]*@', '')
+    return [regex]::Replace($hidden, '(?<=[A-Za-z][A-Za-z0-9+.-]*://[^\s?#]*)\?[^\s#、，]*', '?…')
 }
 
 function Invoke-Git {

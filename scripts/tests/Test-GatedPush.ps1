@@ -412,9 +412,11 @@ try {
 
     Test-Case 'P22 網址中的憑證不出現在輸出' {
         $fixture = New-Fixture 'secret' -NoRemote
-        $url = 'http://user:pa@sswd@127.0.0.1:1/x.git?token=s3cret'
+        $url = "http://user:p'a@sswd@127.0.0.1:1/x.git?token=a's3cret"
         $direct = Invoke-Gate $fixture.Work @('-Check', '-Ref', 'main', '-Remote', $url)
         Assert-True ($direct.ExitCode -eq 1 -and $direct.Text.Contains('http://127.0.0.1:1/x.git') -and -not $direct.Text.Contains('sswd') -and -not $direct.Text.Contains('s3cret')) $direct.Text
+        $plain = Invoke-Gate $fixture.Work @('-Check', '-Ref', 'main', '-Remote', 'http://127.0.0.1:1/@scope/x.git')
+        Assert-True $plain.Text.Contains('http://127.0.0.1:1/@scope/x.git') $plain.Text
         Invoke-TestGit $fixture.Work @('remote', 'add', 'origin', $url) | Out-Null
         $named = Invoke-Gate $fixture.Work @('-Check', '-Ref', 'main')
         Assert-True ($named.ExitCode -eq 1 -and $named.Text.Contains('讀不到遠端') -and -not $named.Text.Contains('sswd') -and -not $named.Text.Contains('s3cret')) $named.Text

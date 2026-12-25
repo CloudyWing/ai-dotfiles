@@ -49,10 +49,10 @@ function isQuery(args: readonly Arg[], flags: readonly string[] = QUERY_FLAGS, v
   return false
 }
 
-// 與 Invoke-GatedPush.ps1 的 Hide-UrlCredential 同一條規則。
+// 與 Invoke-GatedPush.ps1 的 Hide-UrlCredential 同一條規則。密碼可含引號與未編碼的 @。
 const hideCredential = (text: string): string => text
-  .replace(/(?<=[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/\s'"]*@/gu, '')
-  .replace(/(?<=[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"?#]*)\?[^\s'"#、，]*/gu, '?…')
+  .replace(/(?<=[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/\s?#]*@/gu, '')
+  .replace(/(?<=[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s?#]*)\?[^\s#、，]*/gu, '?…')
 
 const hasCredential = (text: string): boolean => hideCredential(text) !== text
 const ask = (text: string): Verdict => ({ kind: 'ask', text })
