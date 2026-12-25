@@ -72,6 +72,7 @@ policy.allow_implicit_invocation: true
 7. **檢查版面與響應式**：
    - 文字不重疊、不被截斷，按鈕與卡片內容不溢出。
    - 本次修改影響響應式版面時，至少檢查一個桌面 viewport 與一個手機 viewport。
+   - 調整 viewport 後，先等待預期的內容出現（例如 `browser_wait_for`）再讀取或截圖。頁面以 `resize` 事件更新的內容可能晚於版面切換，立即讀取會得到舊值。
    - 若畫面問題難以文字描述，截圖並用具體位置說明。
    - 涉及清單、表格、Dialog、iframe 內嵌或表單時，依下節「極端條件檢查」執行。
 

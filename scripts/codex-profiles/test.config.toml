@@ -14,7 +14,7 @@ args = ["-y", "@playwright/mcp@latest"]
 env_vars = ["PLAYWRIGHT_MCP_OUTPUT_DIR"]
 enabled = true
 default_tools_approval_mode = "approve"
-enabled_tools = ["browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_hover", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option", "browser_wait_for", "browser_take_screenshot", "browser_console_messages", "browser_network_requests", "browser_tabs", "browser_close"]
+enabled_tools = ["browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_hover", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option", "browser_wait_for", "browser_take_screenshot", "browser_console_messages", "browser_network_requests", "browser_tabs", "browser_resize", "browser_close"]
 
 [mcp_servers.flaui-mcp]
 enabled = true
