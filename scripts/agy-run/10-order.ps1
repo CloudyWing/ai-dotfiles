@@ -12,17 +12,18 @@ function Get-AgyTaskTypeSetting {
     # executor_label：prompt 中標明實際執行者那一行的標籤，由 agy 照抄到報告「## 總覽」第一行。
     # report_check：成功後對報告做的結構檢查，review-manifest 為 Test-RunReviewReport，$null 為只檢查報告存在且非空。
     # add_dir_roots：--add-dir 的範圍，ai-agents 為 ~\.ai-agents，report_line_root 為派遣檔的 report_line_root。
+    # builtin_search_only：prompt 限用內建的網路搜尋，不呼叫 MCP、瀏覽器與讀取網址的工具（入口沒有放行，被拒的呼叫會使整次執行判為失敗）。
     # read_instructions：prompt 要求先以讀檔工具讀完 ~\.ai-agents\instructions.md 全文（全域規則載入時被截斷，見 design 7 B12）。
     # inventory：沙盒外產生 worktree-inventory.md（審查）。
     # mcp：測試取證。入口依登錄表 mcpServers 在輸出目錄下的 workspace 產生 .agents\mcp_config.json（伺服器名 aia-<登錄表名稱>），注入設定檔另含 mcp(...) allow，cwd 為 workspace；派遣檔可選填 test_context_file。
     # images：影像產生。agy 的影像子代理把影像存在 agy 對話目錄（~\.gemini\antigravity-cli\brain\<conversation_id>），入口成功後複製到輸出目錄的 images；沒有取得影像為 failed image-missing。
     # structured：以 --json-schema 取得結構化輸出（design：{files:[{path,content}],summary}），入口把 files 寫入 Demo 目的地、summary 存成報告。
     $settings = [ordered]@{
-        review = [pscustomobject]@{ report_check = 'review-manifest'; executor_label = '審查者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $true; structured = $false; images = $false; mcp = $false }
-        factcheck = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $false }
-        design = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $true; images = $false; mcp = $false }
-        generate = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @(); read_instructions = $false; inventory = $false; structured = $false; images = $true; mcp = $false }
-        test = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('execution_root', 'ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $true }
+        review = [pscustomobject]@{ report_check = 'review-manifest'; executor_label = '審查者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $true; structured = $false; images = $false; mcp = $false; builtin_search_only = $false }
+        factcheck = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $false; builtin_search_only = $true }
+        design = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $true; images = $false; mcp = $false; builtin_search_only = $false }
+        generate = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @(); read_instructions = $false; inventory = $false; structured = $false; images = $true; mcp = $false; builtin_search_only = $false }
+        test = [pscustomobject]@{ report_check = $null; executor_label = '執行者'; add_dir_roots = @('execution_root', 'ai-agents', 'report_line_root'); read_instructions = $true; inventory = $false; structured = $false; images = $false; mcp = $true; builtin_search_only = $false }
     }
     if (-not $PSBoundParameters.ContainsKey('TaskType')) { return $settings }
     # OrderedDictionary 的鍵查詢不分大小寫，先以區分大小寫的比對確認受理。

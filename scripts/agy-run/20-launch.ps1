@@ -150,6 +150,10 @@ function New-AgyPrompt {
     if ($Order.task_setting.structured) {
         $lines += '只讀取 --add-dir 加入的目錄內的檔案與派遣檔、角色規則檔、派遣檔 required_reads 列出的檔案，不要讀取其他位置，也不要嘗試呼叫其他工具。Demo 為純 HTML、CSS 與原生 JS，須可在 file:// 直接開啟，不得使用 fetch、CDN 或框架。'
     }
+    if ($Order.task_setting.builtin_search_only) {
+        # 使用者全域登記的 MCP 伺服器（例如 playwright）agy 仍看得到，但入口沒有放行，呼叫會被拒並使整次執行判為 permission-skipped。
+        $lines += '查證方式：上網只用內建的網路搜尋（search_web），可限定官方網域查詢。不呼叫任何 MCP 工具（例如 playwright 的 browser_navigate）、瀏覽器工具與讀取網址的工具，這些工具沒有放行，被拒絕會使整次執行失敗。搜尋結果不足以判定時，在報告寫明該項未能查證與已查詢的關鍵字。'
+    }
     if ($Order.task_setting.read_instructions -and -not [string]::IsNullOrWhiteSpace($AiAgentsRoot)) {
         # 全域規則載入時 instructions.md 被截斷到約 24 KB（design 7 B12），改以讀檔工具讀完全文。
         $lines += ('全域規則：請先以讀檔工具讀完 `' + (Join-Path $AiAgentsRoot 'instructions.md') + '` 的全文（系統載入的全域規則被截斷，不完整）。')

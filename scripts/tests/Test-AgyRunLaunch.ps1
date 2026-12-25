@@ -172,6 +172,12 @@ Test-Case 'L14 事實校閱 prompt 使用「執行者」標籤，不要求照抄
     Assert-True (-not $prompt.Contains('工作樹盤點檔')) '不應列盤點檔'
     Assert-True (-not $prompt.Contains('逐字照抄')) '不應要求照抄'
 }
+Test-Case 'L14a 只有事實校閱 prompt 限用內建搜尋、不呼叫 MCP 工具' {
+    foreach ($taskType in @('factcheck', 'review', 'design', 'generate', 'test')) {
+        $prompt = New-AgyPrompt -Order (New-PromptOrder -TaskType $taskType) -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine ('Agy ' + $taskType) -AiAgentsRoot 'C:\ai'
+        Assert-Equal ($taskType -ceq 'factcheck') $prompt.Contains('不呼叫任何 MCP 工具') $taskType
+    }
+}
 Test-Case 'L14b design 與 test prompt 要求先讀完 instructions.md 全文；generate 不要求' {
     foreach ($taskType in @('design', 'test')) {
         $prompt = New-AgyPrompt -Order (New-PromptOrder -TaskType $taskType) -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine ('Agy ' + $taskType) -AiAgentsRoot 'C:\ai'
