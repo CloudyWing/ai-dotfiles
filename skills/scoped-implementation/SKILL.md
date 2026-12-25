@@ -23,6 +23,7 @@ dispatch: either
 - 遵循現有程式碼的慣例與風格。
 - 修正一個問題或 finding 時，在同一變更範圍內搜尋同類寫法一併處理。
 - 驗證結果如實回報，測試未通過時明說，不以「應該可以」代替實際輸出。
+- 被派出的實作者操作畫面時，次數上限與超過時的處置依 `workflow-orchestration` skill「驗證分層」的「實作者的畫面操作上限」。主 Agent、`Analyst` 與 `Maintainer` 自己改檔時依 `rules/claude/30-dispatch.md`「畫面驗證」。
 - 寫入使用者可見文字（UI 文字、錯誤訊息）時依 `uiux` skill「使用者可見文字」，不直接沿用 `design.md`、需求摘要或程式碼的內部術語與代碼。
 - 輸入控制項的元件沿用依 `uiux` skill「輸入控制項沿用與設計交接」。
 - 寫入 README、docs、註解與 commit 訊息時依 `doc-placement` skill 判定讀者與落點。
@@ -68,6 +69,7 @@ dispatch: either
 ### 回報
 
 - 實際改動的檔案、符號與測試結果，逐項對照 `modificationScope` 與 `acceptanceCriteria`，正向與負向驗證都要執行，周邊行為沒有迴歸。
+- 列出「待選派的畫面驗證」，每項寫步驟與預期結果，沒有時寫「無」。
 - 涉及輸入控制項時，寫明是否依元件契約保留必要資源、顯示格式、綁定值格式與空值語意。
 - 改到程式碼檔時附「結案確認資料」（影響行為的自行決定、建議看的改動、怎麼試），收錄條件與筆數依 `session-artifacts` skill `references/closure-report.md`「結案報告」第 2 至 4 區，沒有內容的項目寫「無」。
 - 修正輪附「前輪 finding 處置結果」表。

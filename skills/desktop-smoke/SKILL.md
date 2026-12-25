@@ -15,8 +15,9 @@ dispatch: split
 符合任一條件時套用：
 
 - 使用者明確要求「測這個 WinForm / WPF」、「測一下桌面程式」、「檢查視窗程式」。
-- 本次修改影響 WinForm / WPF 的視窗、控制項、互動或繪製邏輯。
+- 本次修改影響 WinForm / WPF 的視窗、控制項、互動或繪製邏輯，含以 BlazorWebView 承載的頁面。
 - 由 `integration-verify` 判定為桌面應用專案後路由進入。
+- Workflow 自動推進鏈的互動驗證站派出：`design.md` §6 含桌面程式的互動驗證子節，`light` 的實作驗收契約含桌面程式的「UI 互動」列，或實作回報的「待選派的畫面驗證」列有桌面程式項目時，由主 Agent 在實作回收後自動派出，子節格式與流程見 `workflow-orchestration` skill「互動驗證」。
 
 以下情境不強制套用：
 
@@ -134,7 +135,7 @@ Write-Output ('sha256=' + (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA2
 
 ## 共用規範
 
-**以 `integration-verify` 為單一來源的共用規範**（行為基準、結果驗證原則、主動詢問規範、步驟二判定執行環境、步驟六寫入回查 gate、資料異動安全規範、修正迴圈）：由 `integration-verify` 路由進入時已套用；獨立執行本 skill 時，先讀取上述各節並套用。
+**以 `integration-verify` 為單一來源的共用規範**（行為基準、結果驗證原則、主動詢問規範、步驟二判定執行環境、步驟六寫入回查 gate、資料異動安全規範、修正迴圈）：由 `integration-verify` 路由進入時已套用；獨立執行本 skill 時，先讀取上述各節並套用。由互動驗證站自動派出時，執行環境判定與寫入確認依 `workflow-orchestration` skill「互動驗證」的處置。
 
 ## 修正迴圈
 

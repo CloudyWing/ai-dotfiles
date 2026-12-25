@@ -13,6 +13,7 @@
 - Workflow Phase 的規則來源為 `~/.ai-agents/agents/claude/developer.md`，契約見 `claude-implement.md`。
 - 驗證未通過時依 `claude-implement.md`「驗證失敗處置」處置。主 Agent 依 `executor-selection` skill `references/dispatch-outcomes.md`「派工後的殘餘工作」判定殘餘處置。
 - 派生前依 `claude-implement.md`「主 Agent 核對」第 3 項步驟 1 記錄路徑雜湊基準。回收時依該項步驟 2 至 4 取得實際改動路徑集合，核對其落在 `modificationScope` 內。行數以 `git diff HEAD --numstat` 核對已追蹤檔，未追蹤新檔以檔案行數計。並核對驗證命令輸出。超出範圍時退回。
+- 確認回報有「待選派的畫面驗證」一項，缺少時退回補齊。列有項目時，主 Agent 依 `rules/claude/30-dispatch.md`「畫面驗證」處理。`light` 線併入互動驗證站。
 
 ### 有效範圍契約欄位
 
@@ -38,7 +39,7 @@
 有效深度為 `light` 的線沒有 `design.md` 與 Phase，實作工作依單一工作處理。
 
 - 執行者依 `rules/claude/30-dispatch.md` 派工判準以 `-Type edit` 呼叫選派入口選出，使用上節「單一工作的 Claude 承接契約」，或由主 Agent 依小型修改例外自理。
-- 契約的規格來源為同線 `requirement-summary.md`。`acceptanceCriteria` 列出其絕對路徑與相關「已確定的實作約束」所在位置，每列標註〔需求 #n〕，格式見 `../SKILL.md`「light 路徑」第 4 步；變更影響 Web UI 互動時另含「UI 互動」列。
+- 契約的規格來源為同線 `requirement-summary.md`。`acceptanceCriteria` 列出其絕對路徑與相關「已確定的實作約束」所在位置，每列標註〔需求 #n〕，格式見 `../SKILL.md`「light 路徑」第 4 步；變更影響 Web UI 互動或桌面程式的視窗與互動時另含「UI 互動」列。
 - 隔離判定與回收核對沿用本檔「Claude 實作 subagent 隔離操作」與上節契約。
 
 ## Claude 實作 subagent 隔離操作

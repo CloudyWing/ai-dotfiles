@@ -25,6 +25,7 @@ Claude 執行者承接時只寫一份 implement-closure-report.md，涵蓋承接
 - 開工基準線：<clean，或開工前既存的未提交與未追蹤檔案清單>
 - 工作區變更：<git status --porcelain 的完整輸出>
 - 動態驗證：<命令原文> → <輸出摘要>（執行時間 yyyy-MM-dd HH:mm:ss）
+- 待選派的畫面驗證：<Phase 編號、步驟與預期結果，沒有時寫「無」>
 
 ## Phase 對照
 

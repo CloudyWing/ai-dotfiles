@@ -7,7 +7,7 @@ Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` �
 ## 派生契約
 
 - 以 Agent 工具派生，`subagent_type` 為 `general-purpose`，`model` 為選派結果的 `executor.model`，冷啟動。
-- prompt 含：規則來源 `~/.ai-agents/agents/claude/developer.md` 全文（in-context 傳入）；選派結果的 `executor.selfRepair` 值；`design.md` 絕對路徑；`LineContext`，其中 `dispatchLineRoot` 等於 `sourceLineRoot`、`reportLineRoot` 為來源 `report/<lineSlug>`；`requirement-summary.md` 絕對路徑；本批 Phase 清單與各 Phase 的 T-code；報告落點；審查退回後的修正輪另含「前輪未閉合 finding 處置」表（格式見 `review-procedures.md`「修正派遣的前輪 finding 處置核對」）與循環標示。
+- prompt 含：規則來源 `~/.ai-agents/agents/claude/developer.md` 全文（in-context 傳入）；選派結果的 `executor.selfRepair` 值；`design.md` 絕對路徑；`LineContext`，其中 `dispatchLineRoot` 等於 `sourceLineRoot`、`reportLineRoot` 為來源 `report/<lineSlug>`；`requirement-summary.md` 絕對路徑；本批 Phase 清單與各 Phase 的 T-code；報告落點；畫面操作的限制以 `../SKILL.md`「驗證分層」的「實作者的畫面操作上限」為準，prompt 不放寬；審查退回後的修正輪另含「前輪未閉合 finding 處置」表（格式見 `review-procedures.md`「修正派遣的前輪 finding 處置核對」）與循環標示。
 - 報告落點固定為 `report/<lineSlug>/implement-closure-report.md`。
 - `design.md` §5 含使用者文件 T-code 時，prompt 另帶 `doc-sync.md`「草稿原則」原文。
 - 一次派生涵蓋執行者承接的全部 Phase，依宣告順序逐 Phase 執行與驗證。
@@ -32,7 +32,7 @@ Workflow 的 Phase 由 Claude subagent 承接（執行者見 `design-accepted` �
    3. 比對雜湊：派生前後雜湊不同，或「不存在」變為存在、存在變為不存在的路徑，列為已改動。
    4. 聯集補漏：取派生後 `git diff HEAD --name-only` 與 `git ls-files --others --exclude-standard` 的聯集，其中不在步驟 1 路徑集合內的路徑列為已改動；已在步驟 1 集合內的路徑以步驟 3 的雜湊結果為準。步驟 3 與本步驟的結果取聯集，即為實際改動路徑集合。
 4. 實際改動路徑皆落在 `design.md` §5 影響範圍與本批 Phase 的 T-code 檔案內，且不含他人項目的檔案。
-5. 「驗證證據」節的輪起點 SHA、開工基準線、工作區變更三欄有值；每筆動態驗證附命令原文與執行時間；主 Agent 重跑結案 gate 的建置與測試命令各一次，與報告輸出核對。重跑屬回收覆核，不算補做。
+5. 「驗證證據」節的輪起點 SHA、開工基準線、工作區變更三欄有值；每筆動態驗證附命令原文與執行時間；「待選派的畫面驗證」欄有值，且 `design.md` §6 的每個畫面探針步驟都有執行結果或列在該欄；主 Agent 重跑結案 gate 的建置與測試命令各一次，與報告輸出核對。重跑屬回收覆核，不算補做。
 6. 「判定為既有實作而未動工」節的每筆登記含檔案路徑與行號；`design.md` §6 負向檢查（移除清單 Grep）結果為 0。
 7. 修正輪的處置核對：報告「前輪 finding 處置結果」節依 `review-procedures.md`「修正派遣的前輪 finding 處置核對」比對，集合與處置值全部相符。
 
