@@ -185,7 +185,7 @@ async function judgeGit(io: GateIo, segment: Segment, home: string): Promise<Ver
   const command = segment.args.map(arg => arg.text).join(' ')
   const { options, positionals } = splitOptions(rest)
   const lost = (action: string): Verdict => segment.isDirectoryLost && !directories.some(arg => arg.hasVariable)
-    ? ask(`${action}，但看不出在哪個目錄執行（popd 沒有對應的 pushd）。\n${command}`)
+    ? ask(`${action}，但看不出在哪個目錄執行（前面的 popd、pushd 或 cd 推算不出目錄）。\n${command}`)
     : PASS
 
   if (subcommand === 'tag') {

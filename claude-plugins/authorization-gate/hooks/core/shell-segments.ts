@@ -16,7 +16,7 @@ export interface Segment {
   name: string
   /** 該段執行前的目錄。無法得知時為 undefined。 */
   cwd: string | undefined
-  /** 目錄因為 popd 沒有對應的 pushd 而無法得知。cd 到變數不算。 */
+  /** 目錄因為 popd 沒有對應的 pushd，或 cd -、cd +、pushd +1 推算不出目錄而無法得知。cd 到變數不算。 */
   isDirectoryLost: boolean
   hasRedirect: boolean
   /** 位於 bash -c 之類的字串引數內。 */
@@ -42,6 +42,8 @@ interface Context {
   isDirectoryLost: boolean
   /** pushd 存下的目錄。 */
   stack: Directory[]
+  /** 切換前的目錄，cd - 會回到這裡。看不出來時為 undefined。 */
+  previous: Directory | undefined
 }
 
 interface Directory {
@@ -76,6 +78,8 @@ const PWSH_VALUE_OPTIONS = new Set(['-executionpolicy', '-ep', '-ex', '-workingd
 const CHANGE_DIRECTORY = new Set(['cd', 'pushd', 'chdir', 'sl', 'set-location', 'push-location'])
 const LEAVE_DIRECTORY = new Set(['popd', 'pop-location'])
 const PUSH_DIRECTORY = new Set(['pushd', 'push-location'])
+// cd - 與 Bash 的同義寫法。
+const PREVIOUS_DIRECTORY = /^(-|~-|\$OLDPWD|\$\{OLDPWD\})$/u
 // PowerShell 只含引號字串與單純變數的陣列：@('a',$b) 與 ('a','b')。含 $(…) 或命令的不算。
 const ELEMENT = String.raw`(?:'(?:[^']|'')*'|"(?:[^"$\x60]|""|\$(?!\())*"|\$[\w:]+)`
 const COMMENT = String.raw`(?:#[^\n]*(?=\n)|<#(?:[^#]|#(?!>))*#>)`
@@ -571,43 +575,67 @@ function stdinShell(name: string, args: Arg[]): { isPowerShell: boolean } | unde
 
 function parseNested(text: string, isPowerShell: boolean, from: Context, report: Context): void {
   if (from.depth >= MAX_DEPTH) { report.isComplete = false; return }
-  const child: Context = { ...from, isPowerShell, depth: from.depth + 1, isComplete: true, stack: [...from.stack] }
+  // 新行程沒有 pushd 的堆疊；前一個目錄只有 Bash 之間經 OLDPWD 傳遞。
+  const previous = from.isPowerShell || isPowerShell ? undefined : from.previous
+  const child: Context = { ...from, isPowerShell, depth: from.depth + 1, isComplete: true, stack: [], previous }
   new Scanner(text, child, true).run('')
   report.isComplete = report.isComplete && child.isComplete
 }
 
 /** 子 shell 內的目錄切換不影響外層，回傳還原目前狀態的函式。 */
 function saveDirectory(context: Context): () => void {
-  const { cwd, isDirectoryLost, stack } = context
+  const { cwd, isDirectoryLost, stack, previous } = context
   const saved = [...stack]
-  return () => Object.assign(context, { cwd, isDirectoryLost, stack: saved })
+  return () => Object.assign(context, { cwd, isDirectoryLost, stack: saved, previous })
 }
 
-function changeDirectory(name: string, args: Arg[], context: Context): void {
+function changeDirectory(name: string, args: Arg[], context: Context, isPiped: boolean): void {
   const target = args.slice(1).find(arg => !/^(-(path|literalpath|passthru|p|l|e)?|--|\/d)$/iu.test(arg.text))
   const current: Directory = { cwd: context.cwd, isDirectoryLost: context.isDirectoryLost }
-  if (PUSH_DIRECTORY.has(name)) {
+  const { previous } = context
+  const isPush = PUSH_DIRECTORY.has(name)
+  if (args.slice(1).some(arg => PREVIOUS_DIRECTORY.test(arg.text))) {
+    if (isPush) context.stack.push(current)
+    Object.assign(context, previous ?? { cwd: undefined, isDirectoryLost: true })
+    // PowerShell 連續 cd - 會繼續往前退，只推算一步。
+    context.previous = context.isPowerShell ? undefined : current
+    return
+  }
+  // PowerShell 的 cd + 依瀏覽紀錄前進，結果不推算。
+  if (context.isPowerShell && args.slice(1).some(arg => arg.text === '+')) {
+    Object.assign(context, { cwd: undefined, isDirectoryLost: true, previous: undefined })
+    return
+  }
+  // PowerShell 的 Push-Location 是否計入 cd - 的紀錄不推算。
+  context.previous = isPush && context.isPowerShell ? undefined : current
+  if (isPush) {
     // Bash 的 pushd 不帶引數時對調目前目錄與堆疊頂端。
     if (target === undefined && !context.isPowerShell) {
       const top = context.stack.pop()
-      if (top === undefined) return
+      if (top === undefined) { context.previous = previous; return }
       context.stack.push(current)
       Object.assign(context, top)
       return
     }
     context.stack.push(current)
-    if (target === undefined) return
+    if (target === undefined && !isPiped) return
   }
-  const isUnknown = target === undefined || target.hasVariable || target.text === '-' || /^[+-](\d+|n)$/u.test(target.text)
-  context.cwd = isUnknown ? undefined : resolvePath(target.text, current.cwd, context.home)
+  // 不帶引數的 cd 回到家目錄；PowerShell 由管線傳入目錄時視同變數。
+  if (target === undefined) { Object.assign(context, { cwd: isPiped ? undefined : context.home, isDirectoryLost: false }); return }
+  // pushd +1 輪替堆疊、pushd -n 不切換目錄，結果不推算。
+  const isRotated = isPush && /^[+-](\d+|n)$/u.test(target.text)
+  if (isRotated) context.stack = []
+  context.cwd = target.hasVariable || isRotated ? undefined : resolvePath(target.text, current.cwd, context.home)
   // 相對路徑接在遺失的目錄後面，仍然是遺失的目錄。
-  context.isDirectoryLost = !isUnknown && context.cwd === undefined && current.isDirectoryLost
+  context.isDirectoryLost = isRotated || (!target.hasVariable && context.cwd === undefined && current.isDirectoryLost)
 }
 
 function leaveDirectory(args: Arg[], context: Context): void {
   // popd +1 之類的寫法輪替堆疊，結果不推算。
-  const previous = args.slice(1).some(arg => /^[+-](\d+|n)$/u.test(arg.text)) ? undefined : context.stack.pop()
-  Object.assign(context, previous ?? { cwd: undefined, isDirectoryLost: true })
+  const top = args.slice(1).some(arg => /^[+-](\d+|n)$/u.test(arg.text)) ? undefined : context.stack.pop()
+  const current: Directory = { cwd: context.cwd, isDirectoryLost: context.isDirectoryLost }
+  Object.assign(context, top ?? { cwd: undefined, isDirectoryLost: true })
+  context.previous = context.isPowerShell ? undefined : current
 }
 
 function emitSegment(args: Arg[], hasRedirect: boolean, context: Context, isNested: boolean, pipeInput: Arg[]): StdinShell | undefined {
@@ -617,7 +645,7 @@ function emitSegment(args: Arg[], hasRedirect: boolean, context: Context, isNest
   const name = first.hasVariable ? '' : commandName(first.text)
   context.segments.push({ args: rest, name, cwd: context.cwd, isDirectoryLost: context.isDirectoryLost, hasRedirect, isNested, isPowerShell: context.isPowerShell, pipeInput })
 
-  if (CHANGE_DIRECTORY.has(name)) { changeDirectory(name, rest, context); return undefined }
+  if (CHANGE_DIRECTORY.has(name)) { changeDirectory(name, rest, context, context.isPowerShell && pipeInput.length > 0); return undefined }
   if (LEAVE_DIRECTORY.has(name)) { leaveDirectory(rest, context); return undefined }
 
   const inner = nestedCommand(name, rest)
@@ -627,7 +655,7 @@ function emitSegment(args: Arg[], hasRedirect: boolean, context: Context, isNest
 }
 
 export function parseCommand(tool: string, command: string, cwd: string | undefined, home: string): ParseResult {
-  const context: Context = { isPowerShell: tool === 'PowerShell', home, depth: 0, segments: [], isComplete: true, cwd, isDirectoryLost: false, stack: [] }
+  const context: Context = { isPowerShell: tool === 'PowerShell', home, depth: 0, segments: [], isComplete: true, cwd, isDirectoryLost: false, stack: [], previous: undefined }
   new Scanner(command, context, false).run('')
   return { segments: context.segments, isComplete: context.isComplete }
 }

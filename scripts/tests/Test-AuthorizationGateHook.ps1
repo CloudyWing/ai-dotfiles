@@ -501,6 +501,29 @@ try {
             @('pushd "$dir"; popd; git reset --hard', 'ask'), @('pushd sub; pushd /tmp; popd; popd; git reset --hard', 'ask')) -Cwd $repo
     }
 
+    Test-Case 'H42 cd - 回到前一個目錄後照常檢查，推算不出來時跳框' {
+        $repo = New-TestRepository 'previous'
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'sub'))
+        Assert-Decisions @(
+            @('cd - && git reset --hard', 'ask'), @('cd "$OLDPWD" && git reset --hard', 'ask'), @('cd sub; cd -; cd -; git reset --hard', 'ask', 'PowerShell'),
+            @('cd sub; cd -; cd +; git reset --hard', 'ask', 'PowerShell'), @('Push-Location sub; cd -; git reset --hard', 'ask', 'PowerShell'),
+            @('Set-Location -Path +; git reset --hard', 'ask', 'PowerShell'), @('pushd sub; pushd +1; git reset --hard', 'ask'), @('pushd -n sub; git reset --hard', 'ask'), @('pushd -n sub; popd; git reset --hard', 'ask'), @('cd sub; pwsh -Command "cd -; git reset --hard"', 'ask', 'PowerShell'),
+            @('pushd sub; bash -c "popd; git reset --hard"', 'ask'), @('$dir | Set-Location; git reset --hard', 'pass', 'PowerShell'), @('cd sub; bash -c "cd - && git reset --hard"', 'pass'),
+            @('cd sub && cd - && git reset --hard', 'pass'), @('cd sub; cd -; git reset --hard', 'pass', 'PowerShell'),
+            @('cd "$dir" && cd - && git reset --hard', 'pass'), @("cd -; git -C '$repo' reset --hard", 'pass')) -Cwd $repo
+        Write-TestFile (Join-Path $repo 'a.txt') 'a'
+        Invoke-TestGit $repo @('add', 'a.txt') | Out-Null
+        Assert-Decisions @(
+            @('cd sub && cd - && git reset --hard', 'ask'), @('cd sub; cd "$OLDPWD"; git reset --hard', 'ask'), @('cd sub; cd ${OLDPWD}; git reset --hard', 'ask'),
+            @('cd sub; cd ~-; git reset --hard', 'ask'), @('cd sub; cd -; git reset --hard', 'ask', 'PowerShell'), @('Set-Location sub; Set-Location -; git reset --hard', 'ask', 'PowerShell'),
+            @('$dir | Push-Location; git reset --hard', 'pass', 'PowerShell'),
+            @('cd /tmp; cd -; cd -; cd -; git reset --hard', 'ask'), @('cd sub; pushd -; git reset --hard', 'ask'), @('pushd sub; popd; cd -; cd ..; git reset --hard', 'ask'),
+            @('(cd /tmp); cd sub; cd -; git reset --hard', 'ask'), @("cd; cd '$repo'; git reset --hard", 'ask')) -Cwd $repo
+        $savedProfile = $env:USERPROFILE
+        try { $env:USERPROFILE = $repo; Assert-Decisions @(@('cd; git reset --hard', 'ask'), @('cd; git reset --hard', 'ask', 'PowerShell')) }
+        finally { $env:USERPROFILE = $savedProfile }
+    }
+
     Test-Case 'H31 -- 之後的引數是位置引數（F-006）' {
         $repo = New-TestRepository 'optionend'
         Invoke-TestGit $repo @('worktree', 'add', '-q', '--detach', './-foo') | Out-Null
