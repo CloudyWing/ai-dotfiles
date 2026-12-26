@@ -159,6 +159,19 @@ try {
             $null = Assert-Throws -Code 'RunDispatchFileInvalid' -MessageContains 'test_context_file' -Script { Read-RunDispatchFile -Path (Write-OrderFile -Override @{ task_type = 'test'; profile = 'test'; test_context_file = $value } -Name 'ctx-type.md') }
         }
     }
+    Test-Case 'ORDER-TEST-EXTERNAL-URLS external_urls 只限 test：解析後去掉結尾 /，沒有欄位時為空陣列；其他類型與不合格的值以 RunDispatchFileInvalid 拒絕' {
+        $order = Read-RunDispatchFile -Path (Write-OrderFile -Override @{ task_type = 'test'; profile = 'test'; external_urls = @('https://example.com/') } -Name 'url-ok.md')
+        Assert-Equal @('https://example.com') @($order.external_urls)
+        $none = Read-RunDispatchFile -Path (Write-OrderFile -Override @{ task_type = 'test'; profile = 'test' } -Name 'url-none.md')
+        Assert-True ($none.external_urls -is [string[]] -and $none.external_urls.Count -eq 0) '未填時應為空陣列'
+        foreach ($type in @('review', 'factcheck', 'generate')) {
+            $profileName = if ($type -ceq 'review') { 'review' } else { 'factcheck' }
+            $null = Assert-Throws -Code 'RunDispatchFileInvalid' -MessageContains 'external_urls' -Script { Read-RunDispatchFile -Path (Write-OrderFile -Override @{ task_type = $type; profile = $profileName; external_urls = @('https://example.com') } -Name ('url-' + $type + '.md')) }
+        }
+        foreach ($value in @('https://example.com', @(), @('http://example.com'), @('https://a.localhost'), @('https://example.com', 'https://example.com/'), @(5))) {
+            $null = Assert-Throws -Code 'RunDispatchFileInvalid' -MessageContains 'external_urls' -Script { Read-RunDispatchFile -Path (Write-OrderFile -Override @{ task_type = 'test'; profile = 'test'; external_urls = $value } -Name 'url-bad.md') }
+        }
+    }
     Test-Case 'ORDER-TEST-CONTEXT-PATH test_context_file 的檔名與位置固定為 .local\ai-sessions\test-context\test-context.md，且必須存在；機密樣式檔名與不存在的檔案被拒' {
         $otherFile = Join-Path $contextDirectory 'notes.md'
         Write-TestUtf8 -Path $otherFile -Text 'x'

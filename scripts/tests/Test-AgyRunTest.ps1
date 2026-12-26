@@ -13,6 +13,7 @@ $entryPath = Join-Path $scriptsRoot 'Invoke-AgyRun.ps1'
 . (Join-Path $scriptsRoot 'run-common\00-common.ps1')
 . (Join-Path $scriptsRoot 'run-common\55-mcp-evidence.ps1')
 . (Join-Path $scriptsRoot 'run-common\56-test-login-rule.ps1')
+. (Join-Path $scriptsRoot 'run-common\57-test-target-rule.ps1')
 . (Join-Path $scriptsRoot 'lib\executor-registry.ps1')
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 . (Join-Path $scriptsRoot 'agy-run\20-launch.ps1')
@@ -252,6 +253,10 @@ Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖
     $none = (Get-AgyTestPromptLine -Server @($servers[0]) -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
     Assert-True (-not $none.Contains('不可用的 MCP 伺服器') -and -not $none.Contains('blocked: tool-unavailable')) '全部可用時不加受阻指示'
     Assert-True (-not $none.Contains('blocked: login-boundary') -and -not $none.Contains('blocked: login-desktop') -and -not $none.Contains('登入規定') -and -not $none.Contains('測試環境資料檔')) '未帶測試環境資料檔時 prompt 不含登入規定'
+    Assert-True (-not $text.Contains('本機以外的受測網站')) '沒有 ExternalUrl 時不含網站規定'
+    $external = (Get-AgyTestPromptLine -Server $servers -OutputDirectory (Join-Path $base 'out-prompt') -TestContextFile 'D:\proj\test-context.md' -ExternalUrl @('https://example.com')) -join "`n"
+    $externalIndex = $external.IndexOf('本機以外的受測網站：https://example.com。')
+    Assert-True ($externalIndex -ge 0 -and $externalIndex -lt $external.IndexOf('測試環境資料檔: ')) '網站規定接在登入規定之前'
     $desktopNoContext = (Get-AgyTestPromptLine -Server @($servers[1]) -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
     Assert-True ($desktopNoContext.Contains('blocked: login-desktop') -and -not $desktopNoContext.Contains('報告寫 blocked: login-boundary') -and -not $desktopNoContext.Contains('登入規定') -and -not $desktopNoContext.Contains('測試環境資料檔')) '有 flaui-mcp 且未帶測試環境資料檔時含桌面登入規定，不含網頁登入規定'
     $playwrightNoContext = $none
@@ -373,7 +378,7 @@ function New-TestEntryEnvironment {
     }
 }
 function New-TestOrderFile {
-    param($Environment, [hashtable]$Override = @{}, [switch]$WithContext)
+    param($Environment, [hashtable]$Override = @{}, [switch]$WithContext, [string]$Task = '以瀏覽器開啟首頁並截圖。')
     $setting = [ordered]@{
         schema = 'ai-agents.codex-run-order.v1'; line_slug = 'line-a'; dispatch_slug = 'test-p1'; task_type = 'test'; profile = 'agy-test'
         role_file = (Join-Path $Environment.Exec 'role.md'); execution_root = $Environment.Exec; report_line_root = $Environment.ReportRoot
@@ -382,7 +387,7 @@ function New-TestOrderFile {
     if ($WithContext) { $setting['test_context_file'] = $Environment.ContextFile }
     foreach ($key in $Override.Keys) { $setting[$key] = $Override[$key] }
     $path = Join-Path $Environment.Exec '.local\ai-sessions\handoff\line-a\test-p1.md'
-    Write-TestUtf8 -Path $path -Text ("# 派遣檔`n`n## 派遣設定`n`n${fence}json`n" + (ConvertTo-Json -InputObject $setting -Depth 6) + "`n${fence}`n`n## 任務`n`n以瀏覽器開啟首頁並截圖。`n")
+    Write-TestUtf8 -Path $path -Text ("# 派遣檔`n`n## 派遣設定`n`n${fence}json`n" + (ConvertTo-Json -InputObject $setting -Depth 6) + "`n${fence}`n`n## 任務`n`n$Task`n")
     return $path
 }
 function Invoke-TestEntry {
@@ -481,6 +486,34 @@ try {
         $shot = @($run1.Document.attempt.screenshots.files)[0]
         Assert-Equal (Join-Path (Split-Path -Parent $run1.Document.attempt.report_path) 'screenshots\step9-media_0.png') $shot.path
         Assert-Equal (Get-RunSha256File -Path (Join-Path $e1.Brain '.system_generated\steps\9\media_0.png')) (Get-RunSha256File -Path $shot.path)
+    }
+
+    Test-Case 'TE06B 沒有 external_urls：注入設定沒有 execute_url、紀錄與結果的 external_urls 為空陣列、prompt 不含網站規定' {
+        $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
+        Assert-True (@((ConvertFrom-Json -InputObject ([string]$call.settings_content)).permissions.allow | Where-Object { ([string]$_).StartsWith('execute_url(') }).Count -eq 0) '不得有 execute_url'
+        $record = Get-RecordOf $run1
+        Assert-True ($null -ne $record.PSObject.Properties['external_urls'] -and @($record.external_urls).Count -eq 0) '紀錄應有空的 external_urls'
+        Assert-True ($null -ne $run1.Document.attempt.PSObject.Properties['external_urls'] -and @($run1.Document.attempt.external_urls).Count -eq 0) '結果應有空的 external_urls'
+        $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
+        Assert-True (-not $prompt.Contains('本機以外的受測網站')) '不得含網站規定'
+    }
+
+    # external_urls：只放行欄位列出的主機；內文另寫的網址不放行
+    $e9 = New-TestEntryEnvironment -Name 'agy-test-external'
+    $null = Set-AgyScenario -Directory $e9.Scenarios -Scenario @{ events = @((New-StepEvent -State 'DONE' -Step 3 -Server 'aia-playwright' -Tool 'browser_navigate'), (New-ResultEvent)) }
+    $run9 = Invoke-TestEntry -Environment $e9 -OrderPath (New-TestOrderFile -Environment $e9 -Override @{ external_urls = @('https://example.com/') } -Task '開啟 http://127.0.0.1:5000 與 https://other.example.net 並截圖。')
+    Test-Case 'TE06C external_urls：allow 含 execute_url(example.com:443) 並接在本機規則之後，不含內文的其他網址；紀錄、結果與 prompt 帶出網站' {
+        Assert-Equal 0 $run9.ExitCode
+        $call = @(Get-AgyCall -Directory $e9.Scenarios)[0]
+        $allow = @((ConvertFrom-Json -InputObject ([string]$call.settings_content)).permissions.allow)
+        Assert-Equal @('execute_url(127.0.0.1:5000)', 'execute_url(example.com:443)') @($allow | Where-Object { ([string]$_).StartsWith('execute_url(') })
+        Assert-True (@($allow | Where-Object { ([string]$_).Contains('other.example.net') }).Count -eq 0) '內文的其他網址不放行'
+        $record = Get-RecordOf $run9
+        Assert-Equal @('https://example.com') @($record.external_urls)
+        Assert-Equal @('execute_url(127.0.0.1:5000)', 'execute_url(example.com:443)') @($record.url_allow_rules)
+        Assert-Equal @('https://example.com') @($run9.Document.attempt.external_urls)
+        $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
+        Assert-True $prompt.Contains('本機以外的受測網站：https://example.com。') 'prompt 缺網站規定'
     }
 
     # flaui-mcp 沒有可用的指令（machine.json 沒有 mcp_commands）：該伺服器不寫入設定，也不放行，其餘照常

@@ -121,7 +121,12 @@ function New-AgyPrompt {
 
         [AllowNull()]
         [AllowEmptyString()]
-        [string]$TestContextFile
+        [string]$TestContextFile,
+
+        # test：派遣檔的 external_urls。
+        [AllowNull()]
+        [AllowEmptyCollection()]
+        [string[]]$ExternalUrl = @()
     )
 
     $executorLabel = [string]$Order.task_setting.executor_label
@@ -162,7 +167,7 @@ function New-AgyPrompt {
         ('請依角色規則檔 `' + $Order.role_file + '` 定義的角色，先完整讀取該檔，再讀取派遣檔 `' + $Order.dispatch_file_path + '` 依其內容執行。')
     )
     if ($Order.task_setting.mcp) {
-        $lines += @(Get-AgyTestPromptLine -Server @($McpServer) -Unavailable @($McpUnavailable) -OutputDirectory $OutputDirectory -TestContextFile $TestContextFile)
+        $lines += @(Get-AgyTestPromptLine -Server @($McpServer) -Unavailable @($McpUnavailable) -OutputDirectory $OutputDirectory -TestContextFile $TestContextFile -ExternalUrl $ExternalUrl)
     }
     if (-not [string]::IsNullOrWhiteSpace($ExecutorLine) -and $executorLabel -ceq '審查者') {
         $lines += ('報告「## 總覽」第一行須逐字照抄：`' + $executorLabel + ': ' + $ExecutorLine + '`。')

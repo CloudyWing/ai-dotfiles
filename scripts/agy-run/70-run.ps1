@@ -142,11 +142,18 @@ function Invoke-AgyAttempt {
         $readAllowRules.Add($contextRule)
         $allowRules.Add($contextRule)
     }
-    # test：agy 的 browser_navigate 對任何網址都要求 execute_url 權限，只對派遣檔列出的本機位址（127.0.0.1、localhost）注入放行，不放行其他網址與 file:。url_allow_rules 另記在執行紀錄。
+    # test：agy 的 browser_navigate 對任何網址都要求 execute_url 權限，只對派遣檔內文列出的本機位址（127.0.0.1、localhost）與派遣設定 external_urls 的主機注入放行。
+    # external_urls 的規則寫出 443，避免連同該主機的其他 port 放行。agy 的比對涵蓋子網域，沒有只限單一主機的寫法，子網域由 prompt 的規定行約束。
+    # 內文出現但沒有列入 external_urls 的網址與 file: 不放行。url_allow_rules 另記在執行紀錄。
     $urlAllowRules = New-Object 'System.Collections.Generic.List[string]'
     if ($mcpMode) {
         # 規則取自讀取派遣檔時留下的全文，與執行紀錄的雜湊出自同一次讀取。
         foreach ($rule in @(Get-AgyLoopbackUrlAllowRule -DispatchText ([string]$Order.dispatch_text))) { $urlAllowRules.Add([string]$rule); $allowRules.Add([string]$rule) }
+        foreach ($hostName in @(Get-RunTestExternalHost -Url $Order.external_urls)) {
+            $rule = 'execute_url(' + $hostName + ':443)'
+            $urlAllowRules.Add($rule)
+            $allowRules.Add($rule)
+        }
     }
     $settingsJson = New-AgySettingsJson -AllowRule $allowRules.ToArray()
     [IO.File]::WriteAllText($settingsFile, $settingsJson, (New-Object System.Text.UTF8Encoding -ArgumentList @($false)))
@@ -236,6 +243,7 @@ function Invoke-AgyAttempt {
     if ($imageMode) { $record['images'] = $null }
     if ($mcpMode) {
         $record['test_context_file'] = if ([string]::IsNullOrWhiteSpace([string]$Order.test_context_file)) { $null } else { [string]$Order.test_context_file }
+        $record['external_urls'] = [string[]]@($Order.external_urls)
         $record['url_allow_rules'] = [string[]]@($urlAllowRules.ToArray())
         $record['mcp_servers'] = [ordered]@{ config_path = $mcpWorkspace.config_path; servers = @($mcpWorkspace.servers | ForEach-Object { [ordered]@{ name = $_.name; alias = $_.alias; tools = @($_.tools) } }); allow_rule_count = @($mcpWorkspace.allow_rules).Count }
         $record['mcp_servers_unavailable'] = @($mcpWorkspace.unavailable)
@@ -256,7 +264,7 @@ function Invoke-AgyAttempt {
     $inventoryReference = if ($null -ne $worktreeInventory) { [string]$worktreeInventory.path } else { '' }
     $promptServers = if ($null -ne $mcpWorkspace) { @($mcpWorkspace.servers) } else { @() }
     $promptUnavailable = if ($null -ne $mcpWorkspace) { @($mcpWorkspace.unavailable) } else { @() }
-    $prompt = New-AgyPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ExecutorLine $executorLine -WorktreeInventoryPath $inventoryReference -AiAgentsRoot $AiAgentsRoot -McpServer $promptServers -McpUnavailable $promptUnavailable -TestContextFile ([string]$Order.test_context_file)
+    $prompt = New-AgyPrompt -Order $Order -OutputDirectory $outputDirectory -ReportPath $reportPath -ExecutorLine $executorLine -WorktreeInventoryPath $inventoryReference -AiAgentsRoot $AiAgentsRoot -McpServer $promptServers -McpUnavailable $promptUnavailable -TestContextFile ([string]$Order.test_context_file) -ExternalUrl $Order.external_urls
     $launch = Get-AgyArgument -Model ([string]$executor.model) -Effort ([string]$executor.effort) -SettingsFile $settingsFile -TimeoutSeconds $TimeoutSeconds -AddDir @($addDir.ToArray()) -JsonSchemaPath $schemaFile -Prompt $prompt -PromptArgumentLimit $PromptArgumentLimit
     Write-AgyDiagnostic ('[agy-run] 執行者 ' + $executor.id + '（model ' + $executor.model + '，effort ' + $executor.effort + '），runKey ' + $runKey)
     $exitCode = -1
@@ -507,6 +515,7 @@ function Invoke-AgyAttempt {
     if ($imageMode) { $attemptResult['images'] = $record['images'] }
     if ($mcpMode) {
         $attemptResult['test_context_file'] = $record['test_context_file']
+        $attemptResult['external_urls'] = $record['external_urls']
         $attemptResult['mcp_servers_unavailable'] = $record['mcp_servers_unavailable']
         $attemptResult['mcp_tool_calls'] = $mcpToolCalls
         $attemptResult['screenshots'] = $screenshots

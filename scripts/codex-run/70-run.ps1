@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.0
 # 一次發動的流程編排：派遣檔、啟動前檢查、MXC 偵測、逐帳號嘗試、紀錄、成本列與結果文件。
-# 依賴 run-common 的 00、15、20、35、50、55、56（Get-RunTestLoginRuleLine）、60 模組與 codex-run 的 10 至 45 模組，由 scripts\Invoke-CodexRun.ps1 載入。
+# 依賴 run-common 的 00、15、20、35、50、55、56（Get-RunTestLoginRuleLine）、57（Get-RunTestExternalUrlRuleLine）、60 模組與 codex-run 的 10 至 45 模組，由 scripts\Invoke-CodexRun.ps1 載入。
 
 function Write-RunDiagnostic {
     param([Parameter(Mandatory)][string]$Message)
@@ -69,6 +69,7 @@ function New-RunPrompt {
             ('- 截圖一律使用工具預設的自動命名，不指定檔名，檔案才會存入輸出目錄 ' + $OutputDirectory + '；報告逐一列出截圖檔名與對應的驗收條件。')
             '- 桌面操作先以 windows_attach 附加派遣檔指定的視窗，不要列舉桌面上其他視窗。'
             '- 桌面程式不輸入帳密，工具範圍沒有輸入文字的工具；附加視窗後看到登入畫面時，報告寫 blocked: login-desktop 後停止，不回報 blocked: login-boundary。'
+            Get-RunTestExternalUrlRuleLine -Url $Order.external_urls
             Get-RunTestLoginRuleLine -TestContextFile ([string]$Order.test_context_file)
         )
     }
@@ -278,6 +279,7 @@ function Invoke-RunAttempt {
     }
     if ($Order.task_setting.mcp) {
         $record['test_context_file'] = if ([string]::IsNullOrWhiteSpace([string]$Order.test_context_file)) { $null } else { [string]$Order.test_context_file }
+        $record['external_urls'] = [string[]]@($Order.external_urls)
         $record['mcp_tool_calls'] = $null
         $record['artifacts'] = $null
         $record['mcp_stray_output'] = $null

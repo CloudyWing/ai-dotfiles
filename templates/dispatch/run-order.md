@@ -11,6 +11,7 @@
 - role_file、execution_root、report_line_root、targets、required_reads 一律為絕對路徑；targets 的目錄以結尾反斜線標示，required_reads 可為空陣列。
 - report_name 只含檔名。報告落在 <report_line_root>\runs\<dispatch_slug>-<runId>\<report_name>。
 - test_context_file 只在 task_type 為 test 時選填，值為 <work-root>\.local\ai-sessions\test-context\test-context.md 的絕對路徑（檔案必須存在）；test 的 profile 依同一入口對照表取自選派入口選出的外部測試取證執行者，role_file 填派遣檔本身，受測對象與登入方式寫在「## 任務」，見 skills\dispatch-common\references\run.md「測試取證（test）」。
+- external_urls 只在 task_type 為 test 且受測網站不在本機時填寫（http、含 port 或 IP 者不填），值為 1 至 3 個 https://<主機> 的陣列，見 skills\dispatch-common\references\run.md「測試取證（test）」。
 - cycle 選填，含 id、round（正整數）、role，寫入成本帳的 cycle 欄位；省略時三欄寫「-」。
 - 不得出現其他鍵，也不得列出 .env、.env.*、*.pem、*.key、secrets.*、auth-state.json 等機密樣式檔。
 -->

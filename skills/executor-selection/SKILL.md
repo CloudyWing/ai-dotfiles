@@ -239,6 +239,7 @@ prompt 必含：
   3. 以 `browser_navigate` 開啟受測服務根網址，呼叫 `browser_set_storage_state`（`filename` 為輸出的 `staged_path`），再以 `browser_navigate` 開啟入口。到達的網址或畫面是登入頁時，報告寫 `blocked: login-state`（原因 `rejected`）後停止。
   4. 結束前（含 blocked）依序呼叫 `browser_close` 與 `pwsh -NoProfile -File <repo>\scripts\Use-LoginState.ps1 -Action Clear -WorkRoot <work-root> -RunKey <runKey>`。
   5. 不以 Read 或任何命令輸出狀態檔與暫存檔的內容，不輸入任何帳密，不呼叫 `browser_storage_state`。
+- 本機以外的受測網站（派遣檔填 `external_urls` 時寫入）：列出這些網站，並逐字帶入 `scripts/run-common/57-test-target-rule.ps1` 的 `Get-RunTestExternalUrlRuleLine` 輸出的規定行，其中「除測試環境資料檔的登入規定允許的登入以外不登入」改為「除登入狀態路徑外不登入」，同一行的其他內容保留。填寫條件見 `dispatch-common` skill `references/run.md`「測試取證（test）」。
 - 登入測試邊界（含登入流程時寫入）：「登入測試邊界」的主機條件、Claude 執行者與桌面程式的規定，以及 `blocked: login-boundary`、`blocked: login-desktop` 的回報方式。使用者點名為測試環境的主機，prompt 引用使用者原話。
 - 報告格式（寫入 `report_path`）：「操作紀錄」表（序號、工具名稱、關鍵輸入、工具回傳原文摘錄、對應的驗收條件編號）、「截圖」表（`output_dir` 內的相對路徑、寬高、SHA-256；桌面另附配方命令原文與 exit code）、「驗收條件」逐條判定與依據的操作序號、「異常」節（未完成的步驟、`blocked` 項目與原文錯誤）。不補寫沒有執行的操作的結論。
 

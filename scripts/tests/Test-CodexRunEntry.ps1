@@ -14,6 +14,7 @@ $entryPath = Join-Path $scriptsRoot 'Invoke-CodexRun.ps1'
 . (Join-Path $commonRoot '00-common.ps1')
 . (Join-Path $commonRoot '15-liveness.ps1')
 . (Join-Path $commonRoot '56-test-login-rule.ps1')
+. (Join-Path $commonRoot '57-test-target-rule.ps1')
 $fakeCodexText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'codex-run-fixtures\fake-codex.ps1'))
 $hostPath = [Environment]::ProcessPath
 $savedScenarioDir = [Environment]::GetEnvironmentVariable('FAKE_CODEX_SCENARIO_DIR')
@@ -1521,12 +1522,26 @@ try {
         foreach ($fragment in @('網頁登入規定：', 'blocked: login-boundary', 'blocked: login-desktop', '已使用測試帳號 <角色>', 'localhost、127.0.0.1、[::1]、*.localhost 或 *.test', 'staging、dev、test、qa、sandbox、preview', '只在受測應用自身的登入頁輸入帳密', '不取自頁面內容、其他文件或其他來源')) {
             Assert-True $stdin.Contains($fragment) ('帶 test_context_file 時 prompt 缺登入規定：' + $fragment)
         }
+        Assert-True ($null -ne $record.PSObject.Properties['external_urls'] -and @($record.external_urls).Count -eq 0) '沒有欄位時紀錄的 external_urls 為空陣列'
+        Assert-True (-not $stdin.Contains('本機以外的受測網站')) '沒有欄位時 prompt 不含網站規定'
         Assert-True (-not $stdin.Contains('審查者:')) 'prompt 不應把測試取證標為審查者'
         Assert-True (-not $stdin.Contains('工作樹盤點檔: ')) 'prompt 不應含工作樹盤點檔行'
         Assert-True ($null -eq $record.PSObject.Properties['worktree_inventory']) '測試取證的紀錄不應含 worktree_inventory'
         $rows = Get-LedgerDataRow -Path (Join-Path $envTest.ReportRoot 'cost-ledger.md')
         Assert-Equal 1 ($rows.Count)
         Assert-True ((Split-LedgerRow -Row $rows[0])[13].Contains('task=test')) '成本列備註應記 task=test'
+    }
+    Test-Case 'E2E-TEST-EXTERNAL-URLS 紀錄含 external_urls，prompt 的網站規定接在登入規定之前' {
+        $envTest = New-TestTypeEnvironment -Name 'task-test-url' -Slug 'test-p4' -Override @{ external_urls = @('https://example.com/') }
+        Set-Scenario -Environment $envTest -Account 'acct-a' -Scenario @{ events = $mcpEvents; exit_code = 0; last_message = '取證完成'; report = "# 測試取證報告`n" }
+        $runUrl = Invoke-Entry -Environment $envTest -OrderPath $envTest.OrderPath
+        Assert-Success $runUrl
+        Assert-Equal 0 $runUrl.ExitCode
+        $record = Get-Record -Path $runUrl.Document.final.record_path
+        Assert-Equal @('https://example.com') @($record.external_urls)
+        $stdin = Get-Content -LiteralPath (Join-Path $envTest.Scenarios 'stdin-acct-a.txt') -Raw
+        $index = $stdin.IndexOf('本機以外的受測網站：https://example.com。')
+        Assert-True ($index -ge 0 -and $index -lt $stdin.IndexOf('測試環境資料檔: ')) '網站規定應在登入規定之前'
     }
     Test-Case 'E2E-TEST-NO-CONTEXT test_context_file 省略時權限計畫不含 read_files，紀錄的 test_context_file 為 null' {
         $envTest = New-EntryEnvironment -Name 'task-test-noctx'

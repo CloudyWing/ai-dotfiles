@@ -10,6 +10,7 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 . (Join-Path $PSScriptRoot 'agy-run-fixtures\AgyTestHelpers.ps1')
 . (Join-Path $scriptsRoot 'run-common\00-common.ps1')
+. (Join-Path $scriptsRoot 'run-common\57-test-target-rule.ps1')
 . (Join-Path $scriptsRoot 'lib\executor-registry.ps1')
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 
@@ -150,6 +151,21 @@ Test-Case 'O20 test_context_file：只有 mcp 類型可填，必須是非空字�
     foreach ($bad in @('', '   ')) {
         $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-TestOrder -Override @{ test_context_file = $bad }) -RegistryPath $testRegistry } -Code 'RunDispatchFileInvalid' -MessageContains 'test_context_file'
     }
+}
+Test-Case 'O22 external_urls：解析後去掉結尾 /；沒有此欄位時為空陣列而不是 $null' {
+    $order = Read-AgyDispatchFile -Path (New-TestOrder -Override @{ external_urls = @('https://example.com/', 'https://a.example.net') }) -RegistryPath $testRegistry
+    Assert-Equal @('https://example.com', 'https://a.example.net') @($order.external_urls)
+    $none = Read-AgyDispatchFile -Path (New-TestOrder) -RegistryPath $testRegistry
+    Assert-True ($none.external_urls -is [string[]] -and $none.external_urls.Count -eq 0) '沒有欄位時應為空陣列'
+}
+Test-Case 'O23 NEGATIVE external_urls：非 test 類型出現、值不合格或不是陣列時以 RunDispatchFileInvalid（結束碼 2）拒絕，Details 列出各問題' {
+    $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-Order -Override @{ external_urls = @('https://example.com') }) -RegistryPath $testRegistry } -Code 'RunDispatchFileInvalid' -MessageContains 'external_urls'
+    foreach ($bad in @('https://example.com', @(), @('http://example.com'), @('https://localhost'), @('https://a.com', 'https://b.com', 'https://c.com', 'https://d.com'), @(5))) {
+        $null = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-TestOrder -Override @{ external_urls = $bad }) -RegistryPath $testRegistry } -Code 'RunDispatchFileInvalid' -MessageContains 'external_urls'
+    }
+    $caught = Assert-Throws -Script { Read-AgyDispatchFile -Path (New-TestOrder -Override @{ external_urls = @('http://a.com', 'https://B.com') }) -RegistryPath $testRegistry } -Code 'RunDispatchFileInvalid'
+    Assert-Equal 2 @($caught.Data['Details']).Count
+    Assert-Equal 2 ([int]$caught.Data['ExitCode'])
 }
 Test-Case 'O21 test 啟動前檢查：test_context_file 須為存在的 test-context.md 固定路徑，其他位置或不存在逐項回報；合格時不丟錯' {
     $contextPath = Join-Path $contextDirectory 'test-context.md'

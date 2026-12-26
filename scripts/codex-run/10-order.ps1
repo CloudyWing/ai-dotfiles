@@ -1,5 +1,8 @@
 ﻿#Requires -Version 7.0
-# 派遣檔解析與啟動前檢查。依賴 run-common\00-common.ps1。
+# 派遣檔解析與啟動前檢查。依賴 run-common\00-common.ps1 與 57-test-target-rule.ps1。
+
+# 57 在本檔載入：本檔另由 Write-ClaudeRunRecord.ps1 逐檔列名載入，該腳本的清單不含 57。
+. (Join-Path $PSScriptRoot '..\run-common\57-test-target-rule.ps1')
 
 function Get-RunTaskTypeSetting {
     [CmdletBinding()]
@@ -14,7 +17,7 @@ function Get-RunTaskTypeSetting {
     # executor_label：prompt 中標明實際執行者那一行的標籤，由執行端照抄到報告。
     # exclusive_profile：該類型只接受的檔位；$null 表示不限，但不得使用其他類型的專屬檔位。
     # mcp：測試取證。檔位設定檔掛上 MCP 伺服器（Playwright、FlaUI），入口對 Codex 行程設定 PLAYWRIGHT_MCP_OUTPUT_DIR 為輸出目錄，
-    #   派遣檔可選填 test_context_file（測試環境資料檔，列為檔案單位唯讀），來源雜湊排除 <execution_root>\.playwright-mcp
+    #   派遣檔可選填 test_context_file（測試環境資料檔，列為檔案單位唯讀）與 external_urls（本機以外的受測網站），來源雜湊排除 <execution_root>\.playwright-mcp
     #   （MCP 工具不受命令沙盒約束，明確檔名的截圖仍會寫到工作目錄根下）。命令沙盒維持唯讀。
     $settings = [ordered]@{
         review = [pscustomobject]@{ search = $false; generated_images = $false; report_check = 'review-manifest'; executor_label = '審查者'; exclusive_profile = $null; mcp = $false }
@@ -64,8 +67,8 @@ function Read-RunDispatchFile {
     }
 
     $errors = New-Object 'System.Collections.Generic.List[string]'
-    $knownKeys = @('schema', 'line_slug', 'dispatch_slug', 'task_type', 'profile', 'role_file', 'execution_root', 'report_line_root', 'report_name', 'targets', 'required_reads', 'cycle', 'test_context_file')
-    $requiredKeys = @($knownKeys | Where-Object { $_ -cne 'cycle' -and $_ -cne 'test_context_file' })
+    $knownKeys = @('schema', 'line_slug', 'dispatch_slug', 'task_type', 'profile', 'role_file', 'execution_root', 'report_line_root', 'report_name', 'targets', 'required_reads', 'cycle', 'test_context_file', 'external_urls')
+    $requiredKeys = @($knownKeys | Where-Object { $_ -cne 'cycle' -and $_ -cne 'test_context_file' -and $_ -cne 'external_urls' })
     $presentKeys = @($document.PSObject.Properties | ForEach-Object { $_.Name })
     foreach ($key in $presentKeys) {
         if ($knownKeys -cnotcontains $key) { $errors.Add('未知欄位：' + $key) }
@@ -178,6 +181,20 @@ function Read-RunDispatchFile {
         $testContextFile = [string]$contextValue
     }
 
+    # 沒有此欄位時維持空陣列；值的格式由 run-common\57-test-target-rule.ps1 判定。
+    [string[]]$externalUrls = @()
+    if ($presentKeys -ccontains 'external_urls') {
+        $urlValue = Get-FieldValue 'external_urls'
+        if (-not $taskSetting.mcp) {
+            throw (New-RunError -Code 'RunDispatchFileInvalid' -Message ('派遣檔無效：task_type ' + $taskType + ' 不得出現欄位 external_urls。') -ExitCode 2 -Details @('不適用欄位：external_urls'))
+        }
+        $urlProblems = @(Test-RunTestExternalUrl -Value $urlValue)
+        if ($urlProblems.Count -gt 0) {
+            throw (New-RunError -Code 'RunDispatchFileInvalid' -Message ('派遣檔無效：' + ($urlProblems -join '；')) -ExitCode 2 -Details $urlProblems)
+        }
+        $externalUrls = @($urlValue | ForEach-Object { $_.TrimEnd('/') })
+    }
+
     return [pscustomobject]@{
         schema = [string]$schemaValue
         line_slug = [string](Get-FieldValue 'line_slug')
@@ -192,6 +209,7 @@ function Read-RunDispatchFile {
         required_reads = [string[]]@($document.required_reads)
         cycle = $cycle
         test_context_file = $testContextFile
+        external_urls = $externalUrls
         dispatch_file_path = $Path
         dispatch_file_sha256 = [string]$content.sha256
         task_setting = $taskSetting

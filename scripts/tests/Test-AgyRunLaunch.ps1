@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $scriptsRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'codex-run-fixtures\TestHelpers.ps1')
 . (Join-Path $PSScriptRoot 'agy-run-fixtures\AgyTestHelpers.ps1')
-foreach ($name in @('00-common.ps1', '20-process.ps1', '56-test-login-rule.ps1')) { . (Join-Path $scriptsRoot ('run-common\' + $name)) }
+foreach ($name in @('00-common.ps1', '20-process.ps1', '56-test-login-rule.ps1', '57-test-target-rule.ps1')) { . (Join-Path $scriptsRoot ('run-common\' + $name)) }
 . (Join-Path $scriptsRoot 'agy-run\10-order.ps1')
 . (Join-Path $scriptsRoot 'agy-run\20-launch.ps1')
 . (Join-Path $scriptsRoot 'agy-run\50-materialize.ps1')
@@ -157,6 +157,12 @@ function New-PromptOrder {
         line_slug = 'line-a'; dispatch_file_path = 'C:\h\line-a\order.md'; report_line_root = 'C:\r\line-a'; execution_root = 'C:\x'; role_file = 'C:\x\role.toml'
         task_setting = (Get-AgyTaskTypeSetting -TaskType $TaskType)
     }
+}
+Test-Case 'L13B test prompt 帶 ExternalUrl 時含受測網站規定行，未帶時不含' {
+    $with = New-AgyPrompt -Order (New-PromptOrder -TaskType 'test') -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine 'x' -ExternalUrl @('https://example.com')
+    Assert-True $with.Contains('本機以外的受測網站：https://example.com。') '應含受測網站規定行'
+    $without = New-AgyPrompt -Order (New-PromptOrder -TaskType 'test') -OutputDirectory 'C:\o' -ReportPath 'C:\o\r.md' -ExecutorLine 'x'
+    Assert-True (-not $without.Contains('本機以外的受測網站')) '未帶時不應含'
 }
 Test-Case 'L13 審查 prompt：LineContext、輸出目錄、報告檔、盤點檔、審查者行、讀取 instructions、角色檔與派遣檔、照抄總覽第一行' {
     $prompt = New-AgyPrompt -Order (New-PromptOrder -TaskType 'review') -OutputDirectory 'C:\r\line-a\runs\k' -ReportPath 'C:\r\line-a\runs\k\review.md' -ExecutorLine 'Agy review；model: gemini-m，effort: high' -WorktreeInventoryPath 'C:\r\line-a\runs\k\worktree-inventory.md' -AiAgentsRoot 'C:\ai'
