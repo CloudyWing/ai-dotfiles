@@ -1357,15 +1357,16 @@ try {
         finally { $env:PATH = $savedPath }
         $noNpx.Result[0] -eq 0 -and (($noNpx.Info -join "`n") -match '備註：找不到 npx；Playwright MCP 啟動時會失敗。腳本不安裝 Node\.js')
     }
-    Test-Case 'PW12 漂移檢查：登記內容的套件規格（-y @playwright/mcp@latest）與登錄表 codex-test 的 playwright 設定相同，登記多出的引數恰為 --isolated 與 --caps=storage；codex-test 的 playwright 仍有 PLAYWRIGHT_MCP_OUTPUT_DIR 環境變數' {
+    Test-Case 'PW12 漂移檢查：登記內容的套件規格與 --isolated 和登錄表 codex-test 的 playwright 設定相同，登記多出的引數恰為 --caps=storage；agy-test 的 playwright 也有 --isolated；codex-test 的 playwright 仍有 PLAYWRIGHT_MCP_OUTPUT_DIR 環境變數' {
         $registry = Get-Content -LiteralPath (Join-Path $repoRoot 'scripts\dispatch\executor-registry.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $codexTest = @($registry.executors | Where-Object { $_.id -ceq 'codex-test' })[0]
+        $agyTest = @($registry.executors | Where-Object { $_.id -ceq 'agy-test' })[0]
         $codexPlaywright = $codexTest.profileSettings.mcpServers.playwright
         $definition = Get-PlaywrightMcpDefinition -OutputDir $testPlaywrightDir
         $registeredPackageArguments = @($definition.Args | Select-Object -Skip 2)
         $codexArguments = @($codexPlaywright.args)
         $extraArguments = @($registeredPackageArguments | Select-Object -Skip $codexArguments.Count)
-        $definition.Args[1] -ceq $codexPlaywright.command -and (@($registeredPackageArguments | Select-Object -First $codexArguments.Count) -join ' ') -ceq ($codexArguments -join ' ') -and ($extraArguments -join ',') -ceq '--isolated,--caps=storage' -and @($codexPlaywright.envVars) -contains 'PLAYWRIGHT_MCP_OUTPUT_DIR' -and
+        $definition.Args[1] -ceq $codexPlaywright.command -and (@($registeredPackageArguments | Select-Object -First $codexArguments.Count) -join ' ') -ceq ($codexArguments -join ' ') -and ($extraArguments -join ',') -ceq '--caps=storage' -and $codexArguments -ccontains '--isolated' -and @($agyTest.mcpServers.playwright.args) -ccontains '--isolated' -and @($codexPlaywright.envVars) -contains 'PLAYWRIGHT_MCP_OUTPUT_DIR' -and
         $definition.Command -ceq 'cmd' -and $definition.Args[0] -ceq '/c' -and $definition.Env['PLAYWRIGHT_MCP_OUTPUT_DIR'] -ceq $testPlaywrightDir
     }
     Test-Case 'PW13 範本不被改動：Read-ClaudeMcpTemplate 仍回傳 12 個伺服器且不含 playwright 與 flaui-mcp；Invoke-ClaudeMcpStep 的 Group 驗證集合仍是 mcp-lab、infra-lab' {

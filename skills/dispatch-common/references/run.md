@@ -32,7 +32,7 @@
 
 ## 測試取證（test）
 
-測試取證分兩段。建置、還原套件、啟動受測程式與執行可重跑的測試專案（含 `dotnet test` 的 FlaUI 與 Playwright 測試）由 Claude 端在沙盒外完成，不派給外部執行者；外部測試取證執行者只以 MCP 工具臨場操作已啟動的受測對象並取證。網頁用 `playwright`，桌面用 `flaui-mcp`。
+測試取證分兩段。建置、還原套件、啟動受測程式與執行可重跑的測試專案（含 `dotnet test` 的 FlaUI 與 Playwright 測試）由 Claude 端在沙盒外完成，不派給外部執行者；外部測試取證執行者只以 MCP 工具臨場操作已啟動的受測對象並取證。網頁用 `playwright`，桌面用 `flaui-mcp`。每次執行的瀏覽器資料只存在記憶體，不沿用先前的登入狀態。
 
 - 派工前準備（Claude 端）：確認受測對象已啟動且可由 MCP 工具到達（網頁已能開啟，桌面程式視窗已顯示）；需要登入時確認測試環境資料檔存在，並依 `executor-selection` skill「登入測試邊界」核對受測網址的主機，不成立時不派出。入口不檢查受測對象是否已啟動，也不核對主機。
 - 派遣檔：`role_file` 填派遣檔本身。受測對象寫在 `## 任務`，網頁寫含 scheme 與 port 的完整網址（例如 `http://127.0.0.1:8765/`；agy 執行者只放行派遣檔寫出的本機主機與 port，以及 `external_urls` 列出的網站，見 `agy-dispatch` skill `references/run.md`「唯讀策略」第 2 步），桌面寫視窗標題與行程識別碼（`windows_attach` 用行程識別碼附加，不列舉其他視窗）。`targets` 只列要比對變動的來源檔或目錄，不含 `bin`、`obj`、記錄檔等受測程式執行時會寫入的位置，否則 `source_changed` 會被誤觸發。

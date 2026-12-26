@@ -27,7 +27,7 @@
       "id": "agy-test", "display": "Antigravity test", "platform": "antigravity", "model": "gemini-helium", "effort": "medium", "family": "gemini", "entry": "scripts/Invoke-AgyRun.ps1",
       "mcpServers": {
         "playwright": {
-          "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--headless"], "envVars": ["PLAYWRIGHT_MCP_OUTPUT_DIR"],
+          "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--isolated", "--headless"], "envVars": ["PLAYWRIGHT_MCP_OUTPUT_DIR"],
           "enabledTools": ["browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_hover", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option", "browser_wait_for", "browser_take_screenshot", "browser_console_messages", "browser_network_requests", "browser_tabs", "browser_resize", "browser_close"]
         },
         "flaui-mcp": {
@@ -43,7 +43,7 @@
         "model": "gpt-6.3-astra", "effort": "low", "subagentModel": "gpt-6-luna", "subagentEffort": "max", "fallbackModels": ["gpt-6-luna"],
         "mcpServers": {
           "playwright": {
-            "command": "npx", "args": ["-y", "@playwright/mcp@latest"], "envVars": ["PLAYWRIGHT_MCP_OUTPUT_DIR"],
+            "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--isolated"], "envVars": ["PLAYWRIGHT_MCP_OUTPUT_DIR"],
             "enabledTools": ["browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_hover", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option", "browser_wait_for", "browser_take_screenshot", "browser_console_messages", "browser_network_requests", "browser_tabs", "browser_resize", "browser_close"]
           },
           "flaui-mcp": {
