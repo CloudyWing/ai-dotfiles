@@ -147,7 +147,7 @@ function Invoke-EntryFlaUIPrompt {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$RepoRoot, [switch]$Replace)
 
-    $defaultPath = if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { '' } else { Join-Path $env:LOCALAPPDATA 'Programs\FlaUI-MCP\FlaUI.Mcp.exe' }
+    $defaultPath = if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { '' } else { Join-Path $env:LOCALAPPDATA 'Programs\FlaUIMcp\FlaUIMcp.exe' }
     if ($defaultPath.Length -gt 0 -and (Test-Path -LiteralPath $defaultPath -PathType Leaf)) {
         $registerArgument = @('-FlaUI')
         if ($Replace) { $registerArgument += '-Replace' }
@@ -155,7 +155,7 @@ function Invoke-EntryFlaUIPrompt {
     }
     $path = $null
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $answer = Read-EntryAnswer -Prompt 'FlaUI.Mcp.exe 的完整路徑（直接按 Enter 略過）' -Default ''
+        $answer = Read-EntryAnswer -Prompt 'FlaUIMcp.exe 的完整路徑（直接按 Enter 略過）' -Default ''
         if ($null -eq $answer) {
             Write-Host 'flaui：未取得輸入，略過。'
             return $false

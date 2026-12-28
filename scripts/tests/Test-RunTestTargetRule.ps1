@@ -61,4 +61,22 @@ Test-Case 'TR05 網站規定行逐字；空集合沒有任何輸出' {
     Assert-Equal 0 @(Get-RunTestExternalUrlRuleLine -Url @()).Count
     Assert-Equal 0 @(Get-RunTestExternalUrlRuleLine -Url $null).Count
 }
+Test-Case 'TR06 桌面截圖規定行逐字：存檔目錄為空（含 $null、省略）時要求不傳 savePath' {
+    $expected = @(
+        '- 桌面截圖一律呼叫 windows_screenshot 並傳入視窗的 handle 與 background=true，不傳 ref、fullScreen 與 allowFallback。回傳文字含 method=printwindow 的截圖才採用；工具回報錯誤，或回傳文字沒有 method=printwindow 時，對應的驗收條件判為未通過，報告寫 blocked: screenshot-unavailable 與工具回傳的原文，不改用其他方式擷取。'
+        '- 桌面截圖只有左上角有內容、其餘為空白時，可能是受測程式不支援高 DPI，在報告註明，不自行判定是否為畫面異常。'
+        '- windows_screenshot 不傳 savePath。'
+    )
+    Assert-Equal $expected @(Get-RunTestDesktopCaptureRuleLine -SaveDirectory '')
+    Assert-Equal $expected @(Get-RunTestDesktopCaptureRuleLine -SaveDirectory $null)
+    Assert-Equal $expected @(Get-RunTestDesktopCaptureRuleLine)
+}
+Test-Case 'TR07 桌面截圖規定行逐字：有存檔目錄時指定 savePath 的檔名格式' {
+    $directory = Join-Path ([IO.Path]::GetTempPath()) 'out dir'
+    Assert-Equal @(
+        '- 桌面截圖一律呼叫 windows_screenshot 並傳入視窗的 handle 與 background=true，不傳 ref、fullScreen 與 allowFallback。回傳文字含 method=printwindow 的截圖才採用；工具回報錯誤，或回傳文字沒有 method=printwindow 時，對應的驗收條件判為未通過，報告寫 blocked: screenshot-unavailable 與工具回傳的原文，不改用其他方式擷取。'
+        '- 桌面截圖只有左上角有內容、其餘為空白時，可能是受測程式不支援高 DPI，在報告註明，不自行判定是否為畫面異常。'
+        ('- 桌面截圖以 savePath 存成 ' + $directory + '\desktop-<序號>.png，序號自 1 遞增；不存到其他位置，不傳 overwrite，報告逐一列出檔名與對應的驗收條件。')
+    ) @(Get-RunTestDesktopCaptureRuleLine -SaveDirectory $directory)
+}
 exit (Complete-TestRun)

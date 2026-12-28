@@ -1237,13 +1237,13 @@ try {
         $result.Status -eq 'created' -and (Test-ClaudeUserConfigJsonEqual $written.Object $settingsTemplateRead.Object) -and $null -eq $written.Object.PSObject.Properties['permissions']
     }
 
-    # ---- 固定形狀的 stdio 登記計畫（Playwright MCP、FlaUI.Mcp）：不經範本 ----
+    # ---- 固定形狀的 stdio 登記計畫（Playwright MCP、FlaUIMcp）：不經範本 ----
     $fixedOutputDir = 'D:\Work\ai agents\.local\ai-sessions\scratch\playwright-mcp'
     $playwrightDefinition = [pscustomobject]@{
         Name = 'playwright'; Command = 'cmd'; Args = @('/c', 'npx', '-y', '@playwright/mcp@latest')
         Env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = $fixedOutputDir }; CommandMatch = 'cmd-leaf'; PathValues = @($fixedOutputDir)
     }
-    $flauiExecutable = 'D:\Tools\FlaUI-MCP\FlaUI.Mcp.exe'
+    $flauiExecutable = 'D:\Tools\FlaUIMcp\FlaUIMcp.exe'
     $flauiDefinition = [pscustomobject]@{ Name = 'flaui-mcp'; Command = $flauiExecutable; Args = @(); Env = $null; CommandMatch = 'path'; PathValues = @($flauiExecutable) }
     function New-PlaywrightEntry {
         param([hashtable]$Override = @{})
@@ -1300,8 +1300,8 @@ try {
         $badDirectory.Env = [ordered]@{ PLAYWRIGHT_MCP_OUTPUT_DIR = 'D:\a&b' }
         $badDirectory.PathValues = @('D:\a&b')
         $relative = $flauiDefinition.PSObject.Copy()
-        $relative.Command = '.\FlaUI.Mcp.exe'
-        $relative.PathValues = @('.\FlaUI.Mcp.exe')
+        $relative.Command = '.\FlaUIMcp.exe'
+        $relative.PathValues = @('.\FlaUIMcp.exe')
         $plan = @((Get-ClaudeFixedStdioMcpPlan -Definition $badDirectory -Existing @{}), (Get-ClaudeFixedStdioMcpPlan -Definition $relative -Existing @{}))
         $results = @(Invoke-ClaudeMcpRegister -Plan $plan)
         $plan[0].Action -ceq 'invalid-path' -and $plan[1].Action -ceq 'invalid-path' -and $null -eq $plan[0].Arguments -and $script:CliCalls.Count -eq 0 -and
@@ -1334,7 +1334,7 @@ try {
         $entry = { param([hashtable]$Override = @{}) $value = [ordered]@{ type = 'stdio'; command = $flauiExecutable; args = @(); env = [ordered]@{} }; foreach ($key in $Override.Keys) { $value[$key] = $Override[$key] }; $value }
         $same = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = (& $entry) }
         $upper = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = (& $entry @{ command = $flauiExecutable.ToUpperInvariant() }) }
-        $otherPath = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = (& $entry @{ command = 'D:\Other\FlaUI.Mcp.exe' }) }
+        $otherPath = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = (& $entry @{ command = 'D:\Other\FlaUIMcp.exe' }) }
         $extraArgs = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = (& $entry @{ args = @('--x') }) }
         $httpType = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = (& $entry @{ type = 'http' }) }
         $extraEnv = Get-ClaudeFixedStdioMcpPlan -Definition $flauiDefinition -Existing @{ 'flaui-mcp' = (& $entry @{ env = [ordered]@{ EXTRA = '1' } }) }
@@ -1344,11 +1344,11 @@ try {
     }
     Test-Case 'FS10 flaui-mcp 的 command 含空白時 add 的引數仍是單一元素；不影響範本計畫：Get-ClaudeMcpPlan 與 Read-ClaudeMcpTemplate 的行為不變（範本仍只有 12 個伺服器且不含 playwright 與 flaui-mcp）' {
         $spaced = $flauiDefinition.PSObject.Copy()
-        $spaced.Command = 'D:\Program Files\FlaUI MCP\FlaUI.Mcp.exe'
+        $spaced.Command = 'D:\Program Files\FlaUI MCP\FlaUIMcp.exe'
         $spaced.PathValues = @($spaced.Command)
         $item = Get-ClaudeFixedStdioMcpPlan -Definition $spaced -Existing @{}
         $names = @(Read-ClaudeMcpTemplate -Path $mcpTemplatePath | ForEach-Object { $_.Name })
-        $item.Action -ceq 'add' -and @($item.Arguments)[-1] -ceq 'D:\Program Files\FlaUI MCP\FlaUI.Mcp.exe' -and $names.Count -eq 12 -and $names -cnotcontains 'playwright' -and $names -cnotcontains 'flaui-mcp'
+        $item.Action -ceq 'add' -and @($item.Arguments)[-1] -ceq 'D:\Program Files\FlaUI MCP\FlaUIMcp.exe' -and $names.Count -eq 12 -and $names -cnotcontains 'playwright' -and $names -cnotcontains 'flaui-mcp'
     }
     Test-Case 'FS11 type、command、env 為單元素陣列、物件或數字時一律 differs 並列出該欄位（不因管線展開誤判為相符）；args 為 [] 的 flaui-mcp 仍為 unchanged' {
         $cases = [ordered]@{

@@ -38,8 +38,8 @@
 測試取證的分工、派遣檔與回收見 `dispatch-common` skill `references/run.md`「測試取證（test）」。本節只收 Codex 入口的部分。`playwright` 與 `flaui-mcp` 只在檔位 `test` 掛上，其他類型不載入。
 
 - 檔位設定檔：登錄表 `codex-test` 的 `profileSettings.mcpServers` 產生 `[mcp_servers.*]` 表，核准模式固定 `approve`（`codex exec` 的核准政策為 `never`，未設定時 MCP 工具被拒），以 `enabled_tools` 只開放需要的工具。`flaui-mcp` 的指令路徑因機器而異，不進產生檔，由帳號目錄 `config.toml` 以 `enabled = false` 提供，`Setup-AIGlobalConfig.ps1` 從 Codex Desktop 的 `config.toml` 只讀取單行字串的 `command` 與 `startup_timeout_sec` 後追加；帳號沒有 `config.toml`、讀不到或編碼不明（非 UTF-8、含 NUL）、來源的 `command` 格式無法確定時，Setup 不寫檔並計入阻塞。帳號缺少時入口以結束碼 2、`CodexMcpConfigMissing` 停止，訊息列出重跑 Setup 的命令。
-- 輸出落點：入口對 Codex 行程設定 `PLAYWRIGHT_MCP_OUTPUT_DIR` 為該次輸出目錄，自動命名的截圖與頁面快照存入其中。`## 任務` 與 prompt 要求截圖不指定檔名，指定檔名的截圖會寫到工作目錄根，`<execution_root>\.playwright-mcp` 不納入來源雜湊，入口在啟動前後各記一次該目錄的檔案狀態，`mcp_stray_output.exists` 為 `true` 且 `files` 列出檔名時，表示這些檔案是本次新增或變動的殘留；先前就存在且沒變動的檔案不算。列舉失敗（例如子目錄沒有存取權限）時派遣照常完成，`mcp_stray_output.state` 為 `indeterminate`、`exists` 為 `null` 並附 `error`，回收時人工檢查該目錄。
-- 桌面截圖：`windows_screenshot` 只把影像回傳給模型，不存檔，不作為留存證據。桌面畫面的留存方式尚未定案，需要留存時由 Claude 端在沙盒外擷取。Claude 端承接時的留存做法見 `desktop-smoke` skill「Claude 端桌面截圖留存」。
+- 輸出落點：入口對 Codex 行程設定 `PLAYWRIGHT_MCP_OUTPUT_DIR` 為該次輸出目錄，自動命名的截圖與頁面快照存入其中。`## 任務` 與 prompt 要求網頁截圖不指定檔名，指定檔名的截圖會寫到工作目錄根，`<execution_root>\.playwright-mcp` 不納入來源雜湊，入口在啟動前後各記一次該目錄的檔案狀態，`mcp_stray_output.exists` 為 `true` 且 `files` 列出檔名時，表示這些檔案是本次新增或變動的殘留；先前就存在且沒變動的檔案不算。列舉失敗（例如子目錄沒有存取權限）時派遣照常完成，`mcp_stray_output.state` 為 `indeterminate`、`exists` 為 `null` 並附 `error`，回收時人工檢查該目錄。
+- 桌面截圖：入口在 prompt 要求以 `savePath` 存成輸出目錄下的 `desktop-<序號>.png`，擷取方式與採用條件見 `dispatch-common` skill `references/run.md`「測試取證（test）」。檔案由 MCP 伺服器在命令沙盒外寫入，路徑只由 prompt 約束，回收時依同節「回收」以事件串流核對。
 - 網路邊界：命令沙盒內連不到本機服務，API 呼叫與資料回查由 Claude 端執行，不派 `test`。
 
 ## 結果

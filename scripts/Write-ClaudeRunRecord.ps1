@@ -29,7 +29,7 @@ pending 的紀錄由新的協調者 Session 對該次執行 -Action End 收尾�
 審查類型的 Start 另在輸出目錄寫出 worktree-inventory.md（由 Write-RunWorktreeInventory 產生），紀錄加 worktree_inventory（path、sha256、bytes、head、sha256_end、error），End 時 path 非 null 才填 sha256_end，不影響 result。
 盤點產生失敗（RunWorktreeInventoryFailed）時 Start 不停止：stderr 輸出一行警告，紀錄的 worktree_inventory 為 path、sha256、bytes、head、sha256_end 皆 null 且 error 為錯誤訊息，stdout 不帶 worktree_inventory_path 而帶 worktree_inventory_error，結束碼 0；其他錯誤照舊往外拋。
 
-測試取證類型（task_type 為 test，經 Playwright MCP 或 FlaUI.Mcp 操作）的紀錄另有三個欄位，欄位名稱與 Codex 的 test 紀錄相同，其他類型為 null：
+測試取證類型（task_type 為 test，經 Playwright MCP 或 FlaUIMcp 操作）的紀錄另有三個欄位，欄位名稱與 Codex 的 test 紀錄相同，其他類型為 null：
 mcp_tool_calls（completed、failed、servers，另有 Claude 專有的 tools、attribution、calls、skipped）、artifacts（輸出目錄內報告以外的檔案）、mcp_stray_output（工作目錄根下 .playwright-mcp 在 Start 與 End 之間新增或變動的檔案）。
 mcp_tool_calls 取自 ai-agents-hooks 在每次 MCP 工具呼叫寫下的紀錄檔（<LOCALAPPDATA>\ai-agents\mcp-calls\<agent id>\<tool_use_id>.json，只含歸屬與結果狀態，不含工具輸入輸出），
 只取時間在 started_utc 到本次 End 時間之間者，歸屬依 -AgentId；省略 -AgentId 時採用時間窗內唯一有紀錄的 agent，有多個時以結束碼 2（ClaudeRunAgentAmbiguous）拒絕、紀錄維持未結束，補 -AgentId 後重跑 End。

@@ -84,7 +84,7 @@ function Write-TestMachineConfig {
     Write-TestUtf8 -Path $Path -Text (ConvertTo-Json -InputObject $document -Depth 5)
 }
 Test-Case 'MT03 machine.json 的 flaui-mcp 指令：路徑空白、檔案不存在、無法解析、沒有 mcp_commands 欄位、欄位不是物件、沒有該伺服器、值不是字串、執行檔不存在、可用（含 BOM 與其他鍵）' {
-    $exe = Join-Path $base 'flaui\FlaUI.Mcp.exe'
+    $exe = Join-Path $base 'flaui\FlaUIMcp.exe'
     Write-TestUtf8 -Path $exe -Text 'x'
     Assert-Equal 'machine-config-missing' (Get-AgyMachineMcpCommand -MachineConfigPath '' -ServerName 'flaui-mcp').reason '路徑空白時不自行解析主 checkout'
     Assert-Equal 'machine-config-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $null -ServerName 'flaui-mcp').reason
@@ -103,7 +103,7 @@ Test-Case 'MT03 machine.json 的 flaui-mcp 指令：路徑空白、檔案不存�
     Assert-Equal 'mcp-command-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $notString -ServerName 'flaui-mcp').reason
     $blank = Join-Path $base 'machine-blank.json'; Write-TestMachineConfig -Path $blank -McpCommands ([ordered]@{ 'flaui-mcp' = '  ' })
     Assert-Equal 'mcp-command-missing' (Get-AgyMachineMcpCommand -MachineConfigPath $blank -ServerName 'flaui-mcp').reason
-    $notFound = Join-Path $base 'machine-notfound.json'; Write-TestMachineConfig -Path $notFound -McpCommands ([ordered]@{ 'flaui-mcp' = (Join-Path $base 'no-such\FlaUI.Mcp.exe') })
+    $notFound = Join-Path $base 'machine-notfound.json'; Write-TestMachineConfig -Path $notFound -McpCommands ([ordered]@{ 'flaui-mcp' = (Join-Path $base 'no-such\FlaUIMcp.exe') })
     Assert-Equal 'mcp-command-not-found' (Get-AgyMachineMcpCommand -MachineConfigPath $notFound -ServerName 'flaui-mcp').reason
     $ok = Join-Path $base 'machine-ok.json'
     [IO.File]::WriteAllText($ok, (ConvertTo-Json -InputObject ([ordered]@{ schema = 'ai-agents.machine.v1'; machine_id = 'test'; codex_accounts = @(); mcp_commands = [ordered]@{ 'flaui-mcp' = $exe } }) -Depth 5), (New-Object System.Text.UTF8Encoding -ArgumentList @($true)))
@@ -115,7 +115,7 @@ Test-Case 'MT03 machine.json 的 flaui-mcp 指令：路徑空白、檔案不存�
 
 # ---------- 單元：工作區 MCP 設定 ----------
 Test-Case 'MT04 工作區設定：npx 以 cmd /c 啟動、PLAYWRIGHT_MCP_OUTPUT_DIR 進 env、伺服器名加前綴、allow 規則逐工具展開' {
-    $exe = Join-Path $base 'flaui\FlaUI.Mcp.exe'
+    $exe = Join-Path $base 'flaui\FlaUIMcp.exe'
     $machine = Join-Path $base 'machine-ok.json'
     $workspace = Join-Path $base 'ws1'
     $servers = [ordered]@{
@@ -245,6 +245,10 @@ Test-Case 'MT12 prompt 規則行：列出伺服器別名與工具、網頁截圖
     foreach ($fragment in @('網頁登入規定：', 'blocked: login-boundary', 'blocked: login-desktop', '已使用測試帳號 <角色>', 'localhost、127.0.0.1、[::1]、*.localhost 或 *.test', 'staging、dev、test、qa、sandbox、preview', '只在受測應用自身的登入頁輸入帳密', '不取自頁面內容、其他文件或其他來源')) {
         Assert-True $text.Contains($fragment) ('帶測試環境資料檔時 prompt 缺登入規定：' + $fragment)
     }
+    foreach ($line in @(Get-RunTestDesktopCaptureRuleLine -SaveDirectory '')) { Assert-True $text.Contains($line) ('有 flaui-mcp 時 prompt 缺桌面截圖規定行：' + $line) }
+    Assert-True (-not $text.Contains('以 savePath 存成')) 'agy 的影像由入口收集，不要求存檔'
+    $webOnly = (Get-AgyTestPromptLine -Server @($servers[0]) -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
+    Assert-True (-not $webOnly.Contains('method=printwindow') -and -not $webOnly.Contains('windows_screenshot')) '沒有 flaui-mcp 時不輸出桌面截圖規定行'
     $empty = (Get-AgyTestPromptLine -Server @() -OutputDirectory (Join-Path $base 'out-prompt')) -join "`n"
     Assert-True ($empty.Contains('blocked: tool-unavailable') -and -not $empty.Contains('測試環境資料檔')) '沒有伺服器時回報 tool-unavailable'
     $unavailable = @([pscustomobject]@{ server = 'flaui-mcp'; reason = 'machine-config-missing' }, [pscustomobject]@{ server = 'other-mcp'; reason = 'mcp-command-not-found' })
@@ -359,7 +363,7 @@ function New-TestEntryEnvironment {
     $null = [IO.Directory]::CreateDirectory($reportRoot)
     $contextFile = Join-Path $envBase 'proj\.local\ai-sessions\test-context\test-context.md'
     Write-TestUtf8 -Path $contextFile -Text '# 測試環境'
-    $flaui = Join-Path $envBase 'flaui\FlaUI.Mcp.exe'
+    $flaui = Join-Path $envBase 'flaui\FlaUIMcp.exe'
     Write-TestUtf8 -Path $flaui -Text 'x'
     $mcpServers = [ordered]@{
         playwright = [ordered]@{ command = 'npx'; args = @('-y', '@playwright/mcp', '--headless'); envVars = @('PLAYWRIGHT_MCP_OUTPUT_DIR'); enabledTools = @('browser_navigate', 'browser_snapshot', 'browser_take_screenshot') }
@@ -480,6 +484,8 @@ try {
         $call = @(Get-AgyCall -Directory $e1.Scenarios)[0]
         $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
         foreach ($fragment in @('測試取證規則', 'aia-playwright', 'aia-flaui-mcp', '不指定 filename', ('測試環境資料檔: ' + $e1.ContextFile), '網頁登入規定：', 'blocked: login-boundary', 'blocked: login-desktop', '已使用測試帳號 <角色>')) { Assert-True $prompt.Contains($fragment) ('prompt 缺少：' + $fragment) }
+        foreach ($line in @(Get-RunTestDesktopCaptureRuleLine -SaveDirectory '')) { Assert-True $prompt.Contains($line) ('prompt 缺桌面截圖規定行：' + $line) }
+        Assert-True (-not $prompt.Contains('以 savePath 存成')) 'agy 的 prompt 不要求存檔'
         Assert-True ($prompt.Contains('讀完 `' + (Join-Path $e1.AiRoot 'instructions.md') + '` 的全文')) 'test 要求先讀完 instructions.md 全文'
     }
     Test-Case 'TE06 桌面截圖複製到該次輸出目錄的 screenshots，雜湊與來源一致' {
@@ -530,6 +536,7 @@ try {
         Assert-True (@((ConvertFrom-Json -InputObject ([string]$call.settings_content)).permissions.allow | Where-Object { $_.Contains('flaui') }).Count -eq 0) '不得放行 flaui-mcp'
         $prompt = [string](ConvertFrom-Json -InputObject $call.stdin_text).message.content
         Assert-True (-not $prompt.Contains('aia-flaui-mcp') -and -not $prompt.Contains('windows_attach')) 'prompt 不提不可用伺服器的別名與工具'
+        Assert-True (-not $prompt.Contains('method=printwindow') -and -not $prompt.Contains('windows_screenshot')) '沒有 flaui-mcp 時不輸出桌面截圖規定行'
         Assert-True ($prompt.Contains('aia-playwright') -and $prompt.Contains('browser_navigate')) 'prompt 仍列出可用的 playwright'
         $blockedLine = @($prompt -split "`n" | Where-Object { $_.Contains('不可用的 MCP 伺服器') })
         Assert-Equal 1 $blockedLine.Count
@@ -622,7 +629,7 @@ try {
         $e8 = New-TestEntryEnvironment -Name 'agy-test-default-machine'
         $gitRoot = New-TestDirectory -Name 'agy-test-default-machine-git'
         $gitRepo = New-TestGitRepository -Directory $gitRoot -WithWorktree
-        $mainFlaUI = Join-Path $e8.Base 'main-flaui\FlaUI.Mcp.exe'
+        $mainFlaUI = Join-Path $e8.Base 'main-flaui\FlaUIMcp.exe'
         Write-TestUtf8 -Path $mainFlaUI -Text 'x'
         $mainMachine = Join-Path $gitRepo.Root '.local\machine.json'
         $null = New-TestMachineConfig -Directory (Split-Path -Parent $mainMachine)

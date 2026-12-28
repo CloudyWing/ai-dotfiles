@@ -20,7 +20,7 @@ Claude 可以把審查、事實校閱、測試取證等工作交給 Codex 或 An
 
 - 腳本建立 `~/.codex-<名稱>` 目錄、最小的 `config.toml` 與檔位設定檔的連結，並登記到 `~/.ai-agents/.local/machine.json`。重跑只補缺少的部分，加上 `-WhatIf` 可預覽。
 - 建立連結的權限不足時，改以具備建立 Symbolic Link 權限的 pwsh（例如系統管理員身分）重新執行。
-- 有使用 FlaUI.Mcp 時，建立帳號後再執行一次 `Register-McpServer.ps1 -FlaUI`，新帳號才會取得它的設定。
+- 有使用 FlaUIMcp 時，建立帳號後再執行一次 `Register-McpServer.ps1 -FlaUI`，新帳號才會取得它的設定。
 - 腳本不執行登入，最後會印出已帶 `CODEX_HOME` 的登入命令，由你自行執行。
 - `-ProjectPath <專案路徑>` 可預先把專案加入該帳號的信任清單。
 - 帳號閒置過久時登入會失效。派工回報 401 時，結果會附上該帳號的重新登入命令。

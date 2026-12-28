@@ -47,7 +47,7 @@ async function postEditWrite($: Engine, input: unknown): Promise<string | undefi
   return findings.length === 0 ? undefined : findings.join('\n')
 }
 
-// 受控 MCP 伺服器（Playwright、FlaUI.Mcp）的工具呼叫，每次寫一個紀錄檔到 %LOCALAPPDATA%\ai-agents\mcp-calls\<agent_id>\。
+// 受控 MCP 伺服器（Playwright、FlaUIMcp）的工具呼叫，每次寫一個紀錄檔到 %LOCALAPPDATA%\ai-agents\mcp-calls\<agent_id>\。
 // 事件沒有 agent_id（主執行緒）、LOCALAPPDATA 未設定、事件不屬於受控伺服器或寫入失敗時不寫入，也不影響工具結果。
 async function recordMcpCall($: Engine, input: unknown, kind: McpCallKind): Promise<void> {
   let root: string | undefined

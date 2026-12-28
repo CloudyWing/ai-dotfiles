@@ -278,9 +278,9 @@ try {
     # ---- flaui ----
     Test-Case 'F01 FlaUI 預設路徑存在：不讀取 stdin，直接呼叫 -FlaUI（不帶路徑），再 -Check -FlaUI' {
         $environment = New-PromptEnvironment
-        $default = Join-Path $environment.LocalAppData 'Programs\FlaUI-MCP'
+        $default = Join-Path $environment.LocalAppData 'Programs\FlaUIMcp'
         $null = New-Item -ItemType Directory -Path $default -Force
-        [IO.File]::WriteAllText((Join-Path $default 'FlaUI.Mcp.exe'), 'x')
+        [IO.File]::WriteAllText((Join-Path $default 'FlaUIMcp.exe'), 'x')
         $run = Invoke-PromptChild -Environment $environment -ArgumentText 'flaui'
         $log = Get-LogLine -Path $environment.RegisterLog
         Assert-True ($run.ExitCode -eq 0 -and $log.Count -eq 2 -and $log[0] -ceq '-FlaUI' -and $log[1] -ceq '-Check -FlaUI') ($run.StdOut + ($log -join ' | '))
@@ -292,7 +292,7 @@ try {
         $skipped = Invoke-PromptChild -Environment $skipEnvironment -ArgumentText 'flaui' -Stdin "`n"
         Assert-True ($skipped.ExitCode -eq 0 -and -not (Test-Path -LiteralPath $skipEnvironment.RegisterLog)) ('略過：' + $skipped.StdOut)
         $pathEnvironment = New-PromptEnvironment
-        $exePath = Join-Path $pathEnvironment.Root 'tools dir\FlaUI.Mcp.exe'
+        $exePath = Join-Path $pathEnvironment.Root 'tools dir\FlaUIMcp.exe'
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $exePath) -Force
         [IO.File]::WriteAllText($exePath, 'x')
         $withPath = Invoke-PromptChild -Environment $pathEnvironment -ArgumentText 'flaui' -Stdin ($exePath + "`n")

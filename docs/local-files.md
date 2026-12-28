@@ -29,7 +29,7 @@
 
 | 檔案 | 用途 | 誰寫入 |
 | --- | --- | --- |
-| `machine.json` | Codex 派工帳號清單與 FlaUI.Mcp 的執行檔路徑 | `New-CodexDispatchAccount.ps1`、`Register-McpServer.ps1 -FlaUI` |
+| `machine.json` | Codex 派工帳號清單與 FlaUIMcp 的執行檔路徑 | `New-CodexDispatchAccount.ps1`、`Register-McpServer.ps1 -FlaUI` |
 | `machine.json.bak-*` | `machine.json` 被改寫前的備份 | 同上 |
 | `codex-account-health.json` | Codex 派工帳號因額度用完或不支援 model 而被暫時略過的記錄，到期後自動失效 | Codex 派工入口；以 `Clear-CodexAccountHealth.ps1` 清除 |
 | `codex-account.lock` | 多個派工同時讀寫帳號狀態時使用的鎖定檔 | Codex 派工入口 |

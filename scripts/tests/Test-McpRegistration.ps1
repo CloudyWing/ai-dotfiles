@@ -3,7 +3,7 @@
 param()
 
 # scripts/Register-McpServer.ps1 與 scripts/lib/mcp-registration.ps1 的測試：
-# Claude 端的登記（只選取的項目、已存在不覆寫、重複執行不重複）、FlaUI.Mcp 寫入 Codex 桌面版設定檔（新增、只改 command、其餘位元組不變、保留編碼與換行、
+# Claude 端的登記（只選取的項目、已存在不覆寫、重複執行不重複）、FlaUIMcp 寫入 Codex 桌面版設定檔（新增、只改 command、其餘位元組不變、保留編碼與換行、
 # 執行檔或設定檔不存在不寫入、-WhatIf 不寫入、讀取後被改動不寫入、連結的處理、相對路徑轉成絕對路徑）、同步更新 machine.json 登記的派工帳號、唯讀檢查（含帳號與桌面版一致），以及腳本本身的選取、用法與結束碼。
 # 帳號與 machine.json 都是暫存目錄內的假檔案；執行腳本的輔助函式預設把 -MachineConfigPath 指向暫存目錄，測試不讀寫真實的帳號設定檔。
 # 所有檔案操作都在暫存目錄內進行；腳本以子行程執行時，USERPROFILE、LOCALAPPDATA 與 PATH 都指向暫存目錄與假的 claude，不碰真實的使用者設定與 Claude CLI。
@@ -136,7 +136,7 @@ function New-ExistingRegistrations {
 function New-UserMcpFile {
     # IncludeFixedStdio（預設開）：登記檔含固定形狀的 playwright 與 flaui-mcp；-Exclude 可依名稱移除。
     # FlaUICommand 是 flaui-mcp 登記的 command，需要與被測執行檔路徑一致時由案例指定；PlaywrightDir 是 playwright 登記的輸出目錄。
-    param([string[]]$Exclude = @(), [bool]$IncludeFixedStdio = $true, [string]$FlaUICommand = 'X:\placeholder\FlaUI.Mcp.exe', [string]$PlaywrightDir = $script:testPlaywrightDir)
+    param([string[]]$Exclude = @(), [bool]$IncludeFixedStdio = $true, [string]$FlaUICommand = 'X:\placeholder\FlaUIMcp.exe', [string]$PlaywrightDir = $script:testPlaywrightDir)
     $path = Join-Path (New-TestDirectory) 'claude.json'
     $existing = New-ExistingRegistrations -Template $script:template
     if ($IncludeFixedStdio) {
@@ -166,7 +166,7 @@ function New-CodexFixture {
     [IO.File]::WriteAllText((Join-Path $directory 'AGENTS.md'), 'rules', $utf8)
     $executableDirectory = Join-Path (Split-Path -Parent $directory) 'tools'
     New-Item -ItemType Directory -Path $executableDirectory -Force | Out-Null
-    $executablePath = Join-Path $executableDirectory 'FlaUI.Mcp.exe'
+    $executablePath = Join-Path $executableDirectory 'FlaUIMcp.exe'
     [IO.File]::WriteAllBytes($executablePath, [byte[]](77, 90))
     return [pscustomobject]@{ Directory = $directory; Config = $configPath; Executable = $executablePath; Backups = (Join-Path (Split-Path -Parent $directory) 'backups') }
 }
@@ -197,9 +197,9 @@ function Get-TestTemporaryFile {
 $crlf = "`r`n"
 $baseConfigLines =@('model = "gpt"', '', '[mcp_servers.playwright]', "command = 'npx'", '', '[projects.''x:\work'']', 'trust_level = "trusted"')
 $baseConfig = ($baseConfigLines -join $crlf) + $crlf
-$presentConfig = (@('model = "gpt"', '', '[mcp_servers.flaui-mcp]', "command = 'X:\old\FlaUI.Mcp.exe'", 'startup_timeout_sec = 60.0', '', '[projects.''x:\work'']', 'trust_level = "trusted"') -join $crlf) + $crlf
+$presentConfig = (@('model = "gpt"', '', '[mcp_servers.flaui-mcp]', "command = 'X:\old\FlaUIMcp.exe'", 'startup_timeout_sec = 60.0', '', '[projects.''x:\work'']', 'trust_level = "trusted"') -join $crlf) + $crlf
 # 派工帳號已有 flaui-mcp 表的設定檔：Setup 複製時加入的 enabled = false 與 startup_timeout_sec 不得被改動。
-$accountPresentConfig = (@('model = "gpt"', '', '[mcp_servers.flaui-mcp]', "command = 'X:\old\FlaUI.Mcp.exe'", 'startup_timeout_sec = 90.0', 'enabled = false', '', '[projects.''x:\work'']', 'trust_level = "trusted"') -join $crlf) + $crlf
+$accountPresentConfig = (@('model = "gpt"', '', '[mcp_servers.flaui-mcp]', "command = 'X:\old\FlaUIMcp.exe'", 'startup_timeout_sec = 90.0', 'enabled = false', '', '[projects.''x:\work'']', 'trust_level = "trusted"') -join $crlf) + $crlf
 
 # 派工帳號夾具：machine.json 與各帳號目錄都在暫存目錄。NoConfig 的帳號只有目錄、沒有 config.toml（登記檔的讀取要求帳號目錄存在）。
 function New-AccountFixture {
@@ -322,20 +322,20 @@ try {
     Test-Case 'FL02 項目已存在時只更新 command 那一行的值，其餘位元組逐位元組不變（含 BOM 與 CRLF）' {
         $fixture = New-CodexFixture -Text $presentConfig -Bom
         $result = Set-FlaUIMcpCommand -ConfigPath $fixture.Config -ExecutablePath $fixture.Executable -BackupRoot $fixture.Backups
-        $expected = $presentConfig.Replace("command = 'X:\old\FlaUI.Mcp.exe'", "command = '" + $fixture.Executable + "'")
+        $expected = $presentConfig.Replace("command = 'X:\old\FlaUIMcp.exe'", "command = '" + $fixture.Executable + "'")
         $expectedBytes = [byte[]](0xEF, 0xBB, 0xBF) + $utf8.GetBytes($expected)
         $result.Status -eq 'updated' -and (Get-TestBytesHex $fixture.Config) -ceq [Convert]::ToHexString($expectedBytes) -and (Get-FileText -Path $result.BackupPath -KeepBom) -ceq ([string][char]0xFEFF + $presentConfig)
     }
     Test-Case 'FL03 command 為雙引號字串時沿用雙引號並跳脫反斜線；LF 換行的檔案維持 LF、沒有 BOM 維持沒有 BOM' {
-        $lfConfig = (@('[mcp_servers.flaui-mcp]', 'command = "X:\\old\\FlaUI.Mcp.exe"', 'startup_timeout_sec = 60.0') -join "`n") + "`n"
+        $lfConfig = (@('[mcp_servers.flaui-mcp]', 'command = "X:\\old\\FlaUIMcp.exe"', 'startup_timeout_sec = 60.0') -join "`n") + "`n"
         $fixture = New-CodexFixture -Text $lfConfig
         $result = Set-FlaUIMcpCommand -ConfigPath $fixture.Config -ExecutablePath $fixture.Executable -BackupRoot $fixture.Backups
-        $expected = $lfConfig.Replace('command = "X:\\old\\FlaUI.Mcp.exe"', 'command = "' + $fixture.Executable.Replace('\', '\\') + '"')
+        $expected = $lfConfig.Replace('command = "X:\\old\\FlaUIMcp.exe"', 'command = "' + $fixture.Executable.Replace('\', '\\') + '"')
         $bytes = [IO.File]::ReadAllBytes($fixture.Config)
         $result.Status -eq 'updated' -and (Get-FileText -Path $fixture.Config) -ceq $expected -and -not ($bytes[0] -eq 0xEF) -and -not (Get-FileText -Path $fixture.Config).Contains("`r")
     }
     Test-Case 'FL04 command 已是指定路徑（不分大小寫）時回報 unchanged，不寫檔、不備份' {
-        $fixture = New-CodexFixture -Text ($presentConfig.Replace('X:\old\FlaUI.Mcp.exe', 'PLACEHOLDER'))
+        $fixture = New-CodexFixture -Text ($presentConfig.Replace('X:\old\FlaUIMcp.exe', 'PLACEHOLDER'))
         $text = (Get-FileText -Path $fixture.Config).Replace('PLACEHOLDER', $fixture.Executable.ToUpperInvariant())
         [IO.File]::WriteAllBytes($fixture.Config, $utf8.GetBytes($text))
         $hash = Get-TestBytesHex $fixture.Config
@@ -352,7 +352,7 @@ try {
     Test-Case 'FL06 執行檔不存在時不寫入、不備份，回報 executable-missing' {
         $fixture = New-CodexFixture -Text $baseConfig
         $hash = Get-TestBytesHex $fixture.Config
-        $result = Set-FlaUIMcpCommand -ConfigPath $fixture.Config -ExecutablePath (Join-Path $fixture.Directory 'none\FlaUI.Mcp.exe') -BackupRoot $fixture.Backups
+        $result = Set-FlaUIMcpCommand -ConfigPath $fixture.Config -ExecutablePath (Join-Path $fixture.Directory 'none\FlaUIMcp.exe') -BackupRoot $fixture.Backups
         $result.Status -eq 'executable-missing' -and (Get-TestBytesHex $fixture.Config) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups)
     }
     Test-Case 'FL07 設定檔不存在時不建立，回報 config-missing；.codex 目錄不被動到' {
@@ -392,7 +392,7 @@ try {
         $directory = New-TestDirectory
         $odd = Join-Path $directory "it's"
         New-Item -ItemType Directory -Path $odd -Force | Out-Null
-        $exe = Join-Path $odd 'FlaUI.Mcp.exe'
+        $exe = Join-Path $odd 'FlaUIMcp.exe'
         [IO.File]::WriteAllBytes($exe, [byte[]](77, 90))
         $noNewline = 'model = "gpt"'
         $fixture = New-CodexFixture -Text $noNewline
@@ -413,7 +413,7 @@ try {
     Test-Case 'FL12 執行檔路徑不是完整的絕對路徑（相對、只有檔名、磁碟機相對）時回報 invalid-path，不寫入、不備份，相對路徑不會被寫進設定檔' {
         $fixture = New-CodexFixture -Text $baseConfig
         $hash = Get-TestBytesHex $fixture.Config
-        $statuses = @('.\FlaUI.Mcp.exe', 'FlaUI.Mcp.exe', 'C:FlaUI.Mcp.exe', '..\tools\FlaUI.Mcp.exe') | ForEach-Object { (Set-FlaUIMcpCommand -ConfigPath $fixture.Config -ExecutablePath $_ -BackupRoot $fixture.Backups).Status }
+        $statuses = @('.\FlaUIMcp.exe', 'FlaUIMcp.exe', 'C:FlaUIMcp.exe', '..\tools\FlaUIMcp.exe') | ForEach-Object { (Set-FlaUIMcpCommand -ConfigPath $fixture.Config -ExecutablePath $_ -BackupRoot $fixture.Backups).Status }
         @($statuses | Where-Object { $_ -ne 'invalid-path' }).Count -eq 0 -and (Get-TestBytesHex $fixture.Config) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups)
     }
     Test-Case 'FL13 讀取之後設定檔被其他程式改動時不寫入：回報 changed，改動後的內容保留，備份是讀取時的內容，不留暫存檔' {
@@ -481,7 +481,7 @@ try {
         $spec = [pscustomobject]@{ McpServers = @([pscustomobject]@{ Name = 'flaui-mcp'; Command = $null }) }
         $null = @(Set-CodexMcpAccountConfig -AccountHome $referenceHome -Spec $spec -SourceConfigPath $codex.Config)
 
-        $expectedA = $accountPresentConfig.Replace("command = 'X:\old\FlaUI.Mcp.exe'", "command = '" + $codex.Executable + "'")
+        $expectedA = $accountPresentConfig.Replace("command = 'X:\old\FlaUIMcp.exe'", "command = '" + $codex.Executable + "'")
         $configA = Get-AccountConfigPath -Fixture $accounts -Name 'acct-a'
         $configB = Get-AccountConfigPath -Fixture $accounts -Name 'acct-b'
         $result = $captured.Result[0]
@@ -586,7 +586,7 @@ try {
         $captured = Invoke-Captured { Invoke-McpRegistration -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath (Join-Path (New-TestDirectory) 'none.json') -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -BackupRoot $accounts.Backups -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $accounts.Machine }
         $statuses = @($captured.Result[0].AccountResults | ForEach-Object { $_.Status }) -join ','
         $textA = Get-FileText -Path (Get-AccountConfigPath -Fixture $accounts -Name 'acct-a')
-        $captured.Result[0].Problems -eq 1 -and $statuses -ceq 'changed,updated' -and $textA.EndsWith("# other-writer`r`n") -and $textA.Contains('X:\old\FlaUI.Mcp.exe') -and
+        $captured.Result[0].Problems -eq 1 -and $statuses -ceq 'changed,updated' -and $textA.EndsWith("# other-writer`r`n") -and $textA.Contains('X:\old\FlaUIMcp.exe') -and
         (Get-FileText -Path (Get-AccountConfigPath -Fixture $accounts -Name 'acct-b')).Contains("command = '" + $codex.Executable + "'") -and (Get-FileText -Path $codex.Config).Contains("command = '" + $codex.Executable + "'")
     }
     Test-Case 'AC10 帳號已是桌面版的路徑時回報 unchanged，不備份、不寫入；重複執行不再追加或改動' {
@@ -792,7 +792,7 @@ try {
     # ---- 唯讀檢查（Invoke-McpRegistrationCheck） ----
     Test-Case 'CK01 四項全部登記（含 Claude 端的 playwright 與 flaui-mcp）且 WSL 可用：結束碼 0；檢查不寫入任何檔案（Claude 登記檔與桌面版設定檔雜湊不變）' {
         Reset-Stubs
-        $codex = New-CodexFixture -Text $presentConfig.Replace('X:\old\FlaUI.Mcp.exe', 'PLACEHOLDER')
+        $codex = New-CodexFixture -Text $presentConfig.Replace('X:\old\FlaUIMcp.exe', 'PLACEHOLDER')
         $userMcp = New-UserMcpFile -FlaUICommand $codex.Executable
         [IO.File]::WriteAllText($codex.Config, (Get-FileText -Path $codex.Config).Replace('PLACEHOLDER', $codex.Executable), $utf8)
         $hashes = (Get-TestBytesHex $userMcp) + (Get-TestBytesHex $codex.Config)
@@ -843,7 +843,7 @@ try {
         Reset-Stubs
         $userMcp = New-UserMcpFile
         $codex = New-CodexFixture -Text $presentConfig
-        $differs = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath (Join-Path $codex.Directory 'none\FlaUI.Mcp.exe') -InfraLabDistro '' -InfraLabWslRepo '' }
+        $differs = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $codex.Config -FlaUIPath (Join-Path $codex.Directory 'none\FlaUIMcp.exe') -InfraLabDistro '' -InfraLabWslRepo '' }
         $noConfig = New-CodexFixture
         $accounts = New-AccountFixture -Config @{ 'acct-a' = $accountPresentConfig }
         $missing = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $userMcp -CodexConfigPath $noConfig.Config -FlaUIPath $noConfig.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $accounts.Machine }
@@ -851,7 +851,7 @@ try {
         $differsText = $differs.Info -join "`n"
         $missingText = $missing.Info -join "`n"
         $noCodexText = $noCodex.Info -join "`n"
-        $differs.Result[0] -eq 1 -and $differsText -match '\[內容不符\] flaui-mcp' -and $differsText -match 'X:\\old\\FlaUI\.Mcp\.exe' -and $differsText -match '備註：FlaUI\.Mcp 執行檔不存在' -and
+        $differs.Result[0] -eq 1 -and $differsText -match '\[內容不符\] flaui-mcp' -and $differsText -match 'X:\\old\\FlaUIMcp\.exe' -and $differsText -match '備註：FlaUIMcp 執行檔不存在' -and
         $missing.Result[0] -eq 1 -and $missingText -match '桌面版設定檔 .* 不存在' -and -not (Test-Path -LiteralPath $noConfig.Config) -and
         $noCodexText -match '未檢查 Codex 端的 flaui-mcp' -and $noCodexText -notmatch '桌面版設定檔 .* 不存在；'
     }
@@ -868,14 +868,14 @@ try {
     # ---- 唯讀檢查：派工帳號的 command 與桌面版一致 ----
     function New-ConsistentCodex {
         # 桌面版設定檔的 flaui-mcp command 已是 Executable。
-        $codex = New-CodexFixture -Text $presentConfig.Replace('X:\old\FlaUI.Mcp.exe', 'PLACEHOLDER')
+        $codex = New-CodexFixture -Text $presentConfig.Replace('X:\old\FlaUIMcp.exe', 'PLACEHOLDER')
         [IO.File]::WriteAllText($codex.Config, (Get-FileText -Path $codex.Config).Replace('PLACEHOLDER', $codex.Executable), $utf8)
         return $codex
     }
     Test-Case 'CK07 帳號與桌面版的 command 一致時結束碼 0；不一致時為內容不符、指出帳號名稱並使結束碼為 1；檢查不寫入任何檔案' {
         Reset-Stubs
         $codex = New-ConsistentCodex
-        $matching = $accountPresentConfig.Replace('X:\old\FlaUI.Mcp.exe', $codex.Executable)
+        $matching = $accountPresentConfig.Replace('X:\old\FlaUIMcp.exe', $codex.Executable)
         $consistent = New-AccountFixture -Config @{ 'acct-a' = $matching; 'acct-b' = $matching }
         $inconsistent = New-AccountFixture -Config @{ 'acct-a' = $matching; 'acct-b' = $accountPresentConfig }
         # machine.json 的 mcp_commands.flaui-mcp 也已是指定路徑，這個案例只比對帳號與桌面版。
@@ -890,7 +890,7 @@ try {
         $bad = Invoke-Captured { Invoke-McpRegistrationCheck -Target @('flaui') -McpTemplatePath $mcpTemplatePath -UserMcpPath $claudeRegistered -CodexConfigPath $codex.Config -FlaUIPath $codex.Executable -InfraLabDistro '' -InfraLabWslRepo '' -MachineConfigPath $inconsistent.Machine }
         $badText = $bad.Info -join "`n"
         $okText = $ok.Info -join "`n"
-        $ok.Result[0] -eq 0 -and $okText -match '統計：共 5 項，符合 5、其他 0' -and $bad.Result[0] -eq 1 -and $badText -match '\[內容不符\] flaui-mcp（派工帳號 acct-b）' -and $badText -match 'X:\\old\\FlaUI\.Mcp\.exe' -and $badText -notmatch '\[內容不符\] flaui-mcp（派工帳號 acct-a）' -and
+        $ok.Result[0] -eq 0 -and $okText -match '統計：共 5 項，符合 5、其他 0' -and $bad.Result[0] -eq 1 -and $badText -match '\[內容不符\] flaui-mcp（派工帳號 acct-b）' -and $badText -match 'X:\\old\\FlaUIMcp\.exe' -and $badText -notmatch '\[內容不符\] flaui-mcp（派工帳號 acct-a）' -and
         ((Get-FileSnapshot -Directory $consistent.Root) + (Get-FileSnapshot -Directory $inconsistent.Root) + (Get-FileSnapshot -Directory (Split-Path -Parent $codex.Directory))) -ceq $snapshot
     }
     Test-Case 'CK08 帳號缺少 config.toml、沒有 flaui-mcp 表、表沒有 command 為缺少；寫法無法確定為無法判定；桌面版沒有可比對的 command 時各帳號為無法判定；結束碼皆為 1' {
@@ -969,7 +969,7 @@ try {
     }
     Test-Case 'MJ03 更新鍵時只換 flaui-mcp 的值，mcp_commands 內其他伺服器與鍵的順序保留；LF 且沒有 BOM 與沒有檔尾換行的檔案維持原樣' {
         $codex = New-CodexFixture -Text $baseConfig
-        $lf = ([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = 'X:\old\FlaUI.Mcp.exe'; other = 'X:\other.exe' }; machine_id = 'home' } | ConvertTo-Json -Depth 5).Replace("`r`n", "`n").TrimEnd()
+        $lf = ([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = 'X:\old\FlaUIMcp.exe'; other = 'X:\other.exe' }; machine_id = 'home' } | ConvertTo-Json -Depth 5).Replace("`r`n", "`n").TrimEnd()
         $fixture = New-MachineJsonFile -Text $lf
         $result = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath $codex.Executable -BackupRoot $fixture.Backups
         $text = Get-FileText -Path $fixture.Path
@@ -1015,7 +1015,7 @@ try {
         $fixture = New-MachineJsonFile -Text $machineCrlf
         $hash = Get-TestBytesHex $fixture.Path
         $missingExe = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath (Join-Path $codex.Directory 'no-such.exe') -BackupRoot $fixture.Backups
-        $relative = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath '.\FlaUI.Mcp.exe' -BackupRoot $fixture.Backups
+        $relative = Set-FlaUIMachineMcpCommand -MachineConfigPath $fixture.Path -ExecutablePath '.\FlaUIMcp.exe' -BackupRoot $fixture.Backups
         $missingExe.Status -ceq 'executable-missing' -and $relative.Status -ceq 'invalid-path' -and (Get-TestBytesHex $fixture.Path) -ceq $hash -and -not (Test-Path -LiteralPath $fixture.Backups)
     }
     Test-Case 'MJ07 Invoke-McpRegistration 一併寫入 machine.json：帳號登記仍可讀取、codex_accounts 不變、同一個備份目錄含 machine\machine.json、問題數 0；重跑為未變更；摘要含 machine.json' {
@@ -1052,7 +1052,7 @@ try {
         $noFile = & $check (Join-Path (New-TestDirectory) 'machine.json')
         $noKey = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1" }'
         $noKeyRun = & $check $noKey.Path
-        $different = New-MachineJsonFile -Text (([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = 'X:\old\FlaUI.Mcp.exe' } }) | ConvertTo-Json -Depth 5)
+        $different = New-MachineJsonFile -Text (([ordered]@{ schema = 'ai-agents.machine.v1'; mcp_commands = [ordered]@{ 'flaui-mcp' = 'X:\old\FlaUIMcp.exe' } }) | ConvertTo-Json -Depth 5)
         $differentRun = & $check $different.Path
         $notString = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1", "mcp_commands": { "flaui-mcp": 5 } }'
         $notStringRun = & $check $notString.Path
@@ -1088,9 +1088,9 @@ try {
             $json = Get-MachineJson -Path $fixture.Path
             Assert-True ($state.Kind -ceq 'invalid-value' -and $result.Status -ceq 'updated' -and $json.mcp_commands.'flaui-mcp' -ceq $codex.Executable) "flaui-mcp=$commandValue Kind=$($state.Kind) Status=$($result.Status)"
         }
-        $fixture = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1", "mcp_commands": { "flaui-mcp": "X:\\tools\\FlaUI.Mcp.exe" } }'
+        $fixture = New-MachineJsonFile -Text '{ "schema": "ai-agents.machine.v1", "mcp_commands": { "flaui-mcp": "X:\\tools\\FlaUIMcp.exe" } }'
         $present = Get-FlaUIMachineMcpState -MachineConfigPath $fixture.Path
-        $present.Kind -ceq 'present' -and $present.CommandValue -ceq 'X:\tools\FlaUI.Mcp.exe'
+        $present.Kind -ceq 'present' -and $present.CommandValue -ceq 'X:\tools\FlaUIMcp.exe'
     }
     Test-Case 'MJ11 System.Text.Json.Nodes 不可用（PowerShell 7.0、7.1）：合法的 machine.json 不被判為 unparseable；Set 回報 blocked 並說明需要 PowerShell 7.2 以上、不寫入不備份；-Check 該項為無法判定且結束碼 1；Invoke-McpRegistration 計為問題；可用時恢復正常' {
         Reset-Stubs
@@ -1375,7 +1375,7 @@ try {
         $names.Count -eq 12 -and $names -cnotcontains 'playwright' -and $names -cnotcontains 'flaui-mcp' -and (@($groupAttribute.ValidValues) -join ',') -ceq 'mcp-lab,infra-lab'
     }
 
-    # ---- FlaUI.Mcp（Claude Code 使用者層） ----
+    # ---- FlaUIMcp（Claude Code 使用者層） ----
     function Invoke-FlaUIClaudeRegistration {
         param($Codex, [string]$UserMcp, [string]$ExecutablePath, [switch]$WhatIfRun)
         if ([string]::IsNullOrEmpty($ExecutablePath)) { $ExecutablePath = $Codex.Executable }
@@ -1388,7 +1388,7 @@ try {
         $same = Invoke-FlaUIClaudeRegistration -Codex $codex -UserMcp (New-UserMcpFile -FlaUICommand $codex.Executable)
         $sameCalls = $script:CliCalls.Count
         $codex2 = New-CodexFixture -Text $baseConfig
-        $different = Invoke-FlaUIClaudeRegistration -Codex $codex2 -UserMcp (New-UserMcpFile -FlaUICommand 'X:\SECRET-OLD-PATH\FlaUI.Mcp.exe')
+        $different = Invoke-FlaUIClaudeRegistration -Codex $codex2 -UserMcp (New-UserMcpFile -FlaUICommand 'X:\SECRET-OLD-PATH\FlaUIMcp.exe')
         $sameCalls -eq 0 -and $same.Result[0].Problems -eq 0 -and @($same.Result[0].ClaudeFixedStdioResults | ForEach-Object { $_.Status }) -join ',' -ceq 'unchanged' -and
         $script:CliCalls.Count -eq 0 -and $different.Result[0].Problems -eq 0 -and (($different.Warnings -join "`n") -match 'flaui-mcp 的 command') -and -not (($different.Warnings -join "`n") -match 'SECRET-OLD-PATH')
     }
@@ -1396,7 +1396,7 @@ try {
         Reset-Stubs
         $codex = New-CodexFixture -Text $baseConfig
         $missing = Invoke-FlaUIClaudeRegistration -Codex $codex -UserMcp (New-UserMcpFile -Exclude @('flaui-mcp')) -ExecutablePath (Join-Path $codex.Directory 'none.exe')
-        $relative = Invoke-FlaUIClaudeRegistration -Codex $codex -UserMcp (New-UserMcpFile -Exclude @('flaui-mcp')) -ExecutablePath '.\FlaUI.Mcp.exe'
+        $relative = Invoke-FlaUIClaudeRegistration -Codex $codex -UserMcp (New-UserMcpFile -Exclude @('flaui-mcp')) -ExecutablePath '.\FlaUIMcp.exe'
         $script:CliCalls.Count -eq 0 -and $missing.Result[0].Problems -eq 1 -and $relative.Result[0].Problems -eq 1 -and (($missing.Info -join "`n") -match '略過 Claude Code 使用者層的 flaui-mcp 登記') -and (($relative.Info -join "`n") -match '略過 Claude Code 使用者層的 flaui-mcp 登記')
     }
     Test-Case 'FC03 沒有 Codex 桌面版設定檔也沒有登記派工帳號：略過 Codex 端且不計為問題，仍登記 flaui-mcp（一次 mcp add）' {
@@ -1434,7 +1434,7 @@ try {
         Reset-Stubs
         $directory = Join-Path (New-TestDirectory) 'a&b'
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
-        $executable = Join-Path $directory 'FlaUI.Mcp.exe'
+        $executable = Join-Path $directory 'FlaUIMcp.exe'
         [IO.File]::WriteAllBytes($executable, [byte[]](77, 90))
         $codex = New-CodexFixture -Text $baseConfig
         $invalid = Invoke-FlaUIClaudeRegistration -Codex $codex -UserMcp (New-UserMcpFile -Exclude @('flaui-mcp')) -ExecutablePath $executable
@@ -1464,11 +1464,11 @@ try {
         }
         $ok = & $check (New-UserMcpFile -FlaUICommand $codex.Executable)
         $missing = & $check (New-UserMcpFile -Exclude @('flaui-mcp'))
-        $mismatch = & $check (New-UserMcpFile -FlaUICommand 'X:\other\FlaUI.Mcp.exe')
+        $mismatch = & $check (New-UserMcpFile -FlaUICommand 'X:\other\FlaUIMcp.exe')
         $bad = Join-Path (New-TestDirectory) 'claude.json'
         [IO.File]::WriteAllText($bad, '{ not json', $utf8)
         $unreadable = & $check $bad
-        $ok.Result[0] -eq 0 -and (($ok.Info -join "`n") -match '\[符合\] flaui-mcp（Claude Code）') -and (($ok.Info -join "`n") -match 'FlaUI\.Mcp（Codex 桌面版、派工帳號、machine\.json 與 Claude Code）') -and
+        $ok.Result[0] -eq 0 -and (($ok.Info -join "`n") -match '\[符合\] flaui-mcp（Claude Code）') -and (($ok.Info -join "`n") -match 'FlaUIMcp（Codex 桌面版、派工帳號、machine\.json 與 Claude Code）') -and
         $missing.Result[0] -eq 1 -and (($missing.Info -join "`n") -match '\[缺少\] flaui-mcp（Claude Code）.*-FlaUI') -and
         $mismatch.Result[0] -eq 1 -and (($mismatch.Info -join "`n") -match '\[內容不符\] flaui-mcp（Claude Code）.*command') -and -not (($mismatch.Info -join "`n") -match 'X:\\other') -and
         $unreadable.Result[0] -eq 1 -and (($unreadable.Info -join "`n") -match '\[無法判定\] flaui-mcp（Claude Code）')
@@ -1513,11 +1513,11 @@ try {
         $calls = @(Get-Content -LiteralPath $environment.CallLog)
         $missingExe.ExitCode -eq 1 -and $unchangedAfterMissing -and $noCallAfterMissing -and $callsAfterOk -eq 1 -and $ok.ExitCode -eq 0 -and (Get-FileText -Path $codex.Config).Contains("command = '" + $codex.Executable + "'") -and $orphan.ExitCode -eq 1 -and $calls.Count -eq 1 -and $calls[0] -match ('^mcp add --transport stdio --scope user flaui-mcp -- ' + [regex]::Escape($codex.Executable) + '\s*$')
     }
-    Test-Case 'SC05 -FlaUI 的預設路徑為 %LOCALAPPDATA%\Programs\FlaUI-MCP\FlaUI.Mcp.exe：該檔存在時寫入暫存的使用者目錄 .codex\config.toml' {
+    Test-Case 'SC05 -FlaUI 的預設路徑為 %LOCALAPPDATA%\Programs\FlaUIMcp\FlaUIMcp.exe：該檔存在時寫入暫存的使用者目錄 .codex\config.toml' {
         $environment = New-ScriptEnvironment
-        $defaultDirectory = Join-Path $environment.LocalAppData 'Programs\FlaUI-MCP'
+        $defaultDirectory = Join-Path $environment.LocalAppData 'Programs\FlaUIMcp'
         New-Item -ItemType Directory -Path $defaultDirectory -Force | Out-Null
-        $defaultExe = Join-Path $defaultDirectory 'FlaUI.Mcp.exe'
+        $defaultExe = Join-Path $defaultDirectory 'FlaUIMcp.exe'
         [IO.File]::WriteAllBytes($defaultExe, [byte[]](77, 90))
         $codexDirectory = Join-Path $environment.UserProfile '.codex'
         New-Item -ItemType Directory -Path $codexDirectory -Force | Out-Null
@@ -1549,12 +1549,12 @@ try {
         $environment = New-ScriptEnvironment
         $codex = New-CodexFixture -Text $baseConfig
         $executableDirectory = Split-Path -Parent $codex.Executable
-        $run = Invoke-RegisterScript -Environment $environment -Arguments @('-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', '.\FlaUI.Mcp.exe', '-BackupRoot', $codex.Backups) -WorkingDirectory $executableDirectory
+        $run = Invoke-RegisterScript -Environment $environment -Arguments @('-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', '.\FlaUIMcp.exe', '-BackupRoot', $codex.Backups) -WorkingDirectory $executableDirectory
         $text = Get-FileText -Path $codex.Config
         $calls = @(Get-Content -LiteralPath $environment.CallLog)
         # 假 claude 不寫登記檔：以檔案模擬 Claude 端已登記為絕對路徑，-Check 以同一個相對路徑檢查時 Codex 與 Claude 兩端都一致。
         [IO.File]::WriteAllText((Join-Path $environment.UserProfile '.claude.json'), ([ordered]@{ mcpServers = [ordered]@{ 'flaui-mcp' = [ordered]@{ type = 'stdio'; command = $codex.Executable; args = @(); env = [ordered]@{} } } } | ConvertTo-Json -Depth 8), $utf8)
-        $check = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', '.\FlaUI.Mcp.exe') -WorkingDirectory $executableDirectory
+        $check = Invoke-RegisterScript -Environment $environment -Arguments @('-Check', '-FlaUI', '-CodexConfigPath', $codex.Config, '-FlaUIPath', '.\FlaUIMcp.exe') -WorkingDirectory $executableDirectory
         $run.ExitCode -eq 0 -and $text.Contains("command = '" + $codex.Executable + "'") -and -not $text.Contains("command = '.\") -and $calls.Count -eq 1 -and $calls[0].Contains('flaui-mcp -- ' + $codex.Executable) -and $check.ExitCode -eq 0
     }
     Test-Case 'SC15 -FlaUI 把路徑寫入 -MachineConfigPath 的 mcp_commands.flaui-mcp（檔案不存在時建立）：結束碼 0；-WhatIf 不建立檔案；-Check 在寫入前（缺少）結束碼 1、寫入後結束碼 0' {

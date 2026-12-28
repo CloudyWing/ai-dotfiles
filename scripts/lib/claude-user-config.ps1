@@ -365,7 +365,7 @@ function Test-ClaudeMcpLocalPath {
 }
 
 function Get-ClaudeFixedStdioMcpPlan {
-    # 固定形狀的 stdio 登記計畫（Playwright MCP 與 FlaUI.Mcp）：不經範本，內容由呼叫端提供的定義決定。
+    # 固定形狀的 stdio 登記計畫（Playwright MCP 與 FlaUIMcp）：不經範本，內容由呼叫端提供的定義決定。
     # Definition 欄位：Name、Command、Args（字串陣列）、Env（有序 hashtable 或 $null）、CommandMatch（cmd-leaf：命令的檔名為 cmd 或 cmd.exe；path：不分大小寫比對完整路徑）、
     #   PathValues（登記時須通過 Test-ClaudeMcpLocalPath 的路徑，含 Command 與 Env 內的路徑值）。
     # Existing 為 Get-ClaudeUserMcpServer 的 Servers。回傳單一計畫項目，欄位與 Get-ClaudeMcpPlan 相同（Name、Action、DifferingField、Arguments），可直接交給 Invoke-ClaudeMcpRegister。

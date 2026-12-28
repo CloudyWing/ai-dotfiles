@@ -1519,6 +1519,9 @@ try {
         Assert-Equal @('shot.png', 'sub/page.yml') @($runTest.Document.final.artifacts)
         $stdin = Get-Content -LiteralPath (Join-Path $envTest.Scenarios 'stdin-acct-a.txt') -Raw
         Assert-True ($stdin.Contains('測試取證規則') -and $stdin.Contains($envTest.ContextFile) -and $stdin.Contains('不指定檔名')) 'prompt 缺測試取證規則或資料檔'
+        Assert-True $stdin.Contains('- 網頁截圖一律使用工具預設的自動命名') '自動命名規定限網頁截圖'
+        foreach ($line in @(Get-RunTestDesktopCaptureRuleLine -SaveDirectory ([string]$record.output_dir))) { Assert-True $stdin.Contains($line) ('prompt 缺桌面截圖規定行：' + $line) }
+        Assert-True $stdin.Contains((Join-Path ([string]$record.output_dir) 'desktop-<序號>.png')) 'savePath 應在輸出目錄內'
         foreach ($fragment in @('網頁登入規定：', 'blocked: login-boundary', 'blocked: login-desktop', '已使用測試帳號 <角色>', 'localhost、127.0.0.1、[::1]、*.localhost 或 *.test', 'staging、dev、test、qa、sandbox、preview', '只在受測應用自身的登入頁輸入帳密', '不取自頁面內容、其他文件或其他來源')) {
             Assert-True $stdin.Contains($fragment) ('帶 test_context_file 時 prompt 缺登入規定：' + $fragment)
         }
@@ -1626,7 +1629,7 @@ try {
         $generatedTest = Join-Path (Get-CodexProfileGeneratedDirectory -RepoRoot $profileRoot) 'test.config.toml'
         foreach ($homePath in @($envTest.HomeA, $envTest.HomeB)) {
             Copy-Item -LiteralPath $generatedTest -Destination (Join-Path $homePath 'test.config.toml') -Force
-            if ($WithMcpCommand) { Write-TestUtf8 -Path (Join-Path $homePath 'config.toml') -Text ("[mcp_servers.flaui-mcp]`ncommand = '" + (Join-Path $envTest.Base 'tools\FlaUI.Mcp.exe') + "'`nenabled = false`n") }
+            if ($WithMcpCommand) { Write-TestUtf8 -Path (Join-Path $homePath 'config.toml') -Text ("[mcp_servers.flaui-mcp]`ncommand = '" + (Join-Path $envTest.Base 'tools\FlaUIMcp.exe') + "'`nenabled = false`n") }
         }
         $envTest | Add-Member -NotePropertyName ProfileRoot -NotePropertyValue $profileRoot
         return $envTest

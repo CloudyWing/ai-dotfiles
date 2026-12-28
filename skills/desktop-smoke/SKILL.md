@@ -37,7 +37,7 @@ AI 看不到桌面視窗，實際能做到的程度取決於環境提供的工�
 
 ### 層級 A：環境提供桌面 UI 操作工具
 
-當前環境若提供桌面 UI 操作工具（如基於 FlaUI 的 MCP server 所暴露的工具），優先使用，比照 `browser-smoke` 操作瀏覽器的方式。Claude 端的 FlaUI.Mcp 工具由 `scripts/Register-McpServer.ps1 -FlaUI` 登記到 Claude 使用者層後才會出現。
+當前環境若提供桌面 UI 操作工具（如基於 FlaUI 的 MCP server 所暴露的工具），優先使用，比照 `browser-smoke` 操作瀏覽器的方式。Claude 端的 FlaUIMcp 工具由 `scripts/Register-McpServer.ps1 -FlaUI` 登記到 Claude 使用者層後才會出現。
 
 - 讀取 UI Tree，定位本次修改相關的控制項。
 - 走完整段操作流程（如開啟視窗 → 輸入 → 觸發動作 → 確認結果），而非只點單一控制項。
@@ -75,7 +75,7 @@ WPF 或 WinForms 外殼以 BlazorWebView 承載 Blazor 時，畫面內容在 Web
 
 ## Claude 端桌面截圖留存
 
-FlaUI.Mcp 的 `windows_screenshot` 只把影像回傳給模型，不存檔，且擷取的是視窗所在的螢幕區域，視窗被其他視窗遮住時回傳的是上層視窗的內容，工具不報錯。判讀畫面與留存證據都以下列配方的輸出為準。Claude 端的取證者需要留存桌面畫面時，在 PowerShell 7 執行下列配方，以 `PrintWindow` 擷取指定標題的視窗並存成 PNG，視窗被其他視窗遮住時內容仍正確。
+FlaUIMcp 的 `windows_screenshot` 傳入視窗的 `handle` 與 `background=true` 時擷取視窗本身，回傳文字含 `method=printwindow`；沒有傳入 `background=true` 時擷取的是螢幕區域，視窗被其他視窗遮住時回傳上層視窗的內容，工具不報錯。判讀畫面只採用 `method=printwindow` 的影像，留存證據以下列配方的輸出為準。Claude 端的取證者需要留存桌面畫面時，在 PowerShell 7 執行下列配方，以 `PrintWindow` 擷取指定標題的視窗並存成 PNG，視窗被其他視窗遮住時內容仍正確。
 
 - 輸入：視窗標題（取自 `windows_snapshot` 或 `Get-Process` 的 `MainWindowTitle`；封裝應用如小算盤的標題在 `ApplicationFrameHost` 行程上）與輸出 PNG 的絕對路徑。
 - 輸出：PNG 檔，以及 stdout 的路徑、寬高與 SHA-256，報告「截圖」表照抄這三項並附命令原文與 exit code。
@@ -116,7 +116,7 @@ Write-Output ('sha256=' + (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA2
 
 `PrintWindow` 的旗標 `2`（`PW_RENDERFULLCONTENT`）已對 Windows 11 的小算盤（封裝應用）實測，擷取出完整視窗內容。`PrintWindow` 回傳失敗時配方以結束碼 1 結束，不改用其他擷取方式，取證者依 `executor-selection` skill「Claude 測試取證者派生契約」回報 `blocked: screenshot-unavailable`。
 
-封裝應用（如 Windows 11 的小算盤）的最上層視窗屬於 `ApplicationFrameHost` 行程。`windows_attach` 以應用本身的行程（如 `CalculatorApp`）附加會回傳 no UIA-visible windows，改以 `processName` 為 `ApplicationFrameHost` 附加，再以回傳清單中標題相符的視窗 handle 操作。
+封裝應用（如 Windows 11 的小算盤）的最上層視窗屬於 `ApplicationFrameHost` 行程。`windows_attach` 仍以應用本身的行程（如 `CalculatorApp`）附加，工具會找出 `ApplicationFrameHost` 中承載它的視窗。
 
 ## 派遣分界
 
@@ -129,7 +129,7 @@ Write-Output ('sha256=' + (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA2
 | 以 FlaUI MCP 附加受測視窗、操作控制項、讀取文字與可見狀態 | 依登錄表選出的 `type=test` 執行者（標註 `-Type test -Tags desktop-control`，順序見 `candidates`），以選派結果的 `executor.entry` 發動：`scripts/Invoke-AgyRun.ps1` 見 `agy-dispatch` skill `references/run.md`，`scripts/Invoke-CodexRun.ps1` 見 `codex-dispatch` skill `references/run.md`「測試取證（test）的 Codex 入口」。派遣檔與回收依 `dispatch-common` skill `references/run.md`「測試取證（test）」；沒有可用的外部測試取證執行者時入口的 `fallback.selection` 選出 Claude 執行者，依 `executor-selection` skill「Claude 測試取證者派生契約」的「瀏覽器與桌面操作」承接，截圖依「Claude 端桌面截圖留存」 | 命令沙盒唯讀，MCP 伺服器在沙盒外操作視窗；`windows_attach` 以行程識別碼附加，不列舉其他視窗 |
 | 判定畫面與視窗狀態是否符合預期、產出手動檢查清單、決定是否進入修正迴圈 | Claude 端 | 需要讀圖比對與需求脈絡 |
 | 需要系統管理員權限的命令（例如 `powercfg /requests`） | 使用者在已提升權限的主控台執行 | 派遣不得提權 |
-| 桌面畫面留存（存成檔案的截圖）、螢幕錄影 | 截圖由承接的取證者留存，要留存的狀態在派遣檔 `## 任務` 逐一列出。取證者無法存檔，或截圖中受測視窗被其他視窗遮住時，由 Claude 端在沙盒外擷取，或由使用者手動留存 | `windows_screenshot` 只把影像回傳給模型。以 `scripts/Invoke-AgyRun.ps1` 發動時，入口自動把這些影像存到輸出目錄的 `screenshots`；以 `scripts/Invoke-CodexRun.ps1` 發動時不存檔。Claude 端的截圖依「Claude 端桌面截圖留存」留存；螢幕錄影的留存方式，以及截圖座標的換算，尚未定案 |
+| 桌面畫面留存（存成檔案的截圖）、螢幕錄影 | 截圖由承接的取證者留存，要留存的狀態在派遣檔 `## 任務` 逐一列出。取證者無法存檔，或回報 `blocked: screenshot-unavailable` 時，由 Claude 端在沙盒外擷取，或由使用者手動留存 | 以 `scripts/Invoke-AgyRun.ps1` 發動時，入口自動把 `windows_screenshot` 的影像存到輸出目錄的 `screenshots`；以 `scripts/Invoke-CodexRun.ps1` 發動時，取證者以 `savePath` 存到輸出目錄。Claude 端的截圖依「Claude 端桌面截圖留存」留存；螢幕錄影的留存方式，以及截圖座標的換算，尚未定案 |
 
 派遣檔 `## 任務` 寫明受測程式的視窗標題與行程識別碼。由外部執行者承接且需要測試資料時，把測試環境資料檔填入派遣檔 `test_context_file`，它只提供測試資料資訊，不用於登入；由 Claude 執行者承接時省略該鍵，測試資料與不可操作的範圍寫在 `## 任務`。受測程式需要登入時，依 `executor-selection` skill「登入測試邊界」的桌面程式規定，由使用者先在視窗內以測試帳號登入，再派出取證者。要在報告記錄顯示器縮放比時由 Claude 端提供，外部執行者的命令環境不保證看得到受測程式的行程（Codex 的命令沙盒看不到；agy 未實測）。
 

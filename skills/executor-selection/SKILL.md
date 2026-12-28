@@ -212,7 +212,7 @@ pwsh -NoProfile -File scripts/Select-DispatchExecutor.ps1 -Type <type> `
 
 ### 瀏覽器與桌面操作
 
-標註含 `browse` 或 `desktop-control` 的 `test` 選出 Claude 執行者時，取證者以 Claude 使用者層登記的 Playwright MCP（網頁）與 FlaUI.Mcp（桌面）操作，執行紀錄與回收核對比照 `dispatch-common` skill `references/run.md`「測試取證（test）」。同時含 `build-test` 者，建置與測試命令依上一節，MCP 操作依本節。登記由使用者以 `scripts/Register-McpServer.ps1 -Playwright -FlaUI` 完成（Playwright 的登記含 `--isolated --caps=storage`，較早的登記以 `-Replace` 更新），紀錄依賴 `ai-agents-hooks` plugin 的 MCP 呼叫紀錄 hook。
+標註含 `browse` 或 `desktop-control` 的 `test` 選出 Claude 執行者時，取證者以 Claude 使用者層登記的 Playwright MCP（網頁）與 FlaUIMcp（桌面）操作，執行紀錄與回收核對比照 `dispatch-common` skill `references/run.md`「測試取證（test）」。同時含 `build-test` 者，建置與測試命令依上一節，MCP 操作依本節。登記由使用者以 `scripts/Register-McpServer.ps1 -Playwright -FlaUI` 完成（Playwright 的登記含 `--isolated --caps=storage`，較早的登記以 `-Replace` 更新），紀錄依賴 `ai-agents-hooks` plugin 的 MCP 呼叫紀錄 hook。
 
 發動流程：
 
@@ -227,12 +227,12 @@ prompt 必含：
 
 - `LineContext`、派遣檔絕對路徑（要求先完整讀取）、`output_dir`、`report_path`。
 - 受測對象（網址，或視窗行程名稱與標題）、逐條操作步驟與每步預期、驗收條件編號。
-- 工具範圍：只用登錄表中承接 `test` 且 `tags` 含 `browse` 或 `desktop-control` 的外部執行者節點的 `enabledTools`（`profileSettings.mcpServers.*` 或頂層 `mcpServers.*`）列出的工具。Playwright 為 `browser_navigate`、`browser_navigate_back`、`browser_snapshot`、`browser_click`、`browser_hover`、`browser_type`、`browser_fill_form`、`browser_press_key`、`browser_select_option`、`browser_wait_for`、`browser_take_screenshot`、`browser_console_messages`、`browser_network_requests`、`browser_tabs`、`browser_resize`、`browser_close`；FlaUI.Mcp 為 `windows_attach`、`windows_inspect`、`windows_snapshot`、`windows_click`、`windows_get_text`、`windows_screenshot`。這些節點的 `enabledTools` 改動時同步本清單，各節點的清單維持相同。需要登入且選出 Claude 執行者時，Playwright 的工具範圍另含 `browser_set_storage_state`；它只限登入狀態路徑的 Claude 取證者，不加入外部執行者節點的 `enabledTools`。
+- 工具範圍：只用登錄表中承接 `test` 且 `tags` 含 `browse` 或 `desktop-control` 的外部執行者節點的 `enabledTools`（`profileSettings.mcpServers.*` 或頂層 `mcpServers.*`）列出的工具。Playwright 為 `browser_navigate`、`browser_navigate_back`、`browser_snapshot`、`browser_click`、`browser_hover`、`browser_type`、`browser_fill_form`、`browser_press_key`、`browser_select_option`、`browser_wait_for`、`browser_take_screenshot`、`browser_console_messages`、`browser_network_requests`、`browser_tabs`、`browser_resize`、`browser_close`；FlaUIMcp 為 `windows_attach`、`windows_inspect`、`windows_snapshot`、`windows_click`、`windows_get_text`、`windows_screenshot`。這些節點的 `enabledTools` 改動時同步本清單，各節點的清單維持相同。需要登入且選出 Claude 執行者時，Playwright 的工具範圍另含 `browser_set_storage_state`；它只限登入狀態路徑的 Claude 取證者，不加入外部執行者節點的 `enabledTools`。
 - 第一個動作是確認工具存在：載入並列出 `mcp__playwright__` 或 `mcp__flaui-mcp__` 開頭的工具。工具不存在或伺服器未連線時，報告寫 `blocked: tool-unavailable`、原文錯誤與補救命令 `Register-McpServer.ps1 -Playwright` 或 `-FlaUI`，不繼續。工具呼叫被拒絕（權限設定、auto mode 檢查、使用者拒絕的權限提示或 hook）時，報告寫 `blocked: tool-denied` 與拒絕訊息原文，不繼續，不改用其他工具。
 - 截圖規定：
   - 網頁：`browser_take_screenshot` 不指定檔名，因為指定檔名會寫到受測專案的工作目錄。取證者以 `Move-Item` 把工具回傳路徑指名的檔案搬到 `output_dir`，命名 `<slug>-web-<序號>.png`，只搬本次回傳指名的檔案。
-  - 桌面：`windows_screenshot` 只回傳影像給模型，不存檔，留存依 `desktop-smoke` skill「Claude 端桌面截圖留存」存到 `output_dir`，命名 `<slug>-desktop-<序號>.png`。
-  - 取不到截圖（工具回傳錯誤、回傳路徑沒有檔案、配方結束碼非 0 或檔案為 0 位元組）時，報告「異常」節寫 `blocked: screenshot-unavailable` 與工具回傳或配方輸出的原文錯誤，對應的驗收條件判為未通過，不以其他方式擷取補足。
+  - 桌面：`windows_screenshot` 傳入視窗的 `handle` 與 `background=true`，只採用回傳文字含 `method=printwindow` 的影像，不傳 `savePath`。留存依 `desktop-smoke` skill「Claude 端桌面截圖留存」存到 `output_dir`，命名 `<slug>-desktop-<序號>.png`。
+  - 取不到截圖（工具回傳錯誤、桌面截圖的回傳文字沒有 `method=printwindow`、回傳路徑沒有檔案、配方結束碼非 0 或檔案為 0 位元組）時，報告「異常」節寫 `blocked: screenshot-unavailable` 與工具回傳或配方輸出的原文錯誤，對應的驗收條件判為未通過，不以其他方式擷取補足。
 - 登入狀態路徑（受測頁面需要登入時寫入）。本路徑只適用選派入口（標註 `-Type test -Tags browse`）選出 Claude 執行者的情況；選出外部執行者時沿用 `test_context_file` 的登入方式（`browser-smoke` skill「登入與測試帳號」），不在本路徑內。Claude 取證者全程不輸入帳密，登入狀態檔由使用者先以 `wing-ai login-state` 存下。prompt 另含下列事項。
   1. 確認工具存在之後，先依「登入測試邊界」的主機條件核對受測網址。不成立時不執行 Stage，報告寫 `blocked: login-boundary` 與不符的主機後停止。
   2. 主機條件成立後執行 `pwsh -NoProfile -File <repo>\scripts\Use-LoginState.ps1 -Action Stage -WorkRoot <work-root> -RunKey <runKey>`，`<runKey>` 取 Start 輸出的 `run_key`。輸出不是 `status=staged` 時，報告寫 `blocked: login-state` 與輸出原文後停止。
@@ -249,7 +249,7 @@ prompt 必含：
 2. `mcp_tool_calls.attribution` 為 `agent`。為 `none` 時視為沒有紀錄。
 3. `mcp_tool_calls.servers` 含對應的伺服器：`browse` 須含 `playwright`，`desktop-control` 須含 `flaui-mcp`。`tools` 記錄的是完整工具名稱 `mcp__<伺服器>__<工具>`，去掉 `mcp__<伺服器>__` 前綴後的名稱須全部在工具範圍內（登入狀態路徑的工具範圍含 `browser_set_storage_state`），且前綴的伺服器與該工具所屬的伺服器一致。
 4. 報告「操作紀錄」的列數不多於 `completed` 加 `failed`，每列的工具名稱（報告寫簡稱或完整名稱皆可，依第 3 項的規則對應）出現在 `tools`；`failed` 不為 0 時「異常」節逐筆說明。`mcp_tool_calls.skipped` 不為 0 表示有紀錄檔無法剖析或歸屬不符，這些呼叫不計入第 1 項，報告宣稱的操作若因此對不上紀錄則不予採信。
-5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。
+5. 報告「截圖」表的檔案都在 `artifacts` 內，`artifacts` 中報告以外的檔案都在報告說明用途。每張截圖的前 8 個位元組為完整的 PNG 簽章 `89 50 4E 47 0D 0A 1A 0A`、大小大於 0，SHA-256 與報告一致；主 Agent 以 Read 檢視至少一張截圖，確認畫面與報告描述相符。桌面取證另以取證者的對話紀錄 `~/.claude/projects/<專案>/<sessionId>/subagents/agent-<agentId>.jsonl` 計算含 `"savePath":"`（後接參數值，與工具定義的 `"savePath":{` 區別）的行數，應為 0；只輸出行數，不輸出內容。
 6. 網頁取證：主 Agent 啟動受測服務時把存取紀錄導向檔案，回收時確認紀錄含報告宣稱開啟的路徑，且時間在 Start 之後。受測服務不是主 Agent 啟動、取不到存取紀錄時，在回收結果註明此項無法核對。
 7. `source_changed` 與 `mcp_stray_output.exists` 為 `true` 時的處置同 `dispatch-common` skill `references/run.md`「測試取證（test）」。
 8. 任一項不成立時依回收三態退回，依「執行者轉移與交接單」計次。下列屬環境成因，依 `references/dispatch-outcomes.md`「派工後的殘餘工作」第 1 項處理，不計次：`blocked: tool-unavailable`、`blocked: login-boundary`、`blocked: login-desktop`（使用者手動登入後重派）、`blocked: login-state`（狀態檔不存在、過期、未能暫存或被受測應用拒絕，處理依 `browser-smoke` skill「登入與測試帳號」，Workflow 內依 `workflow-orchestration` skill「互動驗證」第 5 步）、受測對象不可達、hook 未載入（`attribution` 為 `none` 且報告有工具回傳原文）。`blocked: tool-denied` 依 `references/dispatch-outcomes.md`「派工後的殘餘工作」開頭的拒絕規定處理，屬 `instructions.md` §1.2「拒絕不繞過」的防護，不計次。能以修正派遣避開該工具時修正後重派；否則未經使用者核准不重派、不改派給其他執行者，也不以其他工具補足。`blocked: screenshot-unavailable` 依報告的原文錯誤判定成因，判定不出環境成因時照一般未完成計次。取證者不自動重試同一操作，逾時與載入失敗如實記錄；主 Agent 不以清單外的工具或其他方式補足沒有執行的操作，`rules/claude/30-dispatch.md`「畫面驗證」第 3 項的輸入項目除外。
@@ -266,7 +266,7 @@ prompt 必含：
   2. 帳密不寫入報告與證據檔，報告只寫「已使用測試帳號 <角色>」，`<角色>` 取測試環境資料檔測試帳號表的「角色」欄。
   3. 只在受測應用自身的登入頁輸入，登入流程導向第三方身分提供者的登入頁時不輸入。
 - Claude 執行者不輸入任何帳密，只依「瀏覽器與桌面操作」的登入狀態路徑載入登入狀態檔，派遣檔不填 `test_context_file`。狀態檔須由使用者在受測應用自身的登入頁產生、不含第三方身分提供者正式站的帳號，這項由使用者執行 `wing-ai login-state` 時負責，取證者不讀狀態檔，不判定此項。
-- 桌面程式：FlaUI.Mcp 的工具範圍沒有輸入文字的工具，任何承接者都不在桌面程式輸入帳密，主機條件也不適用。受測程式需要登入時，主 Agent 啟動受測程式後請使用者在視窗內以測試帳號手動登入，使用者回覆完成後才派出取證者；外部執行者承接時 `test_context_file` 只提供測試資料資訊，不用於登入；Claude 執行者承接時照前項不填該鍵。取證者附加視窗後看到登入畫面時，報告寫 `blocked: login-desktop` 後停止。
+- 桌面程式：FlaUIMcp 的工具範圍沒有輸入文字的工具，任何承接者都不在桌面程式輸入帳密，主機條件也不適用。受測程式需要登入時，主 Agent 啟動受測程式後請使用者在視窗內以測試帳號手動登入，使用者回覆完成後才派出取證者；外部執行者承接時 `test_context_file` 只提供測試資料資訊，不用於登入；Claude 執行者承接時照前項不填該鍵。取證者附加視窗後看到登入畫面時，報告寫 `blocked: login-desktop` 後停止。
 
 任一項不成立時，取證者不輸入帳密、不載入狀態檔，報告寫 `blocked: login-boundary` 與不成立的項目，停止需要登入的步驟。需要使用者本人已登入的瀏覽器 session 者屬 `rules/claude/30-dispatch.md` 不派清單；載入使用者以測試帳號產生的狀態檔、使用者以測試帳號手動登入的桌面程式視窗不屬此類。
 

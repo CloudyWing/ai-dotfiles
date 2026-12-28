@@ -1,5 +1,5 @@
 ﻿#Requires -Version 7.0
-# MCP 登記腳本（Register-McpServer.ps1）的實際內容：mcp-lab、infra-lab 與 Playwright MCP 登記到 Claude Code 使用者層，FlaUI.Mcp 的指令寫入 Codex 桌面版設定檔、登記到 Claude Code 使用者層並寫入 machine.json（agy 入口讀取），以及各項的唯讀檢查。
+# MCP 登記腳本（Register-McpServer.ps1）的實際內容：mcp-lab、infra-lab 與 Playwright MCP 登記到 Claude Code 使用者層，FlaUIMcp 的指令寫入 Codex 桌面版設定檔、登記到 Claude Code 使用者層並寫入 machine.json（agy 入口讀取），以及各項的唯讀檢查。
 # 由 Register-McpServer.ps1 在版本判斷之後以 dot-source 載入，只定義函式，不在載入時執行任何動作。
 # 本檔使用 lib\claude-user-config.ps1 的函式（範本讀取、登記計畫、Claude CLI 呼叫、WSL 與連接埠探測），
 # 以及 codex-run\45-profile-sync.ps1 的 Read-CodexAccountConfigState、Test-CodexMcpServerMentioned（讀取 TOML 設定檔的編碼與行尾、判斷伺服器是否可能已被定義）。
@@ -138,10 +138,10 @@ function Set-FlaUIMcpCommand {
     if ($null -eq $BackupContext) { $BackupContext = New-ConfigBackupContext }
 
     if (-not [IO.Path]::IsPathFullyQualified($ExecutablePath)) {
-        return (& $outcome 'invalid-path' "FlaUI.Mcp 的路徑 $ExecutablePath 不是完整的絕對路徑，寫入設定檔會因啟動時的工作目錄不同而找不到，未寫入" $null)
+        return (& $outcome 'invalid-path' "FlaUIMcp 的路徑 $ExecutablePath 不是完整的絕對路徑，寫入設定檔會因啟動時的工作目錄不同而找不到，未寫入" $null)
     }
     if (-not (Test-Path -LiteralPath $ExecutablePath -PathType Leaf)) {
-        return (& $outcome 'executable-missing' "找不到 FlaUI.Mcp 執行檔 $ExecutablePath，未寫入。依 README 取得並解壓後重新執行，或以 -FlaUIPath 指定實際位置" $null)
+        return (& $outcome 'executable-missing' "找不到 FlaUIMcp 執行檔 $ExecutablePath，未寫入。依 README 取得並解壓後重新執行，或以 -FlaUIPath 指定實際位置" $null)
     }
     $state = Get-FlaUIMcpState -ConfigPath $ConfigPath
     switch ($state.Kind) {
@@ -275,7 +275,7 @@ function Get-FlaUIMcpCheckItem {
         }
     }
     if ($null -ne $Note -and -not (Test-Path -LiteralPath $ExecutablePath -PathType Leaf)) {
-        $Note.Add('FlaUI.Mcp 執行檔不存在於 ' + $ExecutablePath + '；依 README 取得並解壓。執行檔不存在不影響本檢查的結果。')
+        $Note.Add('FlaUIMcp 執行檔不存在於 ' + $ExecutablePath + '；依 README 取得並解壓。執行檔不存在不影響本檢查的結果。')
     }
     return $item
 }
@@ -463,7 +463,7 @@ function Get-FlaUIMachineCommandEdit {
 }
 
 function Set-FlaUIMachineMcpCommand {
-    # 把 FlaUI.Mcp 的絕對路徑寫入 .local\machine.json 的 mcp_commands.flaui-mcp（agy 入口讀這個位置，與 Claude、Codex 的設定無關）。
+    # 把 FlaUIMcp 的絕對路徑寫入 .local\machine.json 的 mcp_commands.flaui-mcp（agy 入口讀這個位置，與 Claude、Codex 的設定無關）。
     # 只新增或更新這個鍵；寫入前備份原檔（檔案不存在時沒有可備份的內容，建立新檔），經受保護寫入（寫入前確認原檔未被改動）；值已相同時不寫。
     # 回傳 Status：added、updated、unchanged、whatif、invalid-path、executable-missing、blocked、unresolved、changed、failed；只有 added 與 updated 寫入檔案。
     [CmdletBinding(SupportsShouldProcess)]
@@ -477,10 +477,10 @@ function Set-FlaUIMachineMcpCommand {
     $outcome = { param($Status, $Message, $BackupPath) [pscustomobject]@{ Status = $Status; Message = $Message; BackupPath = $BackupPath } }
     if ($null -eq $BackupContext) { $BackupContext = New-ConfigBackupContext }
     if (-not [IO.Path]::IsPathFullyQualified($ExecutablePath)) {
-        return (& $outcome 'invalid-path' "FlaUI.Mcp 的路徑 $ExecutablePath 不是完整的絕對路徑，寫入 machine.json 會因啟動時的工作目錄不同而找不到，未寫入" $null)
+        return (& $outcome 'invalid-path' "FlaUIMcp 的路徑 $ExecutablePath 不是完整的絕對路徑，寫入 machine.json 會因啟動時的工作目錄不同而找不到，未寫入" $null)
     }
     if (-not (Test-Path -LiteralPath $ExecutablePath -PathType Leaf)) {
-        return (& $outcome 'executable-missing' "找不到 FlaUI.Mcp 執行檔 $ExecutablePath，未寫入 machine.json。依 README 取得並解壓後重新執行，或以 -FlaUIPath 指定實際位置" $null)
+        return (& $outcome 'executable-missing' "找不到 FlaUIMcp 執行檔 $ExecutablePath，未寫入 machine.json。依 README 取得並解壓後重新執行，或以 -FlaUIPath 指定實際位置" $null)
     }
     $state = Get-FlaUIMachineMcpState -MachineConfigPath $MachineConfigPath
     switch ($state.Kind) {
@@ -558,7 +558,7 @@ function Get-PlaywrightMcpDefinition {
 }
 
 function Get-FlaUIClaudeMcpDefinition {
-    # FlaUI.Mcp 在 Claude Code 使用者層的登記內容：命令為 -FlaUIPath 解析後的絕對路徑（與 Codex 設定檔同一個路徑），無引數、無環境變數（已安裝的 FlaUI.Mcp 為 stdio）。
+    # FlaUIMcp 在 Claude Code 使用者層的登記內容：命令為 -FlaUIPath 解析後的絕對路徑（與 Codex 設定檔同一個路徑），無引數、無環境變數（已安裝的 FlaUIMcp 為 stdio）。
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$ExecutablePath)
 
@@ -626,7 +626,7 @@ function Get-ClaudeFixedStdioCheckItem {
 }
 
 function Invoke-ClaudeFixedStdioMcpStep {
-    # 固定形狀 stdio 登記（Playwright MCP、FlaUI.Mcp）到 Claude Code 使用者層：只經 Invoke-ClaudeMcpRegister，已存在且不同時預設保留；加 -Replace 時改用預期內容（先備份到 BackupRoot）。
+    # 固定形狀 stdio 登記（Playwright MCP、FlaUIMcp）到 Claude Code 使用者層：只經 Invoke-ClaudeMcpRegister，已存在且不同時預設保留；加 -Replace 時改用預期內容（先備份到 BackupRoot）。
     # 前置失敗（找不到 claude CLI、登記檔無法讀取）以例外回報，由呼叫端計為問題；各項結果的 Status 為 added、whatif、unchanged、differs、invalid-path、failed、replaced、replace-failed、needs-values。
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -792,7 +792,7 @@ function Invoke-McpRegistrationCheck {
     foreach ($group in @('mcp-lab', 'infra-lab', 'flaui', 'playwright', 'claude')) {
         $groupItems = @($items | Where-Object { $_.Target -ceq $group })
         if ($groupItems.Count -eq 0) { continue }
-        Write-Host ("`n" + $(switch ($group) { 'mcp-lab' { 'mcp-lab（Claude Code）' } 'infra-lab' { 'infra-lab（Claude Code）' } 'flaui' { 'FlaUI.Mcp（Codex 桌面版、派工帳號、machine.json 與 Claude Code）' } 'playwright' { 'Playwright MCP（Claude Code）' } default { 'Claude Code' } })) -ForegroundColor Cyan
+        Write-Host ("`n" + $(switch ($group) { 'mcp-lab' { 'mcp-lab（Claude Code）' } 'infra-lab' { 'infra-lab（Claude Code）' } 'flaui' { 'FlaUIMcp（Codex 桌面版、派工帳號、machine.json 與 Claude Code）' } 'playwright' { 'Playwright MCP（Claude Code）' } default { 'Claude Code' } })) -ForegroundColor Cyan
         foreach ($item in $groupItems) {
             $color = switch ($item.Status) { 'ok' { 'DarkGreen' } 'unknown' { 'Yellow' } default { 'Red' } }
             $line = '  [' + $label[$item.Status] + '] ' + $item.Name
@@ -944,7 +944,7 @@ function Invoke-McpRegistration {
         $summaryPrefix = if ($WhatIfPreference) { 'FlaUI 摘要（預覽，沒有寫入任何檔案）' } else { 'FlaUI 摘要' }
         Write-Host ("`n${summaryPrefix}：桌面版 $desktopLabel；$accountSummary；$machineSummary。") -ForegroundColor $(if ($problems -eq 0) { 'Green' } else { 'Yellow' })
     }
-    # Playwright MCP 與 FlaUI.Mcp 的 Claude 使用者層登記，在 mcp-lab、infra-lab 與 Codex 端的 FlaUI 步驟之後執行。
+    # Playwright MCP 與 FlaUIMcp 的 Claude 使用者層登記，在 mcp-lab、infra-lab 與 Codex 端的 FlaUI 步驟之後執行。
     $fixedDefinitions = New-Object 'System.Collections.Generic.List[object]'
     if ($Target -contains 'playwright') {
         $resolvedOutput = Resolve-PlaywrightOutputDir -OutputDir $PlaywrightOutputDir -LocalAppData $LocalAppData
@@ -958,11 +958,11 @@ function Invoke-McpRegistration {
         # 執行檔存在且路徑為完整的絕對路徑時才登記；缺失或路徑無效已由下方 Codex 步驟計一個問題，這裡略過並說明，不重複計數。
         # Codex 桌面版設定檔不存在不阻擋這個步驟（只使用 Claude 的人仍可登記）。
         if ([IO.Path]::IsPathFullyQualified($FlaUIPath) -and (Test-Path -LiteralPath $FlaUIPath -PathType Leaf)) { $fixedDefinitions.Add((Get-FlaUIClaudeMcpDefinition -ExecutablePath $FlaUIPath)) }
-        else { Write-Host "`n>>> FlaUI.Mcp 的執行檔不存在或路徑不是完整的絕對路徑，略過 Claude Code 使用者層的 flaui-mcp 登記（問題由上方的 Codex 步驟回報）。" -ForegroundColor Yellow }
+        else { Write-Host "`n>>> FlaUIMcp 的執行檔不存在或路徑不是完整的絕對路徑，略過 Claude Code 使用者層的 flaui-mcp 登記（問題由上方的 Codex 步驟回報）。" -ForegroundColor Yellow }
     }
     if ($fixedDefinitions.Count -gt 0) {
         if ($claudeFailed) {
-            Write-Host "`n>>> Claude Code 的 MCP 前置步驟已失敗（上方警告），略過 Playwright MCP 與 FlaUI.Mcp 的 Claude 端登記。" -ForegroundColor Yellow
+            Write-Host "`n>>> Claude Code 的 MCP 前置步驟已失敗（上方警告），略過 Playwright MCP 與 FlaUIMcp 的 Claude 端登記。" -ForegroundColor Yellow
         }
         else {
             Write-Host "`n>>> 正在登記 Claude Code 的 MCP 伺服器（$((@($fixedDefinitions | ForEach-Object { $_.Name })) -join '、')）..." -ForegroundColor Cyan

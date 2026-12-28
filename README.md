@@ -155,7 +155,7 @@ flowchart TD
 | 事實校閱 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 承接 |
 | 影像產生 | 外部執行者 |
 | UI Demo 起草 | 受理帶 `uiux` 標籤任務的外部執行者；沒有可用者時由 Claude subagent 承接。其他設計起草由 Claude 承接 |
-| 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUI.Mcp 承接。需要登入時，外部執行者讀取測試環境資料檔的測試帳號；由 Claude subagent 承接時改為載入以 `wing-ai login-state` 產生的登入狀態檔 |
+| 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUIMcp 承接。需要登入時，外部執行者讀取測試環境資料檔的測試帳號；由 Claude subagent 承接時改為載入以 `wing-ai login-state` 產生的登入狀態檔 |
 
 功能線在 Claude Code 與 Analyst 討論需求即可，後續的設計、實作與審查由主 Agent 發動，不需手動切換平台。執行者的名單與順序由 `scripts/dispatch/executor-registry.json` 決定，規則見 `rules/claude/30-dispatch.md`。
 
@@ -169,7 +169,7 @@ plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示
 
 ### MCP 伺服器的安裝與登記
 
-mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP 都是選用項目，先手動安裝，再執行 `wing-ai mcp` 以問答方式登記，Playwright MCP 缺少 Node.js 或 Chrome 時會詢問後以 winget 安裝。要直接指定參數時使用 `wing-ai Register-McpServer`。各項的安裝步驟與登記參數見 [docs/mcp-servers.md](./docs/mcp-servers.md)。
+mcp-lab、infra-lab、FlaUIMcp 與 Playwright MCP 都是選用項目，先手動安裝，再執行 `wing-ai mcp` 以問答方式登記，Playwright MCP 缺少 Node.js 或 Chrome 時會詢問後以 winget 安裝。要直接指定參數時使用 `wing-ai Register-McpServer`。各項的安裝步驟與登記參數見 [docs/mcp-servers.md](./docs/mcp-servers.md)。
 
 ### Codex 派工環境
 
@@ -302,7 +302,7 @@ claude plugin disable authorization-gate@ai-agents-local
 | 腳本 | 用途 |
 | --- | --- |
 | `Setup-AIGlobalConfig.ps1` | 建立各工具的連結、安裝 plugin、套用 `settings.json` 共用範本、設定 Git Hook；`-Check` 唯讀檢查 |
-| `Register-McpServer.ps1` | 登記 mcp-lab、infra-lab、FlaUI.Mcp 與 Playwright MCP；`-McpLabHost` 指定 mcp-lab 主機，`-Replace` 改用預期內容重新登記，`-Check` 唯讀檢查 |
+| `Register-McpServer.ps1` | 登記 mcp-lab、infra-lab、FlaUIMcp 與 Playwright MCP；`-McpLabHost` 指定 mcp-lab 主機，`-Replace` 改用預期內容重新登記，`-Check` 唯讀檢查 |
 | `New-CodexDispatchAccount.ps1` | 建立並登記 Codex 派工帳號 |
 
 **派工**
