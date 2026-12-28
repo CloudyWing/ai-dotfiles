@@ -21,7 +21,7 @@ policy.allow_implicit_invocation: true
 
 規則層是判定來源。Skill 層不得以操作步驟重新定義判定來源，Skill 的條文與規則層不一致時以規則層為準，規則層指明以某個 Skill 檔案為準的條文除外。腳本與範本層只保證其可觀測的輸入、輸出與狀態，不保證執行者對業務語意的理解。
 
-上表三層描述責任。判定一條規則的落點時，先判定適用範圍，再判定責任層。在其他專案使用這套規範時仍須遵守者屬全域範圍，依上表寫入 `instructions.md`、`rules/claude/`、`agents/`、`skills/`、`scripts/` 或 `templates/`。全域範圍的規則層條文依載入端分置，Claude 與 Codex 兩端都需要者寫入 `instructions.md`，只有 Claude 端需要的 Persona、協調、授權、派工與 Workflow 審查規則寫入 `rules/claude/`，該目錄只由 Claude 端載入。只在維護本規範來源 repo（`~/.ai-agents`）的檔案、Hook、生成器或設定散佈時才需要者屬專案範圍，寫入該 repo 根目錄的 `AGENTS.md`；只在修改特定路徑的檔案時才需要者寫入 `.claude/rules/`，以 `paths` 限定路徑，並在 `AGENTS.md` 留須自行讀取的指示，因為 Codex 與部分操作方式不會自動載入。同一段同時包含兩種範圍時拆句分置。專案範圍描述適用對象，不構成第四種責任層。
+上表三層描述責任。判定一條規則的落點時，先判定適用範圍，再判定責任層。在其他專案使用這套規範時仍須遵守者屬全域範圍，依上表寫入 `instructions.md`、`rules/claude/`、`agents/`、`skills/`、`scripts/` 或 `templates/`。全域範圍的規則層條文依載入端分置，Claude 與 Codex 兩端都需要者寫入 `instructions.md`，只有 Claude 端需要的 Persona、協調、授權、派工與 Workflow 審查規則寫入 `rules/claude/`，該目錄只由 Claude 端載入；只有特定檔案類型、技術棧或工作內容會用到的規則寫入對應 skill。只在維護本規範來源 repo（`~/.ai-agents`）的檔案、Hook、生成器或設定散佈時才需要者屬專案範圍，寫入該 repo 根目錄的 `AGENTS.md`；只在修改特定路徑的檔案時才需要者寫入 `.claude/rules/`，以 `paths` 限定路徑，並在 `AGENTS.md` 留須自行讀取的指示，因為 Codex 與部分操作方式不會自動載入。同一段同時包含兩種範圍時拆句分置。專案範圍描述適用對象，不構成第四種責任層。
 
 **依時機載入的規則**：規則層條文只在特定時機用到時，可收在對應 skill 的 `references/`，使每個對話不必載入。常駐檔保留指向，寫明該檔是判定來源、哪些情況要讀取，以及未讀取前也須遵守的事。`references/` 下檔案的機制條款改寫適用與規則檔相同的審查要求。符合下列任一項者留在常駐檔。
 

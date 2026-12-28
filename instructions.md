@@ -9,7 +9,7 @@ applyTo: "**/*"
 ## 2. Global Constraints
 
 - **Rule Zero**: **`.editorconfig` 擁有最高優先權**。若下述規則與專案設定衝突，以 `.editorconfig` 為準。
-- **Single Rule Policy**：規則依 branch test 判定歸屬。所有 Agent 與語言都會走到的常駐規則留在本檔；只有 Claude 端會走到的常駐規則寫入 `rules/claude/`；只有特定檔案類型、技術棧或工作內容會走到的規則下放至對應 Skill；只在維護本規範來源 repo 時才需要的規則寫入該 repo 的 `AGENTS.md`。各層的責任與落點判定見該 repo 的 `.claude/skills/repo-rule-change/SKILL.md`「三層責任索引」。Skill 的條文與規則層（本檔、`rules/claude/` 與 `agents/`）不一致時以規則層為準，規則層指明以某個 Skill 檔案為準的條文除外。觸發對照表維持在 §1.5，避免規則下放後失去載入依據。
+- **Single Rule Policy**：每條規則只有一個落點，新增或搬移規則時依本規範來源 repo 的 `.claude/skills/repo-rule-change/SKILL.md`「三層責任索引」判定。Skill 的條文與規則層（本檔、`rules/claude/` 與 `agents/`）不一致時以規則層為準，規則層指明以某個 Skill 檔案為準的條文除外。觸發對照表維持在 §1.5，避免規則下放後失去載入依據。
 - **規則與工具內建行為**：執行環境內建的任務清單、收尾摘要、子代理、多 Session 與訊息傳遞負責呈現與機制，依工具提供的方式使用，本檔不另定格式。本檔與 `rules/claude/` 負責判定誰執行、哪些動作需要授權、哪些結果須落檔與驗證。兩者對同一事項規定不同時，授權、驗證與落檔依本檔與 `rules/claude/`；同一份內容兩者都要求輸出時，寫在工具提供的位置一次，不在同一回合重複輸出兩套格式。執行環境的安全限制高於本檔。
 - **Encoding Strategy**: 除非檔案有特殊相容性需求，否則**預設皆須使用 UTF-8 (無 BOM)**。例外情境（必須強制使用 UTF-8 with BOM）：
   - **PowerShell 腳本與模組 (`*.ps1`、`*.psm1`)**: 確保向下相容 Windows PowerShell 5.1（5.1 會把無 BOM 的 UTF-8 誤判為 ANSI）。此為 ps1 與 psm1 編碼的唯一權威來源，其他章節提及兩者的編碼一律回指本條。
@@ -63,11 +63,8 @@ applyTo: "**/*"
 > 本節的語氣基調與用語、排版禁令約束**寫入檔案的輸出**，不約束對話回覆。檔案輸出中唯一跨所有檔型（含 commit 訊息、程式碼註解）的用語要求為 §2 的台灣用語規範（禁大陸用語）。
 
 - **語氣基調（所有檔案輸出）**：保持專業與平實，直接陳述技術事實與具體作法，不使用不必要的譬喻或浮誇的用語。
-- **AI 慣用語與排版禁令（僅 `.md` 輸出檔）**：寫入的 `.md` 檔不使用下列寫法；commit 訊息與程式碼註解不強制，對話回覆不約束。各項的替代寫法、合法例外與機械檢查見 `check-markdown` skill 6.6 至 6.8。
-  - 全形破折號 `——` 作句中轉折，以及句中「X：Y」的散文式冒號接續。
-  - 句首「然而，」；「值得注意的是，」「這是一個很好的問題」「希望這對你有幫助」這類套語；「無縫」「無縫整合」「充分利用」「充分發揮」。
-  - 不提供可量化或可驗證資訊的程度副詞（如「顯著地」），以及行銷式形容詞（如「強大的」「靈活的」）。
-- **AI 慣用語限用（僅 `.md` 輸出檔）**：對比句式與否定句屬條件式限用，寫入前依 `check-markdown` skill「6.8 AI 慣用語」的檢核逐句判讀，未通過即改為正面直述；寫入後仍保留的對比句，在回報中逐句列出它要防止的讀者誤解，列不出來的就刪除。
+- **AI 慣用語與排版禁令（僅 `.md` 輸出檔）**：寫入 `.md` 時不使用 `check-markdown` skill 6.6 至 6.8 禁用的寫法，例如句中轉折的全形破折號、散文式冒號接續、套語、空泛程度副詞與行銷式形容詞。commit 訊息與程式碼註解不強制，對話回覆不約束。
+- **AI 慣用語限用（僅 `.md` 輸出檔）**：對比句式與否定句依同 skill 6.8 逐句檢核，未通過即改為正面直述；保留的對比句在回報中逐句列出它要防止的讀者誤解，列不出來的就刪除。
 - **Context-Free Documentation**：撰寫全域規則、共用範本或技術文件時，內容不依附當前任務脈絡或時間軸（如「如我們剛剛調整的...」、「這次新增了...」），讓日後的讀者不需要知道撰寫當下的對話也能讀懂。
   - 舉例使用通用的業務情境（如「如購物車結帳」、「如使用者登入」），或系統層級的描述（如「如全域的 EditorConfig 設定邏輯」）。
 
@@ -102,12 +99,10 @@ applyTo: "**/*"
 
 #### 報告與文件呈現
 
-- **呈現結論，不呈現推導過程 (Show Conclusions, Not Derivations)**：此規則僅適用於交付型產物（報告檔、設計文件、摘要），不適用於對話中的互動分析與討論；後者應完整呈現判斷依據供使用者拍板。輸出交付型產物時，僅呈現最終決策與理由。中間的否決路徑、試錯紀錄、過渡性決策、除錯紀錄、暫時性的假設與推測，以及用不同措辭重複的相同結論，一律不出現在最終文件中。輸出前自行檢查並清理。
-  - ❌ 「原本考慮 A 方案，但因為 X 問題所以否決，改用 B 方案，後來又因為 Y 所以最終選 C。」
-  - ✅ 「採用 C 方案。理由：滿足 Z 需求且效能最佳。」
-  - 例外：若使用者明確要求「列出決策過程」或「說明為什麼不選其他方案」，才展開完整的比較分析。
-  - 例外：設計文件的技術選型章節屬 ADR（架構決策紀錄）性質，需常態列出選定方案與排除的替代方案及其原因，不受本規則限制。
-  - 例外：依據標註與推論標記是結論的出處，不屬要清除的推導過程，格式見 `requirement-context` skill「依據標註」。
+- **呈現結論，不呈現推導過程 (Show Conclusions, Not Derivations)**：輸出交付型產物（報告檔、設計文件、摘要）時，只呈現最終決策與理由。否決路徑、試錯與除錯紀錄、過渡性決策、暫時的假設與推測，以及換句話重複的相同結論，都不出現在最終文件，輸出前自行檢查並清理。對話中的互動分析與討論不適用，應完整呈現判斷依據供使用者拍板。下列情況也不受限制。
+  - 使用者明確要求列出決策過程，或說明為什麼不選其他方案。
+  - 設計文件的技術選型章節屬 ADR（架構決策紀錄）性質，常態列出選定方案、排除的替代方案及其原因。
+  - 依據標註與推論標記是結論的出處，格式見 `requirement-context` skill「依據標註」。
 
 #### 重寫與改版守則 (Rewrite Guard)
 
@@ -120,8 +115,8 @@ applyTo: "**/*"
   - **`<work-root>/.local/ai-sessions/handoff/<lineSlug>/` 與 `report/<lineSlug>/`**：單一線的進度、決定、短期 TODO 與交接，格式依 `session-artifacts` skill。
   - 執行時需要的事實寫入檔案，因為 Codex 與冷啟動的執行者只讀得到檔案。Claude Code 自動記憶的分界只在 Claude 端適用，見 `doc-placement` skill「規則、本機檔案與自動記憶的分界」。
   - 專案根目錄留有舊版的 `CONTEXT.local.md` 時，開工時一併讀取，不再寫入；在首次回應提議把其中的耐久環境事實移入 `AGENTS.local.md`、進度類內容刪除，由使用者決定。
-- **工作產物落點（Artifact Placement）**：Agent 執行任務產生的檔案依用途存放於固定目錄，不散落於 process cwd 或系統暫存目錄。各類產物的分類、路徑與命名依 `session-artifacts` skill「產物分類與落點」。下列線層門檻常駐於本節：
-  - **線層登記**：協調者在首次需要建立線層產物或發動派遣前登記 `lineSlug`，登記不代表需求已確認。需求線（`line.json` 的 `kind` 為 `workflow`，缺少時視同）由 `Analyst` 登記；不屬任何需求線的一次性取證（`kind` 為 `adhoc`）由負責該任務的主 Agent、`Analyst` 或 `Maintainer` 登記。`requirement-summary.md` 只在使用者確認需求摘要後寫入。同線沒有需求摘要時，只能發動唯讀資源派遣，或依協調者撰寫的 brief 派出改檔工作；brief 據以改檔的內容須取自使用者已拍板的決定，協調者的推論另段標明，欄位見 `workflow-orchestration` skill `references/child-sessions.md`「brief 與角色」。
+- **工作產物落點（Artifact Placement）**：Agent 執行任務產生的檔案依用途存放於固定目錄，不散落於 process cwd 或系統暫存目錄。分類、路徑與命名依 `session-artifacts` skill「產物分類與落點」。
+  - **線層登記**：協調者在首次需要建立線層產物或發動派遣前登記 `lineSlug`，登記不代表需求已確認。需求線（`line.json` 的 `kind` 為 `workflow`，缺少時視同）由 `Analyst` 登記；不屬任何需求線的一次性取證（`adhoc`）由負責該任務的主 Agent、`Analyst` 或 `Maintainer` 登記。`requirement-summary.md` 只在使用者確認需求摘要後寫入。沒有需求摘要時，只能發動唯讀資源派遣，或依協調者撰寫的 brief 派出改檔工作；brief 據以改檔的內容須取自使用者已拍板的決定，協調者的推論另段標明，欄位見 `workflow-orchestration` skill `references/child-sessions.md`「brief 與角色」。
   - **線脈絡驗證**：固定名稱交接檔或報告的寫入者必須取得已驗證的 `LineContext`；缺少 `lineSlug` 時停止寫入並交由上游建立線脈絡。
 - **腳本改寫安全（Script Rewrite Safety）**：用腳本或批次指令大量改寫檔案時，優先採「讀來源、寫新檔」，不原地覆寫輸入檔，使來源檔本身即為還原依據。當下列條件同時成立時，改寫前必須先建立還原點：
   - 透過腳本或批次指令改檔，而非單次 `Edit` / `Write` 工具操作。
@@ -173,7 +168,7 @@ applyTo: "**/*"
 
 | 觸發條件 | 必載 skill |
 | --- | --- |
-| 編輯 `*.cs` | `ai-profile`、`csharp-style`（依專案 `AGENTS.local.md` 的 `code-style.csharp` 註記追加參考檔：`personal` 載入 `references/personal.md`，`standard` 僅本體，`project` 載入 `.local/ai-context/csharp-style-project.md`）、`csharp-language-features`、`csharp-comments`、`csharp-silent-defects` |
+| 編輯 `*.cs` | `ai-profile`、`csharp-style`（依其「依註記載入」追加參考檔）、`csharp-language-features`、`csharp-comments`、`csharp-silent-defects` |
 | 編輯 `*.cs` 且新增或修改 `public` 成員，且 `project-kind` 不是 `sample`（未設定時亦載入） | 追加 `csharp-docs` |
 | 編輯 `*Tests/**/*.cs` 或含 `[Test]`／`[TestCase]` 的 `*.cs` | 追加 `csharp-nunit` |
 | 讀取或修改 `*.csproj`、`*.sln`、`*.slnx` | `csharp-language-features` |
@@ -204,10 +199,10 @@ applyTo: "**/*"
 
 #### work-root 判定
 
-- **`work-root` 定義**：本輪任務的交接檔與報告檔所屬根目錄。固定名稱交接檔與報告一律透過 `<work-root>/.local/ai-sessions/handoff/<lineSlug>/` 或 `<work-root>/.local/ai-sessions/report/<lineSlug>/` 定位；`lineSlug` 由協調者依 §1.4「工作產物落點」登記並以 `line.json` 驗證。
-- **`task anchor` 定義**：本輪任務判定 `work-root` 的起點，代表使用者真正想處理的範圍。**不得直接以 Agent 執行命令時的 process cwd 作為 `task anchor`**，process cwd 只代表目前 Agent 所在的工作區，不一定等於本輪指定的檔案或子系統。
-- **連結工作樹**：Session 的工作目錄位於 git 連結工作樹（worktree）時，指向主工作樹內的 `task anchor` 改以工作樹內的對應路徑判定，`work-root` 因此落在工作樹內，線的交接檔與報告寫入工作樹的 `.local/ai-sessions/`。目的是避免線進行中的產物寫入主工作樹，與工作樹隔離的用意相反。
-- `task anchor` 與 `work-root` 的判定順序、指定目標的解析方式、技術棧根標記清單、多技術棧時的取捨，以及連結工作樹內同線交接物的複製與歸還，見 `session-artifacts` skill「work-root 判定細則」，該節是判定來源。下列時機先讀取該節。派遣檔或 `LineContext` 已給出 `work-root` 或同線交接檔與報告目錄的絕對路徑時，不需為第一項讀取。
+- **`work-root` 定義**：本輪任務的交接檔與報告檔所屬根目錄。固定名稱交接檔與報告一律位於 `<work-root>/.local/ai-sessions/` 的 `handoff/<lineSlug>/` 或 `report/<lineSlug>/`，`lineSlug` 依 §1.4「工作產物落點」登記並以 `line.json` 驗證。
+- **`task anchor` 定義**：判定 `work-root` 的起點，代表使用者真正想處理的範圍。**不得直接以 Agent 執行命令時的 process cwd 作為 `task anchor`**。
+- **連結工作樹**：Session 的工作目錄位於 git 連結工作樹（worktree）時，指向主工作樹內的 `task anchor` 改以工作樹內的對應路徑判定，線的交接檔與報告因此寫入工作樹的 `.local/ai-sessions/`，不寫入主工作樹。
+- 判定順序、指定目標的解析、技術棧根標記、多技術棧的取捨，以及連結工作樹內同線交接物的複製與歸還，見 `session-artifacts` skill「work-root 判定細則」，該節是判定來源。派遣檔或 `LineContext` 已給出 `work-root` 或同線目錄的絕對路徑時，不需為下列第一項讀取。下列時機先讀取該節。
   - 寫入或讀取 `.local/ai-sessions/`，或以 `work-root` 為起點掃描之前。
   - 非 Git 專案依 §2「Config Hierarchy」以 `work-root` 定位專案根目錄之前。
   - 協調者在連結工作樹接續既有的線之前，即使已有 `LineContext`。由協調者派出的執行端不需為本項讀取。

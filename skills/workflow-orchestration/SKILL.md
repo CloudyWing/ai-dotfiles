@@ -8,7 +8,7 @@ policy.allow_implicit_invocation: true
 
 # Workflow 推進與收斂
 
-本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、互動驗證、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與升級判定見 `references/workflow-depth.md`，兩種深度的共同規定見 `rules/claude/40-workflow.md`「Workflow 深度」。角色權責、授權類停頓與升級停止由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定，收斂判定順序見 `references/convergence.md`；交接檢查點的寫入時點與閘門依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」，寫入與接手步驟及欄位見本 Skill「交接檢查點欄位」。執行者由執行者登錄表選出，見 `executor-selection` skill。
+本 Skill 提供 `Clarify => Design => Implement => Review => Accept` Workflow 的需求確認後分派、Design 與 Demo 驗收、逐站推進步驟、審查的發動、Claude 實作路徑、結案前文件同步、`light` 路徑、互動驗證、共同收斂契約的術語定義與驗證分層。有效深度為 `light` 的線依「light 路徑」執行，深度的解析優先序與升級判定見 `references/workflow-depth.md`，兩種深度的共同規定見 `rules/claude/40-workflow.md`「Workflow 深度」。角色權責、授權類停頓與升級停止由 `rules/claude/40-workflow.md`「Workflow 自動推進鏈與共同收斂契約」規定，收斂判定順序見 `references/convergence.md`；交接檢查點的寫入時點依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」，寫入與接手步驟、閘門及欄位見本 Skill「交接檢查點欄位」。執行者由執行者登錄表選出，見 `executor-selection` skill。
 
 ## 需求確認後的分派
 
@@ -101,7 +101,7 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
 
 ## 交接檢查點欄位
 
-寫入時點與兩項閘門依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」。寫入與接手依下列步驟。
+寫入時點依 `rules/claude/20-coordination.md`「Workflow 交接檢查點」。寫入與接手依下列步驟，其中第 1 步的補充約束確認與第 4 步的讀取失敗停止為必須通過的閘門。
 
 1. 確認同線 `requirement-summary.md` 已含全部使用者拍板的需求與實作約束，並保留具體措辭。摘要確認後才在對話中出現的補充約束，須向使用者逐條呈現並取得明確確認，或收到協調 Session 附使用者原話的指示，才依 Analyst 的覆寫前備份流程追加落檔；未取得確認者列入未決事項。
 2. 寫入同線 `report/<lineSlug>/handoff-checkpoint.md`（覆寫同名舊檔），全部路徑使用絕對路徑，必要欄位依本節下方的欄位清單。
