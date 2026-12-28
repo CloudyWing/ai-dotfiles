@@ -128,7 +128,7 @@ Design 驗收通過後，主 Agent 依序執行下列自動推進鏈。交接檢
    - `entry` 為 `scripts/Invoke-CodexRun.ps1` 的執行者：依 `codex-dispatch` skill `references/run.md` 以該入口發動。結果的結束碼為 4 時處置同上一項。
    - Claude 執行者：依 `references/review-procedures.md`「Claude 審查者的發動」以 Agent 工具派生冷啟動 subagent。
 3. 回收依 `dispatch-common` skill `references/run.md`「回收」，各執行者相同；經 `scripts/Invoke-AgyRun.ps1` 發動者的結果欄位對應見 `agy-dispatch` skill `references/run.md`「回收」。審查輪次與範圍依 `reviewer.md`「審查輪次與範圍」。審查者未完成時依 `references/review-procedures.md`「審查者未完成的計次與換人」。
-4. 同線同時只發一位審查者，由主 Agent 自律。
+4. 同一審查角色在同線同時只發一位審查者，由主 Agent 自律。不同角色的並行依 `rules/claude/40-workflow.md`「外部審查條件」之後的唯讀並行規定。
 
 ## Claude 實作路徑
 
