@@ -22,7 +22,7 @@
 
 ## 線分支落地
 
-依本體「線分支與獨立 worktree」的落地程序，以 `main` 為整合分支，用 `git merge --ff-only <線分支>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於 push 前完成。落地前依落地程序第 1 步整理為主題粒度。
+依本體「線分支與獨立 worktree」的落地程序，以 `main` 為整合分支，用 `git merge --ff-only <線分支>` 落地。符合 `rules/claude/20-coordination.md`「授權分類」的落地條件時落地，不需授權。審查通過不是落地的前提，於 push 前完成；專案 `AGENTS.md` 要求審查通過後才落地者依其規定。落地前依落地程序第 1 步整理為主題粒度。
 
 ## 尚未推送前的修正
 

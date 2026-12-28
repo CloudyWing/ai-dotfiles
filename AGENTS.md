@@ -48,5 +48,6 @@
 
 - 本 repo 的主 checkout 是各工具全域設定 symlink 的目標，其他專案也直接執行這裡的派工腳本與 hook。改動落地到 `main` 即對所有專案與 Session 生效，不需等 push。
 - 需要使用者重跑 `scripts/Setup-AIGlobalConfig.ps1`、改連結或實測後才能運作的改動不落地，留在線分支，並在回報列出落地前使用者須完成的操作。這是 `rules/claude/20-coordination.md`「授權分類」落地條件第 3 項（落地後整合分支的狀態不會壞掉）在本 repo 的判定方式。
+- 改動規則檔（`instructions.md`、`rules/`、`agents/`）、skill 的機制條款、hook 或派工腳本，且依 Reviewer 必發清單需要審查者，審查通過後才落地，因為落地即影響其他專案。審查通過指內部審查沒有未閉合的 `Critical` 或 `Major`，外部審查仍於推送前完成。使用者不需先看過差異。這項規定同樣是落地條件第 3 項在本 repo 的判定方式，適用範圍內取代 `rules/claude/20-coordination.md`「授權分類」落地條件與 `git-workflow` skill `references/trunk.md`「線分支落地」中審查不是落地前提的規定；這類改動因此在線分支或線工作樹進行，不直接在 `main` commit。
 - Setup 的 8d、8e 只補缺少的項目，在已設定好的電腦重跑不會變動。`-Check` 讀取的範本與模組落地後立即生效。這類改動落地前，建議在主 checkout 以系統管理員 pwsh 執行一次 `Setup-AIGlobalConfig.ps1 -WhatIf` 確認輸出；不要從線工作樹執行，否則 marketplace 會指向工作樹。
 - 本 repo 的測試以 `pwsh -NoProfile -File scripts\tests\Invoke-TestSuite.ps1` 一次執行 `scripts/tests/` 的全部非 live 測試，落地前的測試以此入口執行；plugin 的測試另以 `claude plugin test <plugin 目錄>` 執行。
