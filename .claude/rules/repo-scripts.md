@@ -31,3 +31,18 @@ paths:
 - `ai-agents-hooks` 的 hook 是函式型外掛的 TypeScript 模組，`hooks/hooks.json` 只列 `modules`，不另以命令型 hook 註冊同一事件。事件註冊在 `hooks/register.ts`，判定邏輯在 `hooks/core/`，`tests/run-hook.ts` 讓 `scripts/tests/` 的 PowerShell 測試以命令型 hook 的 stdin 與 stdout 形式執行這些邏輯。`hooks/core/doc-path.ts` 與 `doc-path-check.ps1` 是同一套規則的兩份實作，改其中一份時同步改另一份，`scripts/tests/Test-DocLocalPathCheck.ps1` 會以同一組輸入比對兩者。`hooks/core/mcp-call-record.ts` 在 subagent 對 `playwright` 與 `flaui-mcp` 的每次 MCP 工具呼叫後，於 `%LOCALAPPDATA%\ai-agents\mcp-calls\<agent_id>\` 寫一個紀錄檔，只記歸屬與成敗，不記工具的輸入、輸出與錯誤原文（避免測試帳密進入紀錄）；主執行緒的呼叫沒有 `agent_id`，不記錄。`scripts/Write-ClaudeRunRecord.ps1` 的 End 只刪除本次採用的紀錄檔，刪除後所在 agent 目錄沒有任何項目時一併刪除該目錄；時間窗外、其他 agent 與無法剖析的檔案及其所在目錄保留，因此 End 之後仍有檔案或目錄不代表清理失敗。舊版本 hook 留下的 `_main` 目錄，腳本不讀取也不刪除。測試在 `scripts/tests/Test-McpCallHook.ps1`。
 - `authorization-gate` 在 Bash 與 PowerShell 命令執行前判定推送、安裝與刪除，接線在 `hooks/register.ts`，判定在 `hooks/core/`，行為與已知限制見該 plugin 的 `README.md`。出錯時的處理須維持拒絕含關鍵字的命令、放行其他命令，改成放行會使未經確認的動作直接執行。`SUSPECT` 是進入判定的唯一條件，新增判定的命令時同步加入關鍵字。判定案例在 `scripts/tests/Test-AuthorizationGateHook.ps1`，接線與出錯案例在 plugin 的 `tests/register.test.ts`。
 - `scripts/Invoke-GatedPush.ps1` 是唯一的推送入口，`-Describe` 的單行 ASCII JSON（`decision`、`text`）由 `push-gate.ts` 解析，`scripts/Register-InstallApproval.ps1` 寫入的清單由 `install-gate.ts` 讀取，改動任一端的格式時同步另一端。兩支腳本的資料存在 `%LOCALAPPDATA%\ai-agents\`，測試須把 `LOCALAPPDATA` 指向暫存目錄，遠端只用本機的 bare repo。
+
+## 執行測試的環境
+
+測試入口見 `AGENTS.md` §8。缺少下列環境時對應的測試檔會判為 `FAIL`，可用 `-Exclude` 排除該檔。
+
+- PATH 上有 Node.js 22.18 以上與 git。
+- 本機已安裝 codex，使用者目錄下有 `.ai-agents`，且 codex sandbox 的 MXC 可用，`Test-CodexRunSandbox.ps1` 需要。
+- Windows PowerShell 5.1，`Test-QuickInstall.ps1` 需要。
+
+下列環境缺少時，測試檔內相關的案例會標示 `SKIP`，該檔仍可通過。
+
+- 建立 Symbolic Link 的權限。
+- 已啟用 Windows 長路徑，`Test-SetupCheck.ps1` 的部分案例需要。
+
+`Invoke-CodexRunLive.ps1` 與 `Invoke-AgyRunLive.ps1` 會呼叫服務端並消耗額度，不屬於測試入口，加上 `-DryRun` 只列出將執行的內容。

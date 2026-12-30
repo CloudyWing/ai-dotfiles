@@ -8,7 +8,7 @@
 
 | 概念 | 定位 | 何時生效 | 用途 |
 | --- | --- | --- | --- |
-| **Rule** | 規範文件 | 始終生效（自動注入每次對話） | 強制編碼規範、風格約束，AI 無法繞過 |
+| **Rule** | 規範文件 | 始終生效（自動注入每次對話） | 統一編碼規範與風格約束 |
 | **Skill** | 專門能力模組 | 知識型：AI 自動載入；指令型：使用者以 `/` 呼叫 | 封裝知識規範、可執行任務，支援腳本與資源 |
 | **Agent** | 獨立代理人設定 | 依設定檔觸發或手動指定 | 定義 AI 角色、行為框架與可用工具 |
 
@@ -97,7 +97,7 @@ claude plugin install context7@claude-plugins-official --scope user
 
 ## 使用方式
 
-清單見 [docs/skills.md](./docs/skills.md) 與 [docs/agents.md](./docs/agents.md)。
+Skill 與 Agent 的清單見 [docs/skills.md](./docs/skills.md) 與 [docs/agents.md](./docs/agents.md)。
 
 Agent 依執行方式分為兩類：
 
@@ -112,7 +112,7 @@ flowchart TD
     Prototyper["**Prototyper**<br />Demo 畫面產出"]
     Architect["**Architect**<br />系統設計"]
     Implement["**實作**<br />Claude subagent"]
-    Review["**審查**<br />Opus 深審、Sonnet 輕審"]
+    Review["**審查**<br />深審、輕審"]
     Accept["**Analyst**<br />需求意圖驗收"]
     Refactorer["**Refactorer**<br />技術債清理"]
     ArchitectureImprovement["**architecture-improvement**<br />候選分析"]
@@ -141,10 +141,12 @@ flowchart TD
 
 流程分為四條路徑。
 
-- **功能線**：Analyst 確認需求後，依 Workflow 深度推進。`full` 先由 Architect 設計再實作，`light` 不經設計直接實作。實作由主 Agent 派出，第一次審查由 Opus 深審，修正後的審查由 Sonnet 輕審，最後由 Analyst 確認交付結果符合需求。需要先看畫面時，先由 Prototyper 產出 Demo；產出前 Analyst 會詢問要產出客戶版、開發版或精簡版（可複選），以及產品支援的裝置寬度，Demo 只顯示這些寬度的切換。客戶版給需求訪談時對客戶展示，開發版給系統設計師確認版面與技術細節，精簡版只含畫面，供 Architect 設計時參考。
+- **功能線**：Analyst 確認需求後，依 Workflow 深度推進。`full` 先由 Architect 設計再實作，`light` 不經設計直接實作。實作由主 Agent 派出，第一次審查為深審，修正後的審查為輕審，最後由 Analyst 確認交付結果符合需求。
 - **bug 線**：Maintainer 診斷後自己完成小型修正，較大的修正派出 subagent，最後由 Maintainer 驗收。
 - **技術債清理**：由 Refactorer 處理，每批修改後執行測試。
 - **架構改善**：`architecture-improvement` skill 由人員觸發，先產出候選報告，確認範圍後才進入設計。
+
+功能線需要先看畫面時，先由 Prototyper 產出 Demo。產出前 Analyst 會詢問要產出客戶版、開發版或精簡版（可複選），以及產品支援的裝置寬度，Demo 只顯示這些寬度的切換。客戶版給需求訪談時對客戶展示，開發版給系統設計師確認版面與技術細節，精簡版只含畫面，供 Architect 設計時參考。
 
 ### 平台分工
 
@@ -155,13 +157,13 @@ flowchart TD
 | 事實校閱 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 承接 |
 | 影像產生 | 外部執行者 |
 | UI Demo 起草 | 受理帶 `uiux` 標籤任務的外部執行者；沒有可用者時由 Claude subagent 承接。其他設計起草由 Claude 承接 |
-| 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUIMcp 承接。需要登入時，外部執行者讀取測試環境資料檔的測試帳號；由 Claude subagent 承接時改為載入以 `wing-ai login-state` 產生的登入狀態檔 |
+| 測試取證的瀏覽器與桌面操作 | 外部執行者；沒有可用的外部執行者時由 Claude subagent 以 Playwright MCP 與 FlaUIMcp 承接 |
 
 功能線在 Claude Code 與 Analyst 討論需求即可，後續的設計、實作與審查由主 Agent 發動，不需手動切換平台。執行者的名單與順序由 `scripts/dispatch/executor-registry.json` 決定，規則見 `rules/claude/30-dispatch.md`。
 
 ### 狀態看板
 
-plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示「工作總覽」，主畫面顯示需要你處理的事項、執行者狀態、Session 與派工、進行中的工作線與停擺的線，派工歷史、已結束的線、工作目錄與各帳號額度在子畫面查看，工作總覽的更新不耗用模型 token。摘要條另顯示目前 Session 的快取命中率，進行中與停擺的工作線顯示各線的派工 token。Setup 會安裝並啟用它，各區塊的行為、更新頻率與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
+plugin `line-status-board@ai-agents-local` 在 Claude Desktop 側邊 Pane 顯示需要你處理的事項、進行中的工作線與派工狀態，更新不耗用模型 token。Setup 會安裝並啟用它，各區塊的行為、更新頻率與設定項見 [claude-plugins/line-status-board/README.md](./claude-plugins/line-status-board/README.md)。
 
 ---
 
@@ -181,16 +183,19 @@ mcp-lab、infra-lab、FlaUIMcp 與 Playwright MCP 都是選用項目，先手動
 
 ---
 
-## 本機檔案慣例
+## 專案檔案慣例
 
-`.local/` 與 `.local.` 後綴表示「本機私有、不進版控」，前者收納 AI 工作產物，後者保存本機覆寫設定。兩者由 Setup 設定的機器層 Git 排除清單排除，不需寫進專案的 `.gitignore`。
+下列檔案記錄專案共享的內容，是否進版控由專案決定。
 
 | 檔案 | 用途 | 說明 |
 | --- | --- | --- |
 | `AGENTS.md` | 專案共享規範 | 專案層規則與 `AI-DECLARATIONS` 宣告，依專案版控策略管理 |
-| `AGENTS.local.md` | 個人對此專案的偏好覆寫與本機環境事實 | 僅影響目前專案，不取代專案共享規範；也記錄跨工作線都成立的環境前置作業與已知陷阱 |
 | `GLOSSARY.md` | 專案專屬業務術語 | 由 `glossary` skill 依使用者確認維護 |
 | `docs/adr/` | Architecture Decision Record | 依 `adr` skill 的決策門檻，經使用者同意後追加 |
+
+`.local/` 與 `.local.` 後綴表示「本機私有、不進版控」，由 Setup 設定的機器層 Git 排除清單排除，不需寫進專案的 `.gitignore`。
+
+`AGENTS.local.md` 記錄個人對此專案的偏好覆寫，以及跨工作線都成立的環境前置作業與已知陷阱，只影響目前專案，不取代專案共享規範。
 
 `.local/ai-context/` 存放 AI 脈絡索引產物，`.local/ai-sessions/` 存放交接檔、報告與其他工作產物，`~/.ai-agents/.local/` 記錄派工帳號等只屬於這台電腦的設定與狀態。各資料夾與檔案的用途見 [docs/local-files.md](./docs/local-files.md)。
 
@@ -241,13 +246,7 @@ hook 由下列兩個 plugin 提供，原始碼位於 `claude-plugins/`，由 Set
 | Plugin | 用途 |
 | --- | --- |
 | `ai-agents-hooks@ai-agents-local` | 命令與檔案編輯的提醒與檢查，見 [claude-plugins/ai-agents-hooks/README.md](./claude-plugins/ai-agents-hooks/README.md) |
-| `authorization-gate@ai-agents-local` | 推送、安裝相依性與明確危險的刪除執行前跳出確認框，按同意才執行，見 [claude-plugins/authorization-gate/README.md](./claude-plugins/authorization-gate/README.md) |
-
-需要暫時停用確認框時，在自己的終端機執行下列命令，恢復時把 `disable` 改成 `enable`。停用期間推送入口不會執行推送，可自行使用 `git push`，或以文字同意後由 Agent 執行；停用前剛跳出過確認框的推送是例外，見該 plugin 說明的「停用與恢復」。
-
-```powershell
-claude plugin disable authorization-gate@ai-agents-local
-```
+| `authorization-gate@ai-agents-local` | 推送、安裝相依性與明確危險的刪除執行前跳出確認框，按同意才執行。暫時停用的方式與其他行為見 [claude-plugins/authorization-gate/README.md](./claude-plugins/authorization-gate/README.md) |
 
 ---
 
@@ -294,7 +293,7 @@ claude plugin disable authorization-gate@ai-agents-local
 | `install` | 新電腦安裝的最後一步，提權執行 Setup 並把 `wing-ai` 加入使用者 PATH |
 | `update` | `git pull --rebase`，需要時提權重跑 Setup |
 | `mcp` | 以問答登記 MCP 伺服器，可加 `-Replace` 改用預期內容重新登記 |
-| `login-state` | 在受測程式以測試帳號登入並存下登入狀態檔（`%USERPROFILE%\.wing-ai\login-state\<key>\auth-state.json`，`<key>` 由專案根目錄路徑產生，不放在專案內），供 Claude 取證者載入。網址優先取自專案的 `launchSettings.json`，可用 `-Url` 指定，`-WorkRoot` 指定專案根目錄。前置為 Node.js 20 以上、Playwright 與 Google Chrome，缺少時只列出安裝命令 |
+| `login-state` | 在受測程式以測試帳號登入並存下登入狀態檔，供 Claude 測試需要登入的頁面時載入。網址優先取自專案的 `launchSettings.json`，可用 `-Url` 指定，`-WorkRoot` 指定專案根目錄。前置為 Node.js 20 以上、Playwright 與 Google Chrome，缺少時只列出安裝命令 |
 | `Register-McpServer`、`New-CodexDispatchAccount`、`Clear-CodexAccountHealth`、`Clear-AgyHealth`、`Get-LineCost`、`Get-ClaudeSessionUsage`、`Invoke-WorkOverviewCleanup`、`Get-MemoryInventory` | 原樣轉送到 `scripts/` 下同名腳本，參數與直接執行相同 |
 
 **安裝與設定**
@@ -338,46 +337,6 @@ claude plugin disable authorization-gate@ai-agents-local
 **專案脈絡**
 
 `Ensure-AiContextArtifacts.ps1` 視需要重新產生 `.local/ai-context/` 的索引產物，其餘 `Export-*.csx` 由它或 `database-comment-generator` skill 呼叫。
-
----
-
-## 維護這個 repo
-
-維護規則寫在 [AGENTS.md](./AGENTS.md)，這裡只列日常會遇到的四件事。
-
-**Git Hook。** Setup 會把本 repo 的 `core.hooksPath` 設為 `.githooks`。之後每次 `git commit` 會執行下列檢查。
-
-- 由 `agents/shared/*.md` 重新產生 `agents/codex/*.toml` 並納入該次 commit。
-- 重新產生 `docs/agents.md` 與 `docs/skills.md` 並納入該次 commit。
-- 檢查 staged 的 `.md`、`.toml` 新增行是否含磁碟機絕對路徑，違規時阻止 commit。
-- 依登錄表重新產生 `scripts/codex-profiles/` 的檔位設定檔並納入該次 commit。
-
-在主 checkout 以 `git pull` 或 `git rebase` 更新後，另會執行 Setup 的 `-Check` 並列出需要處理的項目，見「安裝」的「更新」。
-
-**生成檔。** `agents/codex/*.toml`、`docs/agents.md`、`docs/skills.md` 與 `scripts/codex-profiles/*.config.toml` 由上述 Hook 產生，不要手動編輯。
-
-**推送。** Agent 推送時由確認框徵求同意，框內列出遠端、分支與 commit。自己在終端機推送時照常使用 `git push`，不受影響。
-
-**測試。** 測試位於 `scripts/tests/`，以單一入口一次執行全部非 live 測試。
-
-```powershell
-pwsh -NoProfile -File scripts\tests\Invoke-TestSuite.ps1
-```
-
-入口會逐檔循序執行，每檔輸出一行 `PASS`、`FAIL` 或 `TIMEOUT`，全部通過時最後一行為 `ALL PASSED` 且結束碼為 0，其餘結束碼為 1。`-Filter` 只執行檔名符合樣式的測試（例如 `-Filter 'Test-CodexRun*.ps1'`），`-Exclude` 排除指定檔名，`-TimeLimitSeconds` 設定總時限，預設 3600 秒。
-
-執行前需要具備下列環境。缺少時對應的測試檔會判為 `FAIL`，可用 `-Exclude` 排除該檔。
-
-- PATH 上有 Node.js 22.18 以上與 git。
-- 本機已安裝 codex，使用者目錄下有 `.ai-agents`，且 codex sandbox 的 MXC 可用，`Test-CodexRunSandbox.ps1` 需要。
-- Windows PowerShell 5.1，`Test-QuickInstall.ps1` 需要。
-
-下列環境缺少時，測試檔內相關的案例會標示 `SKIP`，該檔仍可通過。
-
-- 建立 Symbolic Link 的權限。
-- 已啟用 Windows 長路徑，`Test-SetupCheck.ps1` 的部分案例需要。
-
-plugin 的測試不在入口內，以 `claude plugin test <plugin 目錄>` 另外執行。`Invoke-CodexRunLive.ps1` 與 `Invoke-AgyRunLive.ps1` 會呼叫服務端並消耗額度，不屬於上述入口，加上 `-DryRun` 只列出將執行的內容。
 
 ---
 
