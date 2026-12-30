@@ -5,7 +5,7 @@
  * 畫面用途、待確認業務問題與畫面解說讀 DemoText，該位置沒有資料時讀 DemoData 的原欄位。
  * file:// 下外框讀不到 iframe 的文件，本檔是唯一以 window.postMessage 與畫面收發訊息的外框程式。
  * 外框送 { source: 'demo-shell', type: 'shell:state' | 'view:show' }；
- * 畫面端送 { source: 'demo-annotate-agent', type: 'screen:ready' | 'screen:state' | 'marks:rects' |
+ * 畫面端送 { source: 'demo-annotate-agent', type: 'screen:ready' | 'screen:state' | 'marks:rects' | 'marks:pointer' |
  * 'annotate:pick' | 'annotate:cancel' }，每則帶該次載入的 docId。
  */
 (function () {
@@ -56,11 +56,22 @@
   var rects = {};
   var missingTimers = {};
   var missingKeys = {};
+  // 清單與編號的對照：清單列以 hoverKey、focusKey 指定標記；pointer 為指標在畫面內的位置，pointedKey 為指到的編號
+  var hoverKey = '';
+  var focusKey = '';
+  var pointer = null;
+  var pointedKey = '';
+  var annotationLines = {};
+  var annotationPlace = '';
+  // 目前畫出的編號與位置；linkNodes 為框線與浮出文字，指到的編號改變時只更新這兩者與編號的放大狀態
+  var placed = [];
+  var linkNodes = [];
   var scale = 1;
   // width 為 null 時填滿可用寬度，height 為 null 時填滿可用高度
   var preview = { width: null, height: null };
   // 實際套用中的畫面寬高
   var frameSize = { width: 0, height: 0 };
+  var framePlace = '';
   var widthRange = null;
   var deviceButtons = [];
   var drag = null;
@@ -485,6 +496,8 @@
             selector: anchorSelector(note.anchor),
             tagName: '',
             label: String(note.no),
+            title: '畫面解說 ' + note.no,
+            text: note.text || '',
             annotation: true
           });
         }
@@ -502,6 +515,8 @@
           tagName: marker.tagName,
           label: marker.label,
           color: marker.color,
+          title: marker.title,
+          text: marker.text,
           annotation: false
         });
       }
@@ -528,6 +543,8 @@
     var height = el.overlay.clientHeight;
     var half = MARK_SIZE / 2;
     var used = {};
+    placed = [];
+    linkNodes = [];
 
     trackedMarks().forEach(function (mark) {
       var rect = rects[mark.key];
@@ -546,9 +563,21 @@
       }
 
       el.overlay.appendChild(node);
+      placed.push({ mark: mark, rect: rect, node: node, side: side });
+    });
+
+    // 先一次讀完寬度再寫入位置，避免每個編號各觸發一次版面計算
+    placed.forEach(function (item) {
+      item.width = item.node.offsetWidth;
+    });
+
+    placed.forEach(function (item) {
+      var mark = item.mark;
+      var rect = item.rect;
+      var side = item.side;
 
       // 帶清單代號的標記較寬，依實際寬度定位與錯開；一般編號維持原位置
-      var size = Math.max(node.offsetWidth || MARK_SIZE, MARK_SIZE);
+      var size = Math.max(item.width || MARK_SIZE, MARK_SIZE);
       var halfWidth = size / 2;
       var offset = used[side] || 0;
       used[side] = offset + size + MARK_STEP - MARK_SIZE;
@@ -556,9 +585,163 @@
       var centerX = mark.annotation
         ? rect.x * scale + offset + halfWidth - half
         : (rect.x + rect.width) * scale - offset - halfWidth + half;
-      node.style.left = clamp(centerX, halfWidth, Math.max(halfWidth, width - halfWidth)) + 'px';
-      node.style.top = clamp(rect.y * scale, half, Math.max(half, height - half)) + 'px';
+      item.halfWidth = halfWidth;
+      item.left = clamp(centerX, halfWidth, Math.max(halfWidth, width - halfWidth));
+      item.top = clamp(rect.y * scale, half, Math.max(half, height - half));
+      item.node.style.left = item.left + 'px';
+      item.node.style.top = item.top + 'px';
     });
+
+    // 沒有編號時畫面端不回報離開，不保留舊位置
+    if (trackedMarks().length === 0) {
+      pointer = null;
+    }
+
+    renderLink();
+  }
+
+  // 編號不接收指標事件，由畫面端回報的位置判斷指到哪一個；重疊時取最上層
+  function findPointed() {
+    if (!pointer) {
+      return null;
+    }
+
+    return placed.filter(function (item) {
+      return Math.abs(pointer.x * scale - item.left) <= item.halfWidth &&
+        Math.abs(pointer.y * scale - item.top) <= MARK_SIZE / 2;
+    }).pop() || null;
+  }
+
+  function renderLink() {
+    var pointed = findPointed();
+    var listKey = hoverKey || focusKey;
+    var active = pointed || placed.filter(function (item) {
+      return item.mark.key === listKey;
+    })[0];
+
+    setPointed(pointed ? pointed.mark.key : '');
+    linkNodes.forEach(function (node) {
+      el.overlay.removeChild(node);
+    });
+    linkNodes = [];
+    placed.forEach(function (item) {
+      item.node.classList.toggle('shell-bubble-active', item === active);
+    });
+
+    if (!active) {
+      return;
+    }
+
+    // 編輯標註時指標用於選取元素，指到編號只標示清單列
+    if (pointed && inspectOn) {
+      return;
+    }
+
+    var outline = document.createElement('div');
+    outline.className = 'shell-mark-outline';
+    outline.style.left = active.rect.x * scale + 'px';
+    outline.style.top = active.rect.y * scale + 'px';
+    outline.style.width = active.rect.width * scale + 'px';
+    outline.style.height = active.rect.height * scale + 'px';
+
+    if (active.mark.color) {
+      outline.style.borderColor = active.mark.color;
+    }
+
+    el.overlay.insertBefore(outline, el.overlay.firstChild);
+    linkNodes.push(outline);
+
+    if (pointed) {
+      renderMarkTip(pointed, el.overlay.clientWidth, el.overlay.clientHeight);
+    }
+  }
+
+  function renderMarkTip(item, width, height) {
+    var tip = document.createElement('div');
+    tip.className = 'shell-mark-tip';
+    addElement(tip, 'div', item.mark.title, 'shell-mark-tip-title');
+    addElement(tip, 'div', item.mark.text, 'shell-mark-tip-text');
+    el.overlay.appendChild(tip);
+    linkNodes.push(tip);
+
+    // 依下方、上方、右側、左側的順序，選蓋住最少編號的位置；放不下的位置會被推回而蓋住自己的編號
+    var gap = MARK_SIZE / 2 + 6;
+    var side = item.halfWidth + 6;
+    var tipWidth = tip.offsetWidth;
+    var tipHeight = tip.offsetHeight;
+    var best = null;
+
+    [
+      [item.left - item.halfWidth, item.top + gap],
+      [item.left - item.halfWidth, item.top - gap - tipHeight],
+      [item.left + side, item.top - MARK_SIZE / 2],
+      [item.left - side - tipWidth, item.top - MARK_SIZE / 2]
+    ].forEach(function (place) {
+      var left = clamp(place[0], 0, Math.max(0, width - tipWidth));
+      var top = clamp(place[1], 0, Math.max(0, height - tipHeight));
+      var covered = placed.reduce(function (total, other) {
+        var hit = other.left + other.halfWidth > left && other.left - other.halfWidth < left + tipWidth &&
+          other.top + MARK_SIZE / 2 > top && other.top - MARK_SIZE / 2 < top + tipHeight;
+        return total + (!hit ? 0 : other === item ? placed.length : 1);
+      }, 0);
+
+      if (!best || covered < best.covered) {
+        best = { left: left, top: top, covered: covered };
+      }
+    });
+
+    tip.style.left = best.left + 'px';
+    tip.style.top = best.top + 'px';
+  }
+
+  function setPointed(key) {
+    if (key === pointedKey) {
+      return;
+    }
+
+    pointedKey = key;
+    markPointedLine();
+    emit('demo-shell:mark-pointed', { key: key.indexOf('m:') === 0 ? key.slice(2) : '' });
+  }
+
+  function markPointedLine() {
+    Object.keys(annotationLines).forEach(function (key) {
+      annotationLines[key].classList.toggle('shell-linked', key === pointedKey);
+    });
+  }
+
+  // 滑過或以鍵盤、點選聚焦清單列時，標示畫面上對應的元素
+  function linkLine(node, key) {
+    node.tabIndex = 0;
+    node.classList.add('shell-linkable');
+    node.addEventListener('mouseenter', function () {
+      hoverKey = key;
+      pointer = null;
+      renderLink();
+    });
+    node.addEventListener('mouseleave', function () {
+      hoverKey = '';
+      renderLink();
+    });
+    node.addEventListener('focusin', function () {
+      focusKey = key;
+      renderLink();
+    });
+    node.addEventListener('focusout', function () {
+      focusKey = '';
+      renderLink();
+    });
+  }
+
+  function onPointer(message) {
+    pointer = typeof message.x === 'number' && typeof message.y === 'number' ? { x: message.x, y: message.y } : null;
+
+    var pointed = findPointed();
+
+    // 指到的編號沒有改變時不重畫
+    if ((pointed ? pointed.mark.key : '') !== pointedKey) {
+      renderLink();
+    }
   }
 
   function clearMissingTimer(key) {
@@ -572,6 +755,9 @@
     Object.keys(missingTimers).forEach(clearMissingTimer);
     rects = {};
     missingKeys = {};
+    pointer = null;
+    placed = [];
+    linkNodes = [];
   }
 
   function setMissing(mark, missing) {
@@ -619,6 +805,7 @@
         missingTimers[item.key] = window.setTimeout(function () {
           delete missingTimers[item.key];
           setMissing(mark, true);
+          renderLink();
         }, MISSING_MS);
       }
     });
@@ -819,6 +1006,8 @@
       onState(message);
     } else if (message.type === 'marks:rects' && Array.isArray(message.items)) {
       onRects(message);
+    } else if (message.type === 'marks:pointer') {
+      onPointer(message);
     } else if (message.type === 'annotate:pick' && inspectOn && message.pick && typeof message.pick === 'object') {
       onPick(message);
     } else if (message.type === 'annotate:cancel') {
@@ -1115,14 +1304,28 @@
   }
 
   function renderAnnotationList() {
+    // 移除清單列時不一定觸發離開事件，先清掉指向舊列的狀態
+    hoverKey = hoverKey.indexOf('a:') === 0 ? '' : hoverKey;
+    focusKey = focusKey.indexOf('a:') === 0 ? '' : focusKey;
+
     // 編輯中不受「畫面解說」開關影響，且不重建輸入欄
     if (editing) {
+      annotationLines = {};
       renderEditors();
       return;
     }
 
     var dialog = currentDialog();
+    var focused = Object.keys(annotationLines).filter(function (key) {
+      return annotationLines[key] === document.activeElement;
+    })[0];
 
+    // 位置改變後同序號是另一個元素，不還原焦點
+    var place = [currentDocId, position.screenIndex, position.viewId, position.dialogId].join('|');
+    var samePlace = place === annotationPlace;
+
+    annotationPlace = place;
+    annotationLines = {};
     clear(el.annotationList);
 
     if (el.annotationHeading) {
@@ -1161,7 +1364,18 @@
       }
 
       el.annotationList.appendChild(line);
+
+      if (hasText(note.anchor)) {
+        annotationLines['a:' + index] = line;
+        linkLine(line, 'a:' + index);
+      }
     });
+
+    markPointedLine();
+
+    if (samePlace && focused && annotationLines[focused]) {
+      annotationLines[focused].focus({ preventScroll: true });
+    }
   }
 
   function updateAnnotationToggle() {
@@ -1565,6 +1779,7 @@
     input.addEventListener('input', function () {
       item.text = input.value;
       updateTextBar();
+      renderOverlay();
     });
     item.input = input;
     return input;
@@ -2258,6 +2473,15 @@
       deviceSelect.setAttribute('title', '目前 ' + sizeText);
     }
 
+    // 預覽的寬度、縮放或所在位置改變後，畫面端先前回報的指標位置不再對應同一處
+    var frameRect = el.frame.getBoundingClientRect();
+    var place = [width, scale, frameRect.left, frameRect.top].join('|');
+
+    if (place !== framePlace) {
+      framePlace = place;
+      pointer = null;
+    }
+
     renderOverlay();
   }
 
@@ -2710,7 +2934,12 @@
     },
     setInspect: function (on) {
       inspectOn = !!on;
+      renderLink();
       sendState();
+    },
+    // 標註清單列與畫面標記的對照，key 與 setMarkers 的 key 相同
+    linkMarker: function (node, key) {
+      linkLine(node, 'm:' + key);
     },
     setMarkers: function (list) {
       markers = toArray(list).slice();
@@ -2719,6 +2948,8 @@
       markers.forEach(function (marker) {
         keys['m:' + marker.key] = true;
       });
+      hoverKey = hoverKey.indexOf('m:') === 0 && !keys[hoverKey] ? '' : hoverKey;
+      focusKey = focusKey.indexOf('m:') === 0 && !keys[focusKey] ? '' : focusKey;
       Object.keys(missingTimers).concat(Object.keys(missingKeys)).forEach(function (key) {
         if (key.indexOf('m:') === 0 && !keys[key]) {
           clearMissingTimer(key);
@@ -2730,6 +2961,14 @@
       sendState();
     }
   };
+
+  // 觸控點選編號後文字會留著，點外框任一處時收起
+  document.addEventListener('pointerdown', function () {
+    if (pointer) {
+      pointer = null;
+      renderOverlay();
+    }
+  }, true);
 
   document.addEventListener('DOMContentLoaded', init);
 })();

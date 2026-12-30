@@ -14,6 +14,8 @@
   var AGENT_SOURCE = 'demo-annotate-agent';
   var MARK = 'data-demo-annotate';
   var POLL_MS = 100;
+  // 觸控在螢幕上移動超過這個距離（px）視為捲動或拖曳，不算點選
+  var TAP_MOVE_LIMIT = 10;
   var VIEW_HINT = '目前只能查看。要新增、修改或刪除，請切到「編輯」。';
   var TEXT_EDITING_REASON = '先儲存或取消說明文字的編輯';
   var LAYER_SCHEMA = 'ui-demo-annotation-layer.v1';
@@ -49,6 +51,10 @@
     var tracked = [];
     var lastRects = '';
     var frameRequest = null;
+    var pointer = null;
+    var pointerRequest = null;
+    var pointerIsTouch = false;
+    var touchStart = null;
     var BLOCKED_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'];
 
     function isMarked(node) {
@@ -246,6 +252,7 @@
 
       lastState = key;
       state.showFailed = !!showFailed;
+      dropTouch();
       post('screen:state', state);
     }
 
@@ -380,6 +387,69 @@
 
       if (tracked.length > 0 && frameRequest === null) {
         frameRequest = window.requestAnimationFrame(trackFrame);
+      }
+    }
+
+    // 編號畫在外框疊層且不攔截指標，由畫面端回報指標位置供外框判斷；每格最多送一次
+    function queuePointer(next) {
+      pointer = next;
+
+      if (tracked.length > 0 && pointerRequest === null) {
+        pointerRequest = window.requestAnimationFrame(function () {
+          pointerRequest = null;
+          post('marks:pointer', pointer || {});
+        });
+      }
+    }
+
+    function onPointerMove(event) {
+      pointerIsTouch = event.pointerType === 'touch';
+      queuePointer({ x: event.clientX, y: event.clientY });
+    }
+
+    // 子頁或彈窗改變後，先前觸控的位置不再對應畫面上的元素，按住中的觸控放開時也不回報。
+    // 滑鼠的位置不捨棄，尚未送出者照常送出
+    function dropTouch() {
+      touchStart = null;
+
+      if (pointerIsTouch) {
+        pointer = null;
+      }
+    }
+
+    // 觸控按下時還分不出點選、捲動或拖曳，等放開手指才回報位置
+    function onPointerDown(event) {
+      if (event.pointerType === 'touch') {
+        // 預覽可能縮小，以螢幕座標計算才是手指實際移動的距離
+        touchStart = { id: event.pointerId, x: event.screenX, y: event.screenY };
+      } else {
+        onPointerMove(event);
+      }
+    }
+
+    function onHoverMove(event) {
+      if (event.pointerType !== 'touch') {
+        onPointerMove(event);
+      } else if (touchStart && event.pointerId === touchStart.id &&
+        Math.hypot(event.screenX - touchStart.x, event.screenY - touchStart.y) > TAP_MOVE_LIMIT) {
+        touchStart = null;
+        queuePointer(null);
+      }
+    }
+
+    function onPointerUp(event) {
+      if (event.pointerType !== 'touch') {
+        onPointerMove(event);
+      } else if (touchStart && event.pointerId === touchStart.id) {
+        touchStart = null;
+        onPointerMove(event);
+      }
+    }
+
+    // 觸控放開手指也會觸發離開，保留位置讓說明留在畫面上
+    function onPointerOut(event) {
+      if (!event.relatedTarget && event.pointerType !== 'touch') {
+        queuePointer(null);
       }
     }
 
@@ -532,6 +602,15 @@
         showView(message.viewId);
       }
     });
+
+    window.addEventListener('pointermove', onHoverMove, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointerout', onPointerOut, true);
+    // 觸控開始捲動時觸發，編號會移到別處，不保留原位置
+    window.addEventListener('pointercancel', function () {
+      queuePointer(null);
+    }, true);
 
     var initial = readState();
     lastState = JSON.stringify(initial);
@@ -2588,6 +2667,7 @@
           }
         }], undefined, undefined, true);
       });
+      shell.linkMarker(row.node, item.key);
       return row;
     }
 
@@ -2715,6 +2795,9 @@
     // 標記在檢視與編輯狀態顯示
     function syncMarkers() {
       var markers = [];
+      var checked = store.state().layers.filter(function (entry) {
+        return entry.visible;
+      }).length;
 
       if (mode !== 'off') {
         markers = noteItems().map(function (item) {
@@ -2726,7 +2809,9 @@
             selector: item.note.pick.selector,
             tagName: item.note.pick.tagName,
             label: item.label,
-            color: item.color
+            color: item.color,
+            title: '標註 ' + item.label + (checked > 1 ? '　' + item.layerName : ''),
+            text: item.note.comment || '（未填修改意見）'
           };
         });
       }
@@ -3122,6 +3207,12 @@
       }
 
       renderList();
+    });
+
+    document.addEventListener('demo-shell:mark-pointed', function (event) {
+      Object.keys(noteRows).forEach(function (key) {
+        noteRows[key].node.classList.toggle('shell-linked', key === event.detail.key);
+      });
     });
 
     window.addEventListener('storage', function (event) {
