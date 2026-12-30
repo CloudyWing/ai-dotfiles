@@ -36,7 +36,10 @@ body {
   background: var(--shell-surface);
 }
 
+/* 工具列優先取得寬度，標題區用剩餘空間 */
 .shell-heading {
+  flex: 1 1 0;
+  min-width: 160px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -54,15 +57,38 @@ body {
   color: var(--shell-text-muted);
 }
 
+.shell-status {
+  color: var(--shell-accent);
+}
+
+.shell-status:empty {
+  display: none;
+}
+
 .shell-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
 }
 
-.shell-viewport-group {
+.shell-viewport-group,
+.shell-annotate-group {
   display: flex;
+  align-items: center;
   gap: 4px;
+}
+
+.shell-tools .shell-btn,
+.shell-annotate-label,
+.shell-preview-size {
+  white-space: nowrap;
+}
+
+.shell-preview-size {
+  color: var(--shell-text-muted);
+  font-size: 12px;
 }
 
 .shell-btn {
@@ -77,6 +103,15 @@ body {
 
 .shell-btn:hover {
   border-color: var(--shell-accent);
+}
+
+.shell-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.shell-btn:disabled:hover {
+  border-color: var(--shell-border);
 }
 
 .shell-btn-active {
@@ -117,6 +152,11 @@ body {
 .shell-nav-item {
   margin-bottom: 4px;
   border-radius: 4px;
+}
+
+.shell-nav-sublist {
+  margin-top: 4px;
+  padding-left: 20px;
 }
 
 .shell-nav-item-invalid {
@@ -166,23 +206,69 @@ body {
 .shell-frame-wrap {
   position: relative;
   flex: 0 0 auto;
+  align-self: flex-start;
   margin: 0 auto;
-  height: 100%;
   background: #fff;
   border: 1px solid var(--shell-border);
   border-radius: 4px;
 }
 
-.shell-frame {
-  display: block;
+.shell-frame-clip {
+  position: relative;
   width: 100%;
   height: 100%;
+  overflow: hidden;
+}
+
+.shell-frame {
+  display: block;
   border: 0;
+  transform-origin: 0 0;
+}
+
+.shell-handle {
+  position: absolute;
+  padding: 0;
+  background: var(--shell-border);
+  border: 0;
+  border-radius: 4px;
+  touch-action: none;
+}
+
+.shell-handle:hover,
+.shell-handle:focus-visible {
+  background: var(--shell-accent);
+  outline: none;
+}
+
+.shell-handle-right {
+  top: 0;
+  left: calc(100% + 2px);
+  width: 8px;
+  height: 100%;
+  cursor: ew-resize;
+}
+
+.shell-handle-bottom {
+  top: calc(100% + 2px);
+  left: 0;
+  width: 100%;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.shell-handle-corner {
+  top: calc(100% + 2px);
+  left: calc(100% + 2px);
+  width: 8px;
+  height: 8px;
+  cursor: nwse-resize;
 }
 
 .shell-overlay {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
 }
 
@@ -196,12 +282,15 @@ body {
   font-size: 12px;
   font-weight: 700;
   color: #fff;
-  pointer-events: auto;
-  cursor: default;
+  pointer-events: none;
   background: #d9480f;
   border: 2px solid #fff;
   border-radius: 50%;
   transform: translate(-50%, -50%);
+}
+
+.shell-marker {
+  border-radius: 4px;
 }
 
 .shell-panel {
@@ -292,14 +381,25 @@ body {
   font-size: 13px;
 }
 
+.shell-inspect-panel [hidden] {
+  display: none;
+}
+
 .shell-inspect-header {
+  position: sticky;
+  top: -12px;
+  z-index: 1;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  background: var(--shell-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
 }
 
-.shell-inspect-line {
+.shell-inspect-line,
+.shell-inspect-view {
   margin: 0 0 4px;
   line-height: 1.5;
   word-break: break-all;
@@ -310,14 +410,43 @@ body {
   color: var(--shell-text-muted);
 }
 
+.shell-inspect-details {
+  margin: 0 0 8px;
+}
+
+.shell-inspect-details > summary {
+  padding: 4px 0;
+  cursor: pointer;
+}
+
 .shell-inspect-message {
   margin: 0 0 8px;
   color: var(--shell-accent);
+  word-break: break-all;
+}
+
+.shell-inspect-listhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+/* 捲到訊息或確認區時，避開固定在頂端的標題列 */
+.shell-inspect-message,
+.shell-inspect-confirm {
+  scroll-margin-top: 48px;
 }
 
 .shell-inspect-subheading {
-  margin: 12px 0 4px;
+  margin: 0;
   font-weight: 600;
+}
+
+.shell-inspect-input {
+  margin-top: 4px;
 }
 
 .shell-inspect-input {
@@ -336,11 +465,157 @@ body {
 .shell-inspect-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
-.shell-inspect-list {
-  padding-left: 20px;
+.shell-inspect-status {
   margin: 0 0 8px;
+  color: var(--shell-text-muted);
+}
+
+.shell-inspect-confirm {
+  padding: 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--shell-accent);
+  border-radius: 4px;
+}
+
+.shell-note-list {
+  padding: 0;
+  margin: 0 0 8px;
+  list-style: none;
   line-height: 1.5;
+}
+
+.shell-note-item {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.shell-layer-chooser {
+  padding: 8px;
+  margin: 8px 0;
+  border: 1px solid var(--shell-border);
+  border-radius: 6px;
+}
+
+.shell-layer-current {
+  margin-bottom: 8px;
+}
+
+.shell-layer-select-label {
+  display: block;
+  font-weight: 600;
+}
+
+.shell-layer-select-label .shell-inspect-input {
+  margin: 4px 0;
+  font-weight: 400;
+}
+
+.shell-layer-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  line-height: 1.5;
+}
+
+.shell-layer-item {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.shell-layer-check {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.shell-layer-check input {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.shell-layer-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--shell-accent);
+  border: 1px solid var(--shell-accent);
+  border-radius: 4px;
+}
+
+.shell-layer-actions,
+.shell-layer-more {
+  padding-left: 20px;
+}
+
+.shell-layer-more {
+  margin-top: 4px;
+}
+
+.shell-layer-footer {
+  margin-top: 8px;
+}
+
+.shell-layer-list[hidden] + .shell-layer-footer {
+  margin-top: 0;
+}
+
+.shell-layer-form {
+  margin-top: 4px;
+}
+
+.shell-layer-form .shell-inspect-input {
+  margin: 4px 0;
+}
+
+.shell-layer-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 0;
+  font-weight: 600;
+}
+
+.shell-layer-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shell-layer-actions {
+  margin-top: 4px;
+}
+
+.shell-layer-swatch {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 4px;
+}
+
+.shell-layer-name,
+.shell-note-title,
+.shell-note-comment {
+  min-width: 0;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
+.shell-layer-name {
+  font-weight: 600;
+}
+
+.shell-layer-count {
+  flex: 0 0 auto;
+}
+
+.shell-note-missing {
+  color: var(--shell-accent);
 }

@@ -8,47 +8,59 @@
   <link rel="stylesheet" href="screen.css">
 </head>
 <body data-screen-id="screen-template">
-  <div class="page"></div>
+  <!-- data-screen-id 等於 demo-data.js 的 screens[].id。子頁容器標 data-view-id（等於 views[].id），同一時間只顯示一個；
+       彈窗標 data-dialog-id（等於 dialogs[].id），關閉時從 DOM 移除或為 display: none；註解的對應元素標 data-anchor，值在本檔內唯一。
+       沒有子頁的畫面不寫 data-view-id。 -->
+  <div class="page">
+    <section data-view-id="list">
+      <p data-anchor="list-content">＜清單內容＞</p>
+      <button type="button" data-open-view="detail">＜明細＞</button>
+      <button type="button" data-open-dialog="sample-dialog">＜修改＞</button>
+    </section>
+    <section data-view-id="detail" hidden>
+      <p data-anchor="detail-content">＜明細內容＞</p>
+      <button type="button" data-open-view="list">＜返回＞</button>
+    </section>
+  </div>
+  <dialog data-dialog-id="sample-dialog">
+    <p data-anchor="dialog-content">＜彈窗內容＞</p>
+    <form method="dialog"><button type="submit">＜關閉＞</button></form>
+  </dialog>
   <script>
-    // 標註模式的接收端：只回應外框送來的 annotate:start 與 annotate:stop，首次收到 start 時才載入 ../annotate.js。
+    (function () {
+      // 外框由此直接開啟子頁，畫面內的頁籤、步驟按鈕也呼叫同一個函式：關閉所有彈窗後顯示指定子頁。
+      // 流程步驟須能以固定資料直接顯示，不要求先完成前一步。
+      window.showDemoView = function (viewId) {
+        Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), function (dialog) {
+          dialog.close();
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('[data-view-id]'), function (view) {
+          view.hidden = view.getAttribute('data-view-id') !== viewId;
+        });
+      };
+
+      Array.prototype.forEach.call(document.querySelectorAll('[data-open-view]'), function (button) {
+        button.addEventListener('click', function () {
+          window.showDemoView(button.getAttribute('data-open-view'));
+        });
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-open-dialog]'), function (button) {
+        button.addEventListener('click', function () {
+          document.querySelector('[data-dialog-id="' + button.getAttribute('data-open-dialog') + '"]').showModal();
+        });
+      });
+    }());
+  </script>
+  <script>
+    // 僅在外框的 iframe 內載入畫面端代理；直接開啟畫面檔時不載入。
     (function () {
       if (window.parent === window) {
         return;
       }
 
-      window.addEventListener('message', function (event) {
-        var message = event.data;
-
-        if (event.source !== window.parent || !message || message.source !== 'demo-shell') {
-          return;
-        }
-
-        if (message.type === 'annotate:stop') {
-          if (window.DemoAnnotateAgent) {
-            window.DemoAnnotateAgent.stop();
-          }
-
-          return;
-        }
-
-        if (message.type !== 'annotate:start') {
-          return;
-        }
-
-        if (window.DemoAnnotateAgent) {
-          window.DemoAnnotateAgent.start();
-          return;
-        }
-
-        var script = document.createElement('script');
-        script.src = '../annotate.js';
-        script.onload = function () {
-          if (window.DemoAnnotateAgent) {
-            window.DemoAnnotateAgent.start();
-          }
-        };
-        document.head.appendChild(script);
-      });
+      var script = document.createElement('script');
+      script.src = '../annotate.js';
+      document.body.appendChild(script);
     }());
   </script>
 </body>

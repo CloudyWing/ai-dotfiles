@@ -1,6 +1,7 @@
 ---
 status: accepted
 date: 2026-12-20
+partially-superseded-by: 0067
 ---
 
 # ADR-0061：Demo 的標註模式以訊息協定與獨立腳本實作

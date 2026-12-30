@@ -1,6 +1,7 @@
 ---
 status: accepted
 date: 2026-12-10
+partially-superseded-by: 0066
 ---
 
 # ADR-0058：Demo 外框依讀者分為客戶版與開發版

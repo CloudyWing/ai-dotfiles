@@ -12,12 +12,20 @@
       <div class="shell-heading">
         <h1 class="shell-title" id="shellTitle">UI Demo</h1>
         <p class="shell-note">畫面資料皆為示意用固定資料，操作僅供預覽。</p>
+        <p class="shell-note shell-status" id="restoreNotice" role="status"></p>
       </div>
       <div class="shell-tools">
         <button type="button" class="shell-btn" id="annotationToggle" aria-pressed="false">註解模式：關</button>
-        <button type="button" class="shell-btn" id="inspectToggle" aria-pressed="false">標註模式：關</button>
-        <button type="button" class="shell-btn" id="resetDemo">重設畫面</button>
+        <div class="shell-annotate-group" id="annotateMode" role="group" aria-label="標註">
+          <span class="shell-annotate-label">標註</span>
+          <button type="button" class="shell-btn shell-btn-active" id="annotateOff" aria-pressed="true">關閉</button>
+          <button type="button" class="shell-btn" id="annotateView" aria-pressed="false">檢視</button>
+          <button type="button" class="shell-btn" id="annotateEdit" aria-pressed="false" disabled>編輯</button>
+        </div>
+        <button type="button" class="shell-btn" id="layerPanelToggle" aria-pressed="false">標註清單</button>
+        <button type="button" class="shell-btn" id="resetDemo">還原畫面資料</button>
         <div class="shell-viewport-group" id="viewportGroup" role="group"></div>
+        <span class="shell-preview-size" id="previewSize"></span>
         <button type="button" class="shell-btn" id="panelToggle">收合說明</button>
       </div>
     </header>
@@ -30,8 +38,10 @@
 
       <main class="shell-stage">
         <div class="shell-frame-wrap" id="frameWrap">
-          <iframe class="shell-frame" id="screenFrame" title="Demo 畫面"></iframe>
-          <div class="shell-overlay" id="annotationOverlay"></div>
+          <div class="shell-frame-clip">
+            <iframe class="shell-frame" id="screenFrame" title="Demo 畫面"></iframe>
+            <div class="shell-overlay" id="annotationOverlay"></div>
+          </div>
         </div>
       </main>
 
