@@ -9,29 +9,37 @@
 <body data-edition="client">
   <div class="shell-root">
     <header class="shell-topbar">
+      <button type="button" class="shell-btn shell-nav-toggle" id="navToggle" aria-expanded="false" aria-controls="screenNav">畫面清單</button>
       <div class="shell-heading">
-        <h1 class="shell-title" id="shellTitle">UI Demo</h1>
-        <p class="shell-note">畫面資料皆為示意用固定資料，操作僅供預覽。</p>
+        <div class="shell-title-row">
+          <h1 class="shell-title" id="shellTitle">UI Demo</h1>
+          <span class="shell-tag" title="畫面資料皆為示意用固定資料，操作僅供預覽。">示意資料<span class="shell-visually-hidden">：畫面資料皆為示意用固定資料，操作僅供預覽。</span></span>
+        </div>
         <p class="shell-note shell-status" id="restoreNotice" role="status"></p>
       </div>
       <div class="shell-tools">
-        <button type="button" class="shell-btn" id="annotationToggle" aria-pressed="false">註解模式：關</button>
-        <div class="shell-annotate-group" id="annotateMode" role="group" aria-label="標註">
-          <span class="shell-annotate-label">標註</span>
-          <button type="button" class="shell-btn shell-btn-active" id="annotateOff" aria-pressed="true">關閉</button>
-          <button type="button" class="shell-btn" id="annotateView" aria-pressed="false">檢視</button>
-          <button type="button" class="shell-btn" id="annotateEdit" aria-pressed="false" disabled>編輯</button>
+        <div class="shell-tool-group">
+          <div class="shell-viewport-group" id="viewportGroup" role="group" aria-label="預覽寬度"></div>
+          <button type="button" class="shell-btn" id="resetDemo">還原畫面資料</button>
         </div>
-        <button type="button" class="shell-btn" id="layerPanelToggle" aria-pressed="false">標註清單</button>
-        <button type="button" class="shell-btn" id="resetDemo">還原畫面資料</button>
-        <div class="shell-viewport-group" id="viewportGroup" role="group"></div>
-        <span class="shell-preview-size" id="previewSize"></span>
-        <button type="button" class="shell-btn" id="panelToggle">收合說明</button>
+        <div class="shell-tool-group">
+          <button type="button" class="shell-btn" id="annotationToggle" aria-pressed="false">畫面解說：關</button>
+          <div class="shell-annotate-group" id="annotateMode" role="group" aria-label="標註">
+            <span class="shell-annotate-label">標註</span>
+            <button type="button" class="shell-btn shell-btn-active" id="annotateOff" aria-pressed="true">關閉</button>
+            <button type="button" class="shell-btn" id="annotateView" aria-pressed="false">檢視</button>
+            <button type="button" class="shell-btn" id="annotateEdit" aria-pressed="false" disabled>編輯</button>
+          </div>
+        </div>
+        <div class="shell-tool-group">
+          <button type="button" class="shell-btn" id="panelToggle" aria-expanded="true" aria-controls="infoPanel">收合面板</button>
+        </div>
       </div>
     </header>
 
     <div class="shell-body">
-      <nav class="shell-nav">
+      <div class="shell-nav-backdrop" id="navBackdrop" hidden></div>
+      <nav class="shell-nav" id="screenNav" aria-label="畫面清單">
         <p class="shell-nav-heading">畫面清單</p>
         <ul class="shell-nav-list" id="screenList"></ul>
       </nav>
@@ -46,23 +54,34 @@
       </main>
 
       <aside class="shell-panel" id="infoPanel">
-        <section class="shell-panel-section">
-          <h2 class="shell-panel-heading">畫面用途</h2>
-          <p class="shell-panel-text" id="screenSummary"></p>
-        </section>
-        <section class="shell-panel-section">
-          <h2 class="shell-panel-heading">待確認業務問題</h2>
-          <ul class="shell-annotation-list" id="businessList"></ul>
-        </section>
-        <section class="shell-panel-section" id="annotationSection">
-          <h2 class="shell-panel-heading">註解</h2>
-          <ol class="shell-annotation-list" id="annotationList"></ol>
-        </section>
+        <div class="shell-folder-bar" id="folderBar" hidden></div>
+        <div class="shell-tabs" role="tablist" aria-label="面板內容">
+          <button type="button" class="shell-tab" id="tabInfo" role="tab" aria-selected="true" aria-controls="panelInfo" tabindex="0">畫面說明</button>
+          <button type="button" class="shell-tab" id="tabNotes" role="tab" aria-selected="false" aria-controls="panelNotes" tabindex="-1">標註（0）</button>
+        </div>
+        <div class="shell-tabpanel" id="panelInfo" role="tabpanel" aria-labelledby="tabInfo" tabindex="0">
+          <p class="shell-store-note">存在 Demo 資料夾，拿到資料夾的人都看得到。</p>
+          <div class="shell-text-bar" id="textBar"></div>
+          <section class="shell-panel-section">
+            <h2 class="shell-panel-heading">畫面用途</h2>
+            <p class="shell-panel-text" id="screenSummary"></p>
+          </section>
+          <section class="shell-panel-section">
+            <h2 class="shell-panel-heading">待確認業務問題</h2>
+            <ul class="shell-annotation-list" id="businessList"></ul>
+          </section>
+          <section class="shell-panel-section" id="annotationSection">
+            <h2 class="shell-panel-heading">畫面解說</h2>
+            <ol class="shell-annotation-list" id="annotationList"></ol>
+          </section>
+        </div>
+        <div class="shell-tabpanel" id="panelNotes" role="tabpanel" aria-labelledby="tabNotes" hidden></div>
       </aside>
     </div>
   </div>
 
   <script src="demo-data.js"></script>
+  <script src="demo-text.js"></script>
   <script src="shell.js"></script>
   <script src="annotate.js"></script>
 </body>

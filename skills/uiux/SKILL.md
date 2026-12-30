@@ -192,23 +192,24 @@ policy.allow_implicit_invocation: true
 
 ## Demo 驗收
 
-`Analyst` 驗收 `Prototyper` 產出時逐項核對下列清單，驗收程序與嚴重度映射見 `workflow-orchestration` skill「Design 與 Demo 驗收」。需要在瀏覽器操作的檢查項（如寬度切換、註解模式與標註狀態、互動範圍）以本機 http 服務提供 Demo 目錄後取證，不以 `file://` 取證；雙擊 `file://` 開啟列為人工確認項目，方式見 `workflow-orchestration` skill「Design 與 Demo 驗收」第 2 步。
+`Analyst` 驗收 `Prototyper` 產出時逐項核對下列清單，驗收程序與嚴重度映射見 `workflow-orchestration` skill「Design 與 Demo 驗收」。需要在瀏覽器操作的檢查項（如寬度切換、畫面解說開關與標註狀態、互動範圍）以本機 http 服務提供 Demo 目錄後取證，不以 `file://` 取證；雙擊 `file://` 開啟列為人工確認項目，方式見 `workflow-orchestration` skill「Design 與 Demo 驗收」第 2 步。
 
 | 檢查項目 | 判定依據 |
 | --- | --- |
 | 產品文案與設計註記分離 | 依文案用途判定，保留日期格式提示、必填錯誤、空資料引導與業務備註；設計理由、開發註記、模擬限制與待確認項只放外框或交接資料，不以「說明」「備註」字面搜尋直接否決。誤刪產品提示或畫面含設計註記為 Major；無行為影響的標點為 Minor |
-| 註解關閉後為純成品外觀 | 關閉註解模式後，畫面上不存在編號氣泡或標註元素 |
+| 畫面解說關閉後為純成品外觀 | 關閉畫面解說與標註後，畫面上不存在編號氣泡或標註元素 |
 | 視覺數值對得回基準檔 | 所用色彩與間距逐項對照呼叫端指定且與 app-name 相符的 baseline-path「已統一慣例」或 confirmed-choices 的使用者確認來源 |
 | 版面決策說明表存在 | 表格具備三層歸類，且理由欄以業務行為陳述而非視覺詞彙 |
 | 畫面覆蓋完整 | 需求摘要涵蓋的畫面皆已產出，無遺漏 |
-| 子頁列入清單 | 每個功能各為一筆 `screens`；頁籤、流程步驟與明細頁各為所屬功能 `views` 的一筆。畫面檔的 `data-view-id` 集合與 `views[].id` 相同，每個子頁有非空 `summary` 與至少一筆自己的註解，彈窗登記在 `dialogs` 而不列入清單。多個功能收成一筆、子頁未登記，或子頁共用說明或註解為 Major |
-| 編號對應元素 | 每筆註解有 `anchor`，對到所屬子頁或彈窗內的一個 `data-anchor` 元素，且該值在同一個畫面檔內不重複；切換子頁、開關彈窗與改變預覽大小後，編號仍在對應元素上。對不到元素或顯示其他子頁的編號為 Major |
+| 子頁列入清單 | 每個功能各為一筆 `screens`；頁籤、流程步驟與明細頁各為所屬功能 `views` 的一筆。畫面檔的 `data-view-id` 集合與 `views[].id` 相同，每個子頁有非空 `summary` 與至少一筆自己的畫面解說，彈窗登記在 `dialogs` 而不列入清單。多個功能收成一筆、子頁未登記，或子頁共用說明或畫面解說為 Major |
+| 編號對應元素 | 每筆畫面解說有 `anchor`，對到所屬子頁或彈窗內的一個 `data-anchor` 元素，且該值在同一個畫面檔內不重複；切換子頁、開關彈窗與改變預覽大小後，編號仍在對應元素上。對不到元素或顯示其他子頁的編號為 Major |
 | 替身外觀有對應樣本頁 | 每個 samplePath 可讀且與 baseline-path 指定 app 相同；對照樣本與 Demo 的標記／CSS 及可見外觀。靜態無法重現者保留限制，不宣稱通過。主要元件無依據或對應錯誤為 Major；單一可定位路徑筆誤為 Minor |
 | 替身清單存在 | 外框版本 `demo-data.js` 的 substitutes 或精簡版交接資料，加上 Prototyper 回報，列每個替身名稱、來源與真實差異；無替身在回報明記「無替身」。清單缺失或替身未揭露為 Major；已揭露但一欄格式缺漏為 Minor |
-| 客戶版外框內容 | `client.html` 的說明面板只有畫面用途、待確認業務問題、註解三區，頁面原始碼不含版面層級、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據的區塊，外框不顯示 samplePath 與固定資料；入口載入 `annotate.js`，工具列有「標註」的「關閉」「檢視」「編輯」切換與「標註清單」按鈕，開啟後的標註浮動面板屬工具列功能，不計入說明面板三區；每筆 `businessQuestions` 的 `text` 為一句話，寫出要客戶決定的業務事項與影響的畫面行為，不含版面或技術用語，依據欄位依「依據標註」列；註解只寫業務規則或使用者可見行為，不含模擬限制。出現開發版專屬區塊、samplePath、固定資料，或 `client.html` 未載入 `annotate.js`、缺「標註」切換或「標註清單」按鈕為 Major；`businessQuestions` 的 `text` 混入版面或技術用語、句式不合，或註解混入模擬限制為 Minor |
-| 依據標註 | `businessQuestions` 每筆含 `why`、`bases`、`nature`（`推論` 另含 `inferredFrom`）；陳述業務規則的註解與每列 `layers` 含 `bases` 與 `nature`；位置依 `requirement-context` skill「依據標註」的對外寫法。缺依據、缺性質、仍為字串項目，或寫出檔案路徑與行號為 Major；單一欄位格式缺漏為 Minor |
-| 開發版外框內容 | `dev.html` 的說明面板依序有畫面用途、版面層級、待確認業務問題、設計待決定事項（含候選值）、技術驗證待辦、替身與真實元件（真實元件、差異、契約來源）、操作依據、註解，不顯示 samplePath、固定資料或自增區塊（如色彩來源）；入口載入 `annotate.js`，工具列有「標註」的「關閉」「檢視」「編輯」切換與「標註清單」按鈕，開啟後的標註浮動面板屬工具列功能，不計入說明面板區塊；技術驗證待辦未混入 `businessQuestions` 或 `designPending`。缺任一必列區塊、顯示 samplePath 或固定資料、含自增區塊，或 `dev.html` 未載入 `annotate.js`、缺「標註」切換或「標註清單」按鈕為 Major；項目歸類錯置或句式不合為 Minor |
-| 兩版共同畫面一致 | 客戶版與開發版同時請求時，兩個入口檔位於同一目錄，引用同一份 `screens/` 與 `demo-data.js`。兩版畫面不同源為 Major |
+| 客戶版外框內容 | `client.html` 的說明面板只有畫面用途、待確認業務問題、畫面解說三區，頁面原始碼不含版面層級、設計待決定事項、技術驗證待辦、替身與真實元件、操作依據的區塊，外框不顯示 samplePath 與固定資料；入口載入 `annotate.js`，工具列有「標註」的「關閉」「檢視」「編輯」切換，右側面板有「畫面說明」與「標註」兩個分頁，「標註」分頁不計入說明面板三區；每筆 `businessQuestions` 的 `text` 為一句話，寫出要客戶決定的業務事項與影響的畫面行為，不含版面或技術用語，依據欄位依「依據標註」列；畫面解說只寫業務規則或使用者可見行為，不含模擬限制。出現開發版專屬區塊、samplePath、固定資料，或 `client.html` 未載入 `annotate.js`、缺「標註」切換或任一分頁為 Major；`businessQuestions` 的 `text` 混入版面或技術用語、句式不合，或畫面解說混入模擬限制為 Minor |
+| 依據標註 | `businessQuestions` 每筆含 `why`、`bases`、`nature`（`推論` 另含 `inferredFrom`），使用者在外框新增的項目（`addedByUser` 為 `true`）除外；陳述業務規則的畫面解說與每列 `layers` 含 `bases` 與 `nature`；位置依 `requirement-context` skill「依據標註」的對外寫法。缺依據、缺性質、仍為字串項目，或寫出檔案路徑與行號為 Major；單一欄位格式缺漏為 Minor |
+| 開發版外框內容 | `dev.html` 的說明面板依序有畫面用途、版面層級、待確認業務問題、設計待決定事項（含候選值）、技術驗證待辦、替身與真實元件（真實元件、差異、契約來源）、操作依據、畫面解說，不顯示 samplePath、固定資料或自增區塊（如色彩來源）；入口載入 `annotate.js`，工具列有「標註」的「關閉」「檢視」「編輯」切換，右側面板有「畫面說明」與「標註」兩個分頁，「標註」分頁不計入說明面板區塊；技術驗證待辦未混入 `businessQuestions` 或 `designPending`。缺任一必列區塊、顯示 samplePath 或固定資料、含自增區塊，或 `dev.html` 未載入 `annotate.js`、缺「標註」切換或任一分頁為 Major；項目歸類錯置或句式不合為 Minor |
+| 兩版共同畫面一致 | 客戶版與開發版同時請求時，兩個入口檔位於同一目錄，引用同一份 `screens/`、`demo-data.js` 與 `demo-text.js`。兩版畫面不同源為 Major |
+| 說明文字檔可編輯 | `demo-text.js` 為 `window.DemoText = ` 加純 JSON，`demoId` 與 `demo-data.js` 的 `id` 相同，`summary`、`businessQuestions` 與 `annotations` 都在此檔；開啟外框後「畫面說明」分頁有「編輯說明」。缺檔、無法解析或識別碼不同為 Major；同一欄位兩檔都有為 Minor |
 | 寬度切換符合支援裝置 | `demo-data.js` 的 `devices` 與需求摘要 `## Demo 版本` 的支援裝置逐項相同，外框寬度按鈕依此產生；只有一種寬度時不顯示切換。不符為 Major |
-| 互動未超出宣告範圍 | 實讀畫面事件路徑與 allowedOperations、fixedData、patternSources，核對無真實寫入／外部呼叫、還原回固定起點；註解開啟時仍可點選、捲動與換頁，編號不擋住點擊，關閉時移除編號與清單 DOM；切換畫面、子頁與還原後，註解開關維持原狀；businessQuestions 與 designPending 只顯示，不封鎖已確認操作。真實寫入、外部副作用或主要互動遺失為 Critical；能力超範圍、註解關閉後仍有編號、換頁或還原時自動改變註解開關，或還原錯誤為 Major；無行為影響的文字格式為 Minor |
+| 互動未超出宣告範圍 | 實讀畫面事件路徑與 allowedOperations、fixedData、patternSources，核對無真實寫入／外部呼叫、還原回固定起點；畫面解說開啟時仍可點選、捲動與換頁，編號不擋住點擊，關閉時移除編號與清單 DOM；切換畫面、子頁與還原後，畫面解說開關維持原狀；businessQuestions 與 designPending 不封鎖已確認操作。真實寫入、外部副作用或主要互動遺失為 Critical；能力超範圍、畫面解說關閉後仍有編號、換頁或還原時自動改變畫面解說開關，或還原錯誤為 Major；無行為影響的文字格式為 Minor |
 | 互動流程與基準記錄的操作模式一致 | 每項 patternSources 可定位基準的新增／編輯、刪除確認或查詢觸發來源，呈現方式與操作順序相符；未記錄者標 pending 並交回協調者，不自行設計。流程與來源相反、錯用 app 或未確認流程正式交付為 Major；來源標籤筆誤為 Minor |

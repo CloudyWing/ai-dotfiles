@@ -1,7 +1,8 @@
 /*
  * Demo 外框行為。
  * 僅使用原生 DOM API，不引入任何框架、CDN 資源、fetch 或 XHR。
- * 資料來源為 demo-data.js 掛載的 window.DemoData，確保 file:// 協定下可直接雙擊開啟。
+ * 資料來源為 demo-data.js 掛載的 window.DemoData 與 demo-text.js 掛載的 window.DemoText，確保 file:// 協定下可直接雙擊開啟。
+ * 畫面用途、待確認業務問題與畫面解說讀 DemoText，該位置沒有資料時讀 DemoData 的原欄位。
  * file:// 下外框讀不到 iframe 的文件，本檔是唯一以 window.postMessage 與畫面收發訊息的外框程式。
  * 外框送 { source: 'demo-shell', type: 'shell:state' | 'view:show' }；
  * 畫面端送 { source: 'demo-annotate-agent', type: 'screen:ready' | 'screen:state' | 'marks:rects' |
@@ -11,6 +12,8 @@
   'use strict';
 
   var data = window.DemoData || { title: 'UI Demo', screens: [] };
+  var textSource = window.DemoText && typeof window.DemoText === 'object' && window.DemoText.screens &&
+    typeof window.DemoText.screens === 'object' ? window.DemoText : null;
 
   var SHELL_SOURCE = 'demo-shell';
   var AGENT_SOURCE = 'demo-annotate-agent';
@@ -23,6 +26,10 @@
   var MAX_HEIGHT = 2000;
   var KEY_STEP = 10;
   var KEY_STEP_LARGE = 50;
+  var SIZE_TIP_MS = 1200;
+  var TEXT_FILE = 'demo-text.js';
+  // 與 shell.css 的窄視窗斷點一致
+  var NARROW_QUERY = '(max-width: 1023px)';
 
   // 目前位置。screenIndex 對應 data.screens，viewId 與 dialogId 沒有子頁或彈窗時為空字串。
   var position = { screenIndex: -1, viewId: '', dialogId: '' };
@@ -57,6 +64,32 @@
   var widthRange = null;
   var deviceButtons = [];
   var drag = null;
+  var sizeTip = null;
+  var sizeTipTimer = null;
+  // 窄視窗的寬度下拉選單與其「自訂大小」項目，拖拉調整後不屬任何裝置時顯示
+  var deviceSelect = null;
+  var customOption = null;
+  var navOpen = false;
+  // 說明文字：savedText 為目前視為已儲存的內容，fileText 與 downloadedText 用於判斷磁碟上的檔案是否被別人改過
+  var savedText = textSource ? clone(textSource) : null;
+  var fileText = textSource ? JSON.stringify(textSource) : '';
+  var downloadedText = '';
+  var editing = false;
+  var saving = false;
+  // 各位置編輯中的內容，以位置路徑為鍵；換畫面時保留
+  var drafts = {};
+  var editorKey = '';
+  var fileHandle = null;
+  var textUi = {};
+  // 連接的 Demo 資料夾只保留在記憶體，重新整理後須重新連接
+  var folderHandle = null;
+  var folderBroken = false;
+  var folderUi = null;
+  // 右側面板：目前分頁、是否收合，以及各分頁的捲動位置
+  var TAB_NAMES = ['info', 'notes'];
+  var activeTab = 'info';
+  var panelCollapsed = false;
+  var tabScroll = { info: 0, notes: 0 };
 
   // 外框版本由入口檔 body 的 data-edition 決定：client 為客戶版，dev 為開發版。
   // 缺少或未知值時以客戶版渲染，並於畫面清單下方提示。
@@ -85,9 +118,13 @@
     panel: document.getElementById('infoPanel'),
     panelToggle: document.getElementById('panelToggle'),
     resetDemo: document.getElementById('resetDemo'),
+    nav: document.getElementById('screenNav'),
+    navToggle: document.getElementById('navToggle'),
+    navBackdrop: document.getElementById('navBackdrop'),
     restoreNotice: document.getElementById('restoreNotice'),
     stage: document.getElementById('frameWrap').parentNode,
-    previewSize: document.getElementById('previewSize'),
+    tabs: { info: document.getElementById('tabInfo'), notes: document.getElementById('tabNotes') },
+    tabPanels: { info: document.getElementById('panelInfo'), notes: document.getElementById('panelNotes') },
     unregisteredNotice: null,
     legacyNotice: null
   };
@@ -98,6 +135,18 @@
 
   function toArray(value) {
     return Array.isArray(value) ? value : [];
+  }
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function isObject(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function hasOwn(owner, key) {
+    return Object.prototype.hasOwnProperty.call(owner, key);
   }
 
   function isValidFile(file) {
@@ -263,6 +312,7 @@
     button.textContent = text;
     button.addEventListener('click', function () {
       navigate(screenIndex, viewId);
+      closeNav();
     });
     item.appendChild(button);
     list.appendChild(item);
@@ -342,26 +392,83 @@
     return registered && position.dialogId ? findDialog(currentScreen(), position.dialogId) : null;
   }
 
-  // 彈窗開啟時只顯示該彈窗的註解
-  function currentAnnotations() {
+  // 說明文字的位置：畫面、子頁或彈窗在 DemoText 內的路徑；沒有識別字時回傳 null
+  function pagePath() {
+    var screen = currentScreen();
+
+    if (!screen || !hasText(screen.id)) {
+      return null;
+    }
+
+    if (!hasViews(screen)) {
+      return [screen.id];
+    }
+
+    return position.viewId ? [screen.id, 'views', position.viewId] : null;
+  }
+
+  // 彈窗開啟時只顯示該彈窗的畫面解說
+  function notesTarget() {
     if (!registered) {
-      return [];
+      return null;
     }
 
     if (position.dialogId) {
       var dialog = currentDialog();
-      return dialog ? toArray(dialog.annotations) : [];
+      var screen = currentScreen();
+
+      return dialog ? { path: hasText(screen.id) ? [screen.id, 'dialogs', position.dialogId] : null, source: dialog } : null;
     }
 
     var page = currentPage();
-    return page ? toArray(page.annotations) : [];
+    return page ? { path: pagePath(), source: page } : null;
+  }
+
+  function recordAt(root, path) {
+    var node = root && root.screens;
+
+    for (var i = 0; node && path && i < path.length; i++) {
+      node = isObject(node) && hasOwn(node, path[i]) ? node[path[i]] : null;
+    }
+
+    return path && isObject(node) ? node : null;
+  }
+
+  // DemoText 有這個欄位時以它為準（含空陣列），否則讀 DemoData 的原欄位
+  function textField(path, source, field) {
+    var record = recordAt(savedText, path);
+
+    return record && hasOwn(record, field) ? record[field] : source[field];
+  }
+
+  function draftAt(path) {
+    return path ? drafts[JSON.stringify(path)] : undefined;
+  }
+
+  // 編輯中刪除的項目以 null 佔位，讓其他項目的追蹤鍵維持不變
+  function currentAnnotations() {
+    var target = notesTarget();
+
+    if (!target) {
+      return [];
+    }
+
+    var draft = draftAt(target.path);
+
+    if (editing && draft && draft.annotations) {
+      return draft.annotations.map(function (item) {
+        return item.deleted ? null : withText(item);
+      });
+    }
+
+    return toArray(textField(target.path, target.source, 'annotations'));
   }
 
   function anchorSelector(anchor) {
     return '[data-anchor="' + String(anchor).replace(/["\\]/g, '\\$&') + '"]';
   }
 
-  // 目前位置要追蹤的標記：開啟中的註解，加上屬於此位置的標註
+  // 目前位置要追蹤的標記：開啟中的畫面解說，加上屬於此位置的標註
   function trackedMarks() {
     var marks = [];
     var context = getContext();
@@ -430,21 +537,27 @@
       }
 
       var side = (mark.annotation ? 'left:' : 'right:') + Math.round(rect.x) + ',' + Math.round(rect.y) + ',' + Math.round(rect.width);
-      var offset = (used[side] || 0) * MARK_STEP;
-      used[side] = (used[side] || 0) + 1;
-
-      var centerX = mark.annotation ? rect.x * scale + offset : (rect.x + rect.width) * scale - offset;
       var node = document.createElement('div');
       node.className = mark.annotation ? 'shell-bubble' : 'shell-bubble shell-marker';
       node.textContent = mark.label;
-      node.style.left = clamp(centerX, half, Math.max(half, width - half)) + 'px';
-      node.style.top = clamp(rect.y * scale, half, Math.max(half, height - half)) + 'px';
 
       if (mark.color) {
         node.style.background = mark.color;
       }
 
       el.overlay.appendChild(node);
+
+      // 帶清單代號的標記較寬，依實際寬度定位與錯開；一般編號維持原位置
+      var size = Math.max(node.offsetWidth || MARK_SIZE, MARK_SIZE);
+      var halfWidth = size / 2;
+      var offset = used[side] || 0;
+      used[side] = offset + size + MARK_STEP - MARK_SIZE;
+
+      var centerX = mark.annotation
+        ? rect.x * scale + offset + halfWidth - half
+        : (rect.x + rect.width) * scale - offset - halfWidth + half;
+      node.style.left = clamp(centerX, halfWidth, Math.max(halfWidth, width - halfWidth)) + 'px';
+      node.style.top = clamp(rect.y * scale, half, Math.max(half, height - half)) + 'px';
     });
   }
 
@@ -544,7 +657,7 @@
     document.dispatchEvent(new CustomEvent(name, { detail: detail }));
   }
 
-  // 位置或畫面文件改變時更新清單、說明面板與註解，並通知外框的其他功能。
+  // 位置或畫面文件改變時更新清單、說明面板與畫面解說，並通知外框的其他功能。
   function refresh() {
     var key = [currentDocId, position.screenIndex, position.viewId, position.dialogId, registered].join('|');
 
@@ -625,7 +738,7 @@
       loadedFile = found.file;
       registered = true;
     } else {
-      // 保留清單選取，只清除註解與標記
+      // 保留清單選取，只清除畫面解說與標記
       position = { screenIndex: position.screenIndex, viewId: position.viewId, dialogId: '' };
       loadedFile = null;
       registered = false;
@@ -872,9 +985,8 @@
   }
 
   // 字串項目照舊顯示為一句文字；物件項目顯示問題文字、提問原因與依據；其餘輸出格式提示，不顯示內容
-  function renderBusinessQuestions(screen) {
+  function renderBusinessQuestions(items) {
     var list = el.businessList;
-    var items = toArray(screen.businessQuestions);
 
     if (!list) {
       return;
@@ -899,15 +1011,25 @@
         text.textContent = typeof question.text === 'string' ? question.text : '（此項資料格式不正確，應為一句文字）';
         item.appendChild(text);
 
-        var why = question.why && typeof question.why === 'object' ? question.why : null;
-        appendBasisLine(item, why ? '提問原因：' + (why.kind || '') + '。' + (why.detail || '') : '提問原因：未附');
-        appendBasisLine(item, formatBasis(question));
+        appendQuestionSource(item, question);
       } else {
         item.textContent = '（此項資料格式不正確，應為一句文字）';
       }
 
       list.appendChild(item);
     });
+  }
+
+  // 使用者自行新增的問題沒有文件依據，不顯示提問原因與依據
+  function appendQuestionSource(parent, question) {
+    if (question.addedByUser === true) {
+      appendBasisLine(parent, '自行新增');
+      return;
+    }
+
+    var why = question.why && typeof question.why === 'object' ? question.why : null;
+    appendBasisLine(parent, why ? '提問原因：' + (why.kind || '') + '。' + (why.detail || '') : '提問原因：未附');
+    appendBasisLine(parent, formatBasis(question));
   }
 
   function renderLayers(screen) {
@@ -954,11 +1076,17 @@
 
   // 兩版皆顯示畫面用途與待確認業務問題；其餘區塊只在開發版渲染
   function renderPanel(page, screen) {
-    if (el.summary) {
-      el.summary.textContent = page.summary || '';
-    }
+    if (editing) {
+      renderEditors();
+    } else {
+      var path = pagePath();
 
-    renderBusinessQuestions(page);
+      if (el.summary) {
+        el.summary.textContent = textField(path, page, 'summary') || '';
+      }
+
+      renderBusinessQuestions(toArray(textField(path, page, 'businessQuestions')));
+    }
 
     if (edition !== 'dev') {
       return;
@@ -971,10 +1099,10 @@
     renderPatternSources(page, screen);
   }
 
-  // 3. 註解：開關只由使用者切換；關閉時移除編號與清單 DOM，不使用隱藏樣式
+  // 3. 畫面解說：開關只由使用者切換；關閉時移除編號與清單 DOM，不使用隱藏樣式
   // 清單沒有內容時說明原因，避免只剩標題
   function renderAnnotationHint() {
-    var count = registered ? currentAnnotations().length : 0;
+    var count = currentAnnotations().filter(Boolean).length;
 
     if (!el.annotationHint) {
       el.annotationHint = document.createElement('p');
@@ -983,16 +1111,22 @@
     }
 
     el.annotationHint.hidden = annotationOn && count > 0;
-    el.annotationHint.textContent = count > 0 ? '共 ' + count + ' 則，開啟「註解模式」後顯示。' : '無';
+    el.annotationHint.textContent = count > 0 ? '共 ' + count + ' 則，開啟「畫面解說」後顯示。' : '無';
   }
 
   function renderAnnotationList() {
+    // 編輯中不受「畫面解說」開關影響，且不重建輸入欄
+    if (editing) {
+      renderEditors();
+      return;
+    }
+
     var dialog = currentDialog();
 
     clear(el.annotationList);
 
     if (el.annotationHeading) {
-      el.annotationHeading.textContent = dialog ? '註解：' + (dialog.name || '') : '註解';
+      el.annotationHeading.textContent = dialog ? '畫面解說：' + (dialog.name || '') : '畫面解說';
     }
 
     renderAnnotationHint();
@@ -1021,7 +1155,7 @@
       lineText.textContent = (note.text || '') + suffix;
       line.appendChild(lineText);
 
-      // 註解陳述由文件推得的業務規則時附依據；沒有 bases 欄位的註解不顯示依據行
+      // 畫面解說陳述由文件推得的業務規則時附依據；沒有 bases 欄位的項目不顯示依據行
       if (Array.isArray(note.bases) && note.bases.length > 0) {
         appendBasisLine(line, formatBasis(note));
       }
@@ -1031,7 +1165,7 @@
   }
 
   function updateAnnotationToggle() {
-    el.annotationToggle.textContent = '註解模式：' + (annotationOn ? '開' : '關');
+    el.annotationToggle.textContent = '畫面解說：' + (annotationOn ? '開' : '關');
     el.annotationToggle.setAttribute('aria-pressed', String(annotationOn));
   }
 
@@ -1051,6 +1185,982 @@
     renderAnnotationList();
     renderOverlay();
     sendState();
+  }
+
+  // 6. 說明文字編輯：改動只在記憶體內，儲存時一次寫入 demo-text.js
+  function textOf(value) {
+    if (typeof value === 'string') {
+      return value;
+    }
+
+    return isObject(value) && typeof value.text === 'string' ? value.text : '';
+  }
+
+  function withText(item) {
+    if (typeof item.data === 'string') {
+      return item.text;
+    }
+
+    if (item.fixed) {
+      return item.data;
+    }
+
+    var copy = clone(item.data);
+    copy.text = item.text;
+    return copy;
+  }
+
+  // 取得編輯中的內容，第一次顯示某位置時由已儲存內容建立
+  function draftFor(path, source, field) {
+    var key = JSON.stringify(path);
+    var draft = drafts[key] || (drafts[key] = { path: path });
+
+    if (!draft[field]) {
+      var value = textField(path, source, field);
+
+      if (field === 'summary') {
+        draft.summary = { orig: value || '', text: value || '' };
+      } else {
+        draft[field] = toArray(value).map(function (entry) {
+          var fixed = typeof entry !== 'string' && !isObject(entry);
+
+          return { data: entry, orig: textOf(entry), text: textOf(entry), deleted: false, fixed: fixed };
+        });
+      }
+    }
+
+    return draft[field];
+  }
+
+  function isItemChanged(item) {
+    if (item.fixed) {
+      return false;
+    }
+
+    return item.deleted ? item.orig !== null : item.orig === null || item.text !== item.orig;
+  }
+
+  function countChanges() {
+    var total = 0;
+
+    Object.keys(drafts).forEach(function (key) {
+      var draft = drafts[key];
+
+      if (draft.summary && draft.summary.text !== draft.summary.orig) {
+        total += 1;
+      }
+
+      ['businessQuestions', 'annotations'].forEach(function (field) {
+        total += toArray(draft[field]).filter(isItemChanged).length;
+      });
+    });
+
+    return total;
+  }
+
+  function placeName(path) {
+    var screen = data.screens[findScreenIndex(path[0])];
+    var names = [screen.name];
+
+    if (path[1] === 'views') {
+      var view = findView(screen, path[2]);
+      names.push(view ? view.name : path[2]);
+    } else if (path[1] === 'dialogs') {
+      var dialog = findDialog(screen, path[2]);
+      names.push('彈窗 ' + (dialog && dialog.name ? dialog.name : path[2]));
+    }
+
+    return names.join('／');
+  }
+
+  // 回傳第一個空白欄位；全部有內容時回傳 null
+  function findBlank() {
+    var found = null;
+
+    Object.keys(drafts).forEach(function (key) {
+      var draft = drafts[key];
+
+      if (found) {
+        return;
+      }
+
+      if (draft.summary && draft.summary.text !== draft.summary.orig && !draft.summary.text.trim()) {
+        found = { place: placeName(draft.path), field: '畫面用途', item: draft.summary };
+        return;
+      }
+
+      [['businessQuestions', '待確認業務問題'], ['annotations', '畫面解說']].forEach(function (pair) {
+        toArray(draft[pair[0]]).forEach(function (item, index) {
+          if (!found && !item.deleted && isItemChanged(item) && !item.text.trim()) {
+            found = { place: placeName(draft.path), field: '第 ' + (index + 1) + ' 筆' + pair[1], item: item };
+          }
+        });
+      });
+    });
+
+    return found;
+  }
+
+  // 以已儲存內容為底套上改動，並記下送出的值，寫入成功後據此更新基準
+  function buildText() {
+    var next = savedText ? clone(savedText) : { demoId: data.id, screens: {} };
+
+    function recordFor(path) {
+      var node = next.screens;
+
+      path.forEach(function (step) {
+        if (!hasOwn(node, step) || !isObject(node[step])) {
+          node[step] = {};
+        }
+
+        node = node[step];
+      });
+
+      return node;
+    }
+
+    Object.keys(drafts).forEach(function (key) {
+      var draft = drafts[key];
+
+      // 清掉前次未完成的送出紀錄
+      if (draft.summary) {
+        delete draft.summary.sent;
+      }
+
+      ['businessQuestions', 'annotations'].forEach(function (field) {
+        toArray(draft[field]).forEach(function (item) {
+          delete item.sent;
+        });
+      });
+
+      if (draft.summary && draft.summary.text !== draft.summary.orig) {
+        draft.summary.sent = draft.summary.text;
+        recordFor(draft.path).summary = draft.summary.text;
+      }
+
+      ['businessQuestions', 'annotations'].forEach(function (field) {
+        var items = toArray(draft[field]);
+
+        if (!items.some(isItemChanged)) {
+          return;
+        }
+
+        var written = [];
+        items.forEach(function (item) {
+          item.sent = item.deleted ? null : item.text;
+
+          if (!item.deleted) {
+            written.push(withText(item));
+          }
+        });
+        recordFor(draft.path)[field] = written;
+      });
+    });
+
+    return next;
+  }
+
+  // 寫入期間又改的內容與新增的項目維持未儲存
+  function commitSent(next) {
+    savedText = next;
+    Object.keys(drafts).forEach(function (key) {
+      var draft = drafts[key];
+
+      if (draft.summary && draft.summary.sent !== undefined) {
+        draft.summary.orig = draft.summary.sent;
+        delete draft.summary.sent;
+      }
+
+      ['businessQuestions', 'annotations'].forEach(function (field) {
+        if (!draft[field]) {
+          return;
+        }
+
+        draft[field].forEach(function (item) {
+          if (item.sent !== undefined) {
+            item.orig = item.sent;
+            delete item.sent;
+          }
+        });
+        draft[field] = draft[field].filter(function (item) {
+          return !item.deleted || item.orig !== null;
+        });
+      });
+    });
+  }
+
+  // 檔案內容為指定全域變數的一段 JSON
+  function serializeText(value) {
+    return 'window.DemoText = ' + JSON.stringify(value, null, 2)
+      .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029') + ';\n';
+  }
+
+  // 無法解析時回傳 null；只以 JSON 解析，不執行檔案內容
+  function parseText(content) {
+    var match = /^window\.DemoText\s*=\s*([\s\S]*?);?$/.exec(String(content).replace(/^\uFEFF/, '').trim());
+
+    if (!match) {
+      return null;
+    }
+
+    try {
+      var value = JSON.parse(match[1]);
+      return isObject(value) && isObject(value.screens) ? value : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function addElement(parent, tag, text, className) {
+    var node = document.createElement(tag);
+    node.textContent = text;
+
+    if (className) {
+      node.className = className;
+    }
+
+    parent.appendChild(node);
+    return node;
+  }
+
+  function addAction(parent, text, handler) {
+    var button = addElement(parent, 'button', text, 'shell-btn');
+    button.type = 'button';
+    button.addEventListener('click', handler);
+    return button;
+  }
+
+  function setTextMessage(text) {
+    textUi.message.textContent = text || '';
+    textUi.message.hidden = !text;
+  }
+
+  // 固定列內的詢問；選項在點擊事件內直接執行，開啟選檔視窗需要使用者操作
+  function textAsk(text, options) {
+    clear(textUi.ask);
+    textUi.ask.hidden = !text;
+
+    if (!text) {
+      return;
+    }
+
+    addElement(textUi.ask, 'p', text, 'shell-text-line');
+    var actions = addElement(textUi.ask, 'div', '', 'shell-text-actions');
+    var buttons = options.map(function (option) {
+      return addAction(actions, option.label, function () {
+        textAsk(null);
+
+        if (option.run) {
+          option.run();
+        }
+      });
+    });
+    buttons[0].focus();
+  }
+
+  function updateTextBar() {
+    var changes = editing ? countChanges() : 0;
+
+    el.tabs.info.textContent = changes > 0 ? '畫面說明（未儲存）' : '畫面說明';
+
+    if (!textUi.start) {
+      return;
+    }
+
+    textUi.start.hidden = editing || !textSource || textSource.demoId !== data.id;
+    textUi.editRow.hidden = !editing;
+    textUi.dirty.hidden = changes === 0;
+    textUi.save.disabled = saving || changes === 0;
+    textUi.cancel.disabled = saving;
+  }
+
+  function buildTextBar() {
+    var bar = document.getElementById('textBar');
+
+    if (!bar) {
+      return;
+    }
+
+    textUi.start = addAction(bar, '編輯說明', function () {
+      setEditing(true);
+      textUi.cancel.focus();
+    });
+    textUi.editRow = addElement(bar, 'div', '', 'shell-text-actions');
+    addElement(textUi.editRow, 'strong', '編輯說明中');
+    textUi.dirty = addElement(textUi.editRow, 'span', '未儲存', 'shell-text-dirty');
+    textUi.cancel = addAction(textUi.editRow, '取消', cancelEditing);
+    textUi.save = addAction(textUi.editRow, '儲存說明', saveText);
+    textUi.ask = addElement(bar, 'div', '', 'shell-text-confirm');
+    textUi.ask.hidden = true;
+    textUi.message = addElement(bar, 'p', '', 'shell-text-message');
+    textUi.message.setAttribute('role', 'status');
+    textUi.message.hidden = true;
+    updateTextBar();
+  }
+
+  function setEditing(on) {
+    editing = on;
+    drafts = {};
+    editorKey = '';
+    textAsk(null);
+    setTextMessage('');
+    el.panel.classList.toggle('shell-panel-editing', on);
+
+    if (!on) {
+      removeSummaryInput();
+      removeAddQuestion();
+    }
+
+    emit('demo-shell:text-editing', { editing: on });
+    refresh();
+    updateTextBar();
+  }
+
+  function cancelEditing() {
+    var changes = countChanges();
+
+    if (changes === 0) {
+      setEditing(false);
+      textUi.start.focus();
+      return;
+    }
+
+    setTextMessage('');
+    textAsk('有 ' + changes + ' 處修改尚未儲存，取消後會放棄這些修改。', [{
+      label: '放棄修改',
+      run: function () {
+        setEditing(false);
+        textUi.start.focus();
+      }
+    }, { label: '繼續編輯' }]);
+  }
+
+  function removeSummaryInput() {
+    if (el.summaryInput) {
+      el.summaryInput.parentNode.removeChild(el.summaryInput);
+      el.summaryInput = null;
+    }
+
+    el.summary.hidden = false;
+  }
+
+  function removeAddQuestion() {
+    if (el.addQuestion) {
+      el.addQuestion.parentNode.removeChild(el.addQuestion);
+      el.addQuestion = null;
+    }
+
+    if (el.annotationNotice) {
+      el.annotationNotice.parentNode.removeChild(el.annotationNotice);
+      el.annotationNotice = null;
+    }
+  }
+
+  function createInput(item, label) {
+    var input = document.createElement('textarea');
+    input.className = 'shell-text-input';
+    input.rows = 2;
+    input.value = item.text;
+    input.setAttribute('aria-label', label);
+    input.addEventListener('input', function () {
+      item.text = input.value;
+      updateTextBar();
+    });
+    item.input = input;
+    return input;
+  }
+
+  // 結構改變時重建輸入欄並把焦點放到指定項目
+  function rebuildEditors(focusItem) {
+    editorKey = '';
+    renderEditors();
+    renderOverlay();
+    sendState();
+    updateTextBar();
+
+    if (focusItem) {
+      (focusItem.deleted ? focusItem.restore : focusItem.input).focus();
+    }
+  }
+
+  function addEditorItem(list, items, item, label) {
+    var row = document.createElement('li');
+    list.appendChild(row);
+
+    if (item.fixed) {
+      row.textContent = '（此項資料格式不正確，應為一句文字）';
+      return row;
+    }
+
+    if (item.deleted) {
+      addElement(row, 'del', item.text);
+      addElement(row, 'div', item.orig === null ? '已刪除，不會存檔' : '已刪除，儲存後移除', 'shell-basis');
+      item.restore = addAction(row, '復原', function () {
+        item.deleted = false;
+        rebuildEditors(item);
+      });
+      return row;
+    }
+
+    row.appendChild(createInput(item, label));
+    var remove = addAction(row, '刪除', function () {
+      item.deleted = true;
+
+      // 尚未存檔的空白新增項目直接移除；正在儲存的項目保留到寫入完成
+      if (item.orig === null && item.sent === undefined && !item.text.trim()) {
+        items.splice(items.indexOf(item), 1);
+        rebuildEditors(null);
+        el.addQuestion.focus();
+        return;
+      }
+
+      rebuildEditors(item);
+    });
+    remove.setAttribute('aria-label', '刪除' + label);
+    return row;
+  }
+
+  function renderPageEditors() {
+    var path = pagePath();
+    var page = currentPage();
+    var list = el.businessList;
+
+    removeSummaryInput();
+
+    if (el.addQuestion) {
+      el.addQuestion.parentNode.removeChild(el.addQuestion);
+      el.addQuestion = null;
+    }
+
+    clear(list);
+
+    if (!path || !page) {
+      el.summary.textContent = (page && page.summary) || '';
+      return;
+    }
+
+    var summary = draftFor(path, page, 'summary');
+    el.summary.hidden = true;
+    el.summaryInput = createInput(summary, '畫面用途');
+    el.summary.parentNode.appendChild(el.summaryInput);
+
+    var questions = draftFor(path, page, 'businessQuestions');
+    questions.forEach(function (item, index) {
+      var row = addEditorItem(list, questions, item, '第 ' + (index + 1) + ' 筆待確認業務問題');
+
+      if (!item.fixed && !item.deleted && isObject(item.data)) {
+        appendQuestionSource(row, item.data);
+      }
+    });
+
+    el.addQuestion = addAction(list.parentNode, '新增待確認問題', function () {
+      var item = { data: { text: '', addedByUser: true }, orig: null, text: '', deleted: false };
+      draftFor(path, page, 'businessQuestions').push(item);
+      rebuildEditors(item);
+    });
+  }
+
+  function renderNoteEditors() {
+    var target = notesTarget();
+    var dialog = currentDialog();
+
+    clear(el.annotationList);
+
+    if (el.annotationHeading) {
+      el.annotationHeading.textContent = dialog ? '畫面解說：' + (dialog.name || '') : '畫面解說';
+    }
+
+    if (el.annotationHint) {
+      el.annotationHint.hidden = true;
+    }
+
+    if (!el.annotationNotice) {
+      el.annotationNotice = addElement(el.annotationSection, 'p', '要新增解說，請 AI 調整畫面。', 'shell-empty');
+    }
+
+    if (!target || !target.path) {
+      return;
+    }
+
+    var notes = draftFor(target.path, target.source, 'annotations');
+    notes.forEach(function (item) {
+      var number = isObject(item.data) ? item.data.no : '';
+      var row = addEditorItem(el.annotationList, notes, item, '畫面解說 ' + number);
+      row.value = number;
+
+      if (!item.fixed && !item.deleted && isObject(item.data) && toArray(item.data.bases).length > 0) {
+        appendBasisLine(row, formatBasis(item.data));
+      }
+    });
+  }
+
+  // 位置沒有改變時不重建，保住輸入中的游標
+  function renderEditors() {
+    var key = [position.screenIndex, position.viewId, position.dialogId, registered].join('|');
+
+    if (key === editorKey) {
+      return;
+    }
+
+    editorKey = key;
+    renderPageEditors();
+    renderNoteEditors();
+  }
+
+  // 有空白欄位時說明位置並回傳 false
+  function checkBlank() {
+    var blank = findBlank();
+
+    if (!blank) {
+      return true;
+    }
+
+    setTextMessage('「' + blank.place + '」的' + blank.field + '是空白，填寫後才能儲存。');
+
+    if (blank.item.input) {
+      blank.item.input.focus();
+    }
+
+    return false;
+  }
+
+  function saveText() {
+    if (saving) {
+      return;
+    }
+
+    textAsk(null);
+    setTextMessage('');
+
+    if (!checkBlank()) {
+      return;
+    }
+
+    if (folderHandle) {
+      saveToFolder();
+    } else if (!window.showOpenFilePicker) {
+      downloadText('這個瀏覽器不能直接存檔，已下載 demo-text.js。請用它取代 Demo 資料夾裡的同名檔案，再重新整理。');
+    } else if (fileHandle) {
+      writeText(fileHandle);
+    } else {
+      textAsk('請在接下來的視窗選取這個 Demo 資料夾裡的 demo-text.js，瀏覽器詢問時按「儲存變更」。重新整理網頁前，之後會直接儲存。', [
+        { label: '選取檔案', run: pickTextFile },
+        { label: '改為下載', run: downloadInstead }
+      ].concat(folderUi ? [{
+        label: '連接 Demo 資料夾',
+        run: function () {
+          connectFolder(saveToFolder, function () {
+            showNotSaved(saveText);
+          });
+        }
+      }] : [], [{ label: '取消' }]));
+    }
+  }
+
+  // 下載後視為已處理；資料夾裡的檔案沒有改變，因此不更新 fileText
+  function downloadFile(content) {
+    var url = window.URL.createObjectURL(new window.Blob([content], { type: 'text/javascript' }));
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = TEXT_FILE;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(function () {
+      window.URL.revokeObjectURL(url);
+    }, 1000);
+  }
+
+  function finishSave(next, message) {
+    commitSent(next);
+
+    if (countChanges() === 0) {
+      setEditing(false);
+      setTextMessage(message);
+      textUi.start.focus();
+      return;
+    }
+
+    setTextMessage(message + '儲存期間的修改尚未儲存。');
+    rebuildEditors(null);
+  }
+
+  function downloadText(message) {
+    if (!checkBlank()) {
+      return;
+    }
+
+    var next = buildText();
+    downloadFile(serializeText(next));
+    downloadedText = JSON.stringify(next);
+    finishSave(next, message);
+  }
+
+  function downloadInstead() {
+    downloadText('已下載 demo-text.js。資料夾裡的檔案還沒更新，請用它取代同名檔案，再重新整理。');
+  }
+
+  function showNotSaved(retry) {
+    textAsk('說明還沒存檔。可能是沒有選檔，或瀏覽器不允許寫入這個資料夾。', [
+      { label: '再試一次', run: retry },
+      { label: '改為下載', run: downloadInstead },
+      { label: '取消' }
+    ]);
+  }
+
+  function showWrongFile(reason) {
+    textAsk(reason + '沒有寫入任何檔案。', [
+      { label: '重新選取', run: pickTextFile },
+      { label: '改為下載', run: downloadInstead },
+      { label: '取消' }
+    ]);
+  }
+
+  function readHandle(handle) {
+    return handle.getFile().then(function (file) {
+      return file.text();
+    });
+  }
+
+  function pickTextFile() {
+    var picking;
+
+    try {
+      picking = window.showOpenFilePicker({
+        types: [{ description: TEXT_FILE, accept: { 'text/javascript': ['.js'] } }],
+        multiple: false
+      });
+    } catch (error) {
+      picking = Promise.reject(error);
+    }
+
+    picking.then(function (handles) {
+      var handle = handles[0];
+
+      if (handle.name !== TEXT_FILE) {
+        showWrongFile('選到的是「' + handle.name + '」，請選 demo-text.js。');
+        return null;
+      }
+
+      return readHandle(handle).then(function (content) {
+        var picked = parseText(content);
+
+        if (!picked) {
+          showWrongFile('選到的 demo-text.js 內容無法讀取。');
+        } else if (picked.demoId !== data.id) {
+          showWrongFile('選到的 demo-text.js 屬於另一個 Demo。');
+        } else {
+          fileHandle = handle;
+          writeText(handle);
+        }
+      });
+    }).catch(function () {
+      showNotSaved(pickTextFile);
+    });
+  }
+
+  // accepted 為使用者確認可以蓋掉的檔案內容，只有檔案仍是這份內容時才蓋掉
+  function writeText(handle, accepted) {
+    if (saving || !editing || !checkBlank()) {
+      return;
+    }
+
+    // 讀檔期間又改的內容留到下次儲存
+    var next = buildText();
+    var content = serializeText(next);
+
+    saving = true;
+    updateTextBar();
+    // 瀏覽器寫入檔案需要數秒
+    setTextMessage('儲存中…');
+
+    readHandle(handle).then(function (current) {
+      var parsed = parseText(current);
+      var value = parsed ? JSON.stringify(parsed) : '';
+
+      if (current !== accepted && (!parsed || value !== fileText && value !== downloadedText)) {
+        saving = false;
+        updateTextBar();
+        setTextMessage('');
+        showConflict(handle, current);
+        return null;
+      }
+
+      return handle.createWritable().then(function (stream) {
+        return stream.write(content).then(function () {
+          return stream.close();
+        });
+      }).then(function () {
+        return readHandle(handle);
+      }).then(function (written) {
+        if (written !== content) {
+          throw new Error('content mismatch');
+        }
+
+        saving = false;
+        fileText = JSON.stringify(next);
+        downloadedText = '';
+        finishSave(next, '已存到 demo-text.js。');
+      });
+    }).catch(function (error) {
+      saving = false;
+      updateTextBar();
+      setTextMessage('');
+      showSaveFailure(error);
+    });
+  }
+
+  function showSaveFailure(error) {
+    if (folderHandle && error && (error.name === 'NotFoundError' || error.name === 'NotAllowedError')) {
+      setFolderError('找不到已連接的資料夾，或寫入授權已失效。', null, error);
+    }
+
+    // 重試時重新比對檔案，不沿用先前的確認
+    showNotSaved(saveText);
+  }
+
+  function showConflict(handle, current) {
+    textAsk(current === '' ? 'demo-text.js 是空的，可能是上次沒有存完，或被別人清空。'
+      : '檔案已被改過，直接儲存會蓋掉那些修改。', [
+      {
+        label: '先下載我的版本',
+        run: function () {
+          if (!checkBlank()) {
+            return;
+          }
+
+          downloadFile(serializeText(buildText()));
+          setTextMessage('已下載 demo-text.js，Demo 資料夾裡的檔案沒有變更。');
+          showConflict(handle, current);
+        }
+      },
+      {
+        label: '仍要儲存',
+        run: function () {
+          writeText(handle, current);
+        }
+      },
+      { label: '取消' }
+    ]);
+  }
+
+  // 7. 連接 Demo 資料夾：標註寫入 annotations/，說明文字直接寫入 demo-text.js
+  function folderSeenKey() {
+    var demo = getDemo();
+    return 'ui-demo-folder-seen:v1:' + (demo.idValid ? demo.id : 'path:' + demo.baseUrl);
+  }
+
+  // 只記「曾經連接過」，不保存任何可寫入資料夾的資料
+  function folderSeen(mark) {
+    try {
+      if (mark) {
+        window.localStorage.setItem(folderSeenKey(), '1');
+      }
+
+      return window.localStorage.getItem(folderSeenKey()) === '1';
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function pathSegment(fromEnd) {
+    var parts = String(location.pathname || '').split('/');
+    var part = parts[parts.length - 1 - fromEnd] || '';
+
+    try {
+      return decodeURIComponent(part);
+    } catch (error) {
+      return part;
+    }
+  }
+
+  // 取出 window.DemoData 最外層的 id 字串，略過註解、其他字串與巢狀物件；只讀文字，不執行。找不到時回傳空字串
+  function readDemoId(content) {
+    var begin = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`|window\.DemoData\s*=\s*\{/g;
+    var start;
+
+    do {
+      start = begin.exec(content);
+    } while (start && start[0].indexOf('window.DemoData') !== 0);
+
+    var token = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[A-Za-z_$][\w$]*|[{}\[\]:,]/g;
+    var depth = 1;
+    var key = '';
+    var match;
+
+    if (!start) {
+      return '';
+    }
+
+    token.lastIndex = start.index + start[0].length;
+
+    while (depth > 0 && (match = token.exec(content))) {
+      var text = match[0];
+
+      if (/^\/[*\/]/.test(text)) {
+        continue;
+      }
+
+      if (text === '{' || text === '[') {
+        depth += 1;
+      } else if (text === '}' || text === ']') {
+        depth -= 1;
+      } else if (depth === 1 && text === ',') {
+        key = '';
+      } else if (depth === 1 && text !== ':') {
+        if (key === 'id') {
+          return /^["']/.test(text) ? text.slice(1, -1) : '';
+        }
+
+        key = key || text.replace(/^["']|["']$/g, '');
+      }
+    }
+
+    return '';
+  }
+
+  // 資料夾內要有目前的入口檔與識別碼相同的 demo-data.js
+  function verifyFolder(handle) {
+    var entry = pathSegment(0) || edition + '.html';
+    var id = typeof data.id === 'string' ? data.id : '';
+
+    return handle.getFileHandle(entry).then(function () {
+      return handle.getFileHandle('demo-data.js');
+    }).then(readHandle).then(function (content) {
+      return !!id && readDemoId(content) === id;
+    }).catch(function (error) {
+      if (error && error.name === 'NotFoundError') {
+        return false;
+      }
+
+      throw error;
+    });
+  }
+
+  // 選取資料夾需在點擊事件內直接呼叫
+  function connectFolder(done, fail) {
+    var picking;
+
+    try {
+      picking = window.showDirectoryPicker({ mode: 'readwrite' });
+    } catch (error) {
+      picking = Promise.reject(error);
+    }
+
+    function stop(message) {
+      folderUi.message.textContent = message;
+      folderUi.message.hidden = false;
+
+      if (fail) {
+        fail();
+      }
+    }
+
+    folderUi.message.hidden = true;
+    picking.then(function (handle) {
+      return verifyFolder(handle).then(function (matched) {
+        if (!matched) {
+          var name = pathSegment(1);
+          stop('選到的不是這個 Demo 的資料夾' + (name ? '，請選取「' + name + '」' : '') + '。沒有寫入任何檔案。');
+          return;
+        }
+
+        folderHandle = handle;
+        folderBroken = false;
+        folderSeen(true);
+        setFolderError('', null);
+        renderFolderBar();
+        emit('demo-shell:folder-change', null);
+
+        if (done) {
+          done();
+        }
+      });
+    }).catch(function () {
+      stop('沒有連接資料夾。可能是沒有選取，或瀏覽器不允許存取這個位置。標註仍存在瀏覽器，可改用匯出。');
+    });
+  }
+
+  function renderFolderBar() {
+    if (!folderUi) {
+      return;
+    }
+
+    var seen = folderSeen(false);
+
+    folderUi.status.textContent = folderHandle ? '已連接資料夾「' + folderHandle.name + '」。'
+      : seen ? '重新連接 Demo 資料夾，標註才會寫入資料夾。' : '';
+    folderUi.status.hidden = !folderUi.status.textContent;
+    folderUi.button.textContent = folderHandle || seen ? '重新連接 Demo 資料夾' : '連接 Demo 資料夾';
+    folderUi.button.hidden = !!folderHandle && !folderBroken;
+    folderUi.reminder.hidden = !folderHandle;
+  }
+
+  // 寫入失敗的說明與重試；資料夾移動或授權失效時一併提供重新連接
+  function setFolderError(text, retry, error) {
+    if (!folderUi) {
+      return;
+    }
+
+    if (error && (error.name === 'NotFoundError' || error.name === 'NotAllowedError')) {
+      folderBroken = true;
+    }
+
+    folderUi.error.textContent = text;
+    folderUi.error.hidden = !text;
+    folderUi.retry.hidden = !retry;
+    folderUi.onRetry = retry;
+    renderFolderBar();
+  }
+
+  function buildFolderBar() {
+    var bar = document.getElementById('folderBar');
+
+    // 沒有有效識別碼時無法確認選到的資料夾，不提供連接
+    if (!bar || !window.showDirectoryPicker || !getDemo().idValid) {
+      return;
+    }
+
+    folderUi = { onRetry: null };
+    folderUi.status = addElement(bar, 'p', '', 'shell-text-line');
+    folderUi.status.setAttribute('role', 'status');
+    folderUi.button = addAction(bar, '連接 Demo 資料夾', function () {
+      connectFolder();
+    });
+    folderUi.reminder = addElement(bar, 'p', '寄出 Demo 前，請檢查 annotations 資料夾的標註是否適合對方閱讀。', 'shell-folder-note');
+    folderUi.error = addElement(bar, 'p', '', 'shell-text-message');
+    folderUi.error.setAttribute('role', 'alert');
+    folderUi.error.hidden = true;
+    folderUi.retry = addAction(bar, '重試', function () {
+      var retry = folderUi.onRetry;
+      setFolderError('', null);
+
+      if (retry) {
+        retry();
+      }
+    });
+    folderUi.retry.hidden = true;
+    folderUi.message = addElement(bar, 'p', '', 'shell-text-message');
+    folderUi.message.setAttribute('role', 'status');
+    folderUi.message.hidden = true;
+    bar.hidden = false;
+    renderFolderBar();
+  }
+
+  // 已連接時直接寫入資料夾內的 demo-text.js，衝突檢查照舊
+  function saveToFolder() {
+    folderHandle.getFileHandle(TEXT_FILE).then(function (handle) {
+      writeText(handle);
+    }, function (error) {
+      if (!error || error.name !== 'NotFoundError') {
+        throw error;
+      }
+
+      // 剛建立的檔案是空的，不需確認
+      return folderHandle.getFileHandle(TEXT_FILE, { create: true }).then(function (handle) {
+        writeText(handle, '');
+      });
+    }).catch(showSaveFailure);
   }
 
   // 還原畫面資料：重新載入目前子頁的檔案，到達後停在同一子頁。
@@ -1127,13 +2237,26 @@
     el.frameWrap.style.width = (width * scale) + 'px';
     el.frameWrap.style.height = (height * scale) + 'px';
 
-    if (el.previewSize) {
-      el.previewSize.textContent = width + ' × ' + height + '，縮放 ' + Math.round(scale * 100) + '%';
+    var sizeText = width + ' × ' + height + '，縮放 ' + Math.round(scale * 100) + '%';
+
+    if (sizeTip && !sizeTip.hidden) {
+      sizeTip.textContent = sizeText;
     }
 
     deviceButtons.forEach(function (entry) {
       entry.button.classList.toggle('shell-btn-active', preview.height === null && preview.width === entry.width);
+      entry.button.setAttribute('title', entry.label + '。目前 ' + sizeText);
     });
+
+    if (deviceSelect) {
+      var active = deviceButtons.filter(function (entry) {
+        return preview.height === null && preview.width === entry.width;
+      })[0];
+
+      customOption.hidden = !!active;
+      deviceSelect.value = active ? String(active.width) : '';
+      deviceSelect.setAttribute('title', '目前 ' + sizeText);
+    }
 
     renderOverlay();
   }
@@ -1149,6 +2272,31 @@
     }
 
     layoutPreview();
+    showSizeTip();
+  }
+
+  function clearSizeTipTimer() {
+    if (sizeTipTimer !== null) {
+      window.clearTimeout(sizeTipTimer);
+      sizeTipTimer = null;
+    }
+  }
+
+  function hideSizeTip() {
+    clearSizeTipTimer();
+    sizeTip.hidden = true;
+    sizeTip.textContent = '';
+  }
+
+  // 拖拉期間持續顯示，停止後短暫停留再消失
+  function showSizeTip() {
+    clearSizeTipTimer();
+    sizeTip.hidden = false;
+    sizeTip.textContent = frameSize.width + ' × ' + frameSize.height + '，縮放 ' + Math.round(scale * 100) + '%';
+
+    if (!drag) {
+      sizeTipTimer = window.setTimeout(hideSizeTip, SIZE_TIP_MS);
+    }
   }
 
   function endDrag(event) {
@@ -1158,6 +2306,10 @@
 
     drag = null;
     el.frame.style.pointerEvents = '';
+
+    if (!sizeTip.hidden) {
+      showSizeTip();
+    }
   }
 
   // axis：x 調整寬度、y 調整高度、xy 兩者
@@ -1222,12 +2374,108 @@
   }
 
   function buildHandles() {
+    sizeTip = document.createElement('div');
+    sizeTip.className = 'shell-size-tip';
+    sizeTip.setAttribute('role', 'status');
+    sizeTip.hidden = true;
+    el.frameWrap.appendChild(sizeTip);
+
     if (widthRange) {
       addHandle('x', 'shell-handle-right', '調整預覽寬度');
     }
 
     addHandle('y', 'shell-handle-bottom', '調整預覽高度');
     addHandle(widthRange ? 'xy' : 'y', 'shell-handle-corner', widthRange ? '調整預覽寬度與高度' : '調整預覽高度');
+  }
+
+  function useDevice(width) {
+    preview.width = width;
+    preview.height = null;
+    hideSizeTip();
+    layoutPreview();
+  }
+
+  // 窄視窗以下拉選單取代寬度按鈕，兩者由 shell.css 擇一顯示
+  function buildViewportSelect() {
+    deviceSelect = document.createElement('select');
+    deviceSelect.className = 'shell-btn shell-viewport-select';
+    deviceSelect.setAttribute('aria-label', '預覽寬度');
+
+    deviceButtons.forEach(function (entry) {
+      var option = document.createElement('option');
+      option.value = String(entry.width);
+      option.textContent = entry.label;
+      deviceSelect.appendChild(option);
+    });
+
+    customOption = document.createElement('option');
+    customOption.value = '';
+    customOption.textContent = '自訂大小';
+    deviceSelect.appendChild(customOption);
+    deviceSelect.addEventListener('change', function () {
+      if (deviceSelect.value) {
+        useDevice(Number(deviceSelect.value));
+      }
+    });
+    el.viewportGroup.parentNode.insertBefore(deviceSelect, el.viewportGroup.nextSibling);
+  }
+
+  // 窄視窗的畫面清單抽屜。寬視窗時清單固定顯示，開合狀態不影響版面
+  function setNavOpen(open) {
+    navOpen = open;
+    el.nav.classList.toggle('shell-nav-open', open);
+    el.navBackdrop.hidden = !open;
+    el.navToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function closeNav() {
+    if (!navOpen) {
+      return;
+    }
+
+    setNavOpen(false);
+    el.navToggle.focus();
+  }
+
+  function buildNavDrawer() {
+    var narrow = window.matchMedia(NARROW_QUERY);
+
+    el.navToggle.addEventListener('click', function () {
+      if (navOpen) {
+        closeNav();
+        return;
+      }
+
+      setNavOpen(true);
+      var target = el.nav.querySelector('[aria-current="page"]') || el.nav.querySelector('button:not(:disabled)');
+
+      if (target) {
+        target.focus();
+      }
+    });
+    // 預覽區是 iframe，點擊不會傳到外框，以遮罩接收清單以外的點擊
+    el.navBackdrop.addEventListener('click', closeNav);
+    // 工具列不在遮罩範圍內；點到其他按鈕時焦點留給該按鈕
+    document.addEventListener('click', function (event) {
+      if (navOpen && !el.nav.contains(event.target) && !el.navToggle.contains(event.target)) {
+        if (event.target.closest('button, select')) {
+          setNavOpen(false);
+        } else {
+          closeNav();
+        }
+      }
+    });
+    // 捕捉階段攔截，避免同一個 Esc 一併結束標註編輯
+    window.addEventListener('keydown', function (event) {
+      if (navOpen && event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeNav();
+      }
+    }, true);
+    narrow.addEventListener('change', function () {
+      setNavOpen(false);
+    });
   }
 
   // 寬度按鈕由 demo-data.js 的 devices 決定：2 項以上建立按鈕，1 項只套用寬度，0 項填滿可用寬度
@@ -1268,13 +2516,12 @@
         button.setAttribute('data-width', String(device.width));
         button.textContent = device.label + ' ' + device.width;
         button.addEventListener('click', function () {
-          preview.width = device.width;
-          preview.height = null;
-          layoutPreview();
+          useDevice(device.width);
         });
-        deviceButtons.push({ button: button, width: device.width });
+        deviceButtons.push({ button: button, width: device.width, label: device.label + ' ' + device.width });
         group.appendChild(button);
       });
+      buildViewportSelect();
     } else {
       removeViewportGroup();
     }
@@ -1284,14 +2531,100 @@
     }
   }
 
-  // 5. 說明面板收合：收合後畫面容器佔滿可用寬度
+  // 5. 右側面板：分頁切換與收合。各分頁的捲動位置在隱藏前記下、顯示後還原
+  function saveTabScroll() {
+    if (!panelCollapsed) {
+      tabScroll[activeTab] = el.tabPanels[activeTab].scrollTop || 0;
+    }
+  }
+
+  function restoreTabScroll() {
+    if (!panelCollapsed) {
+      el.tabPanels[activeTab].scrollTop = tabScroll[activeTab];
+    }
+  }
+
+  function selectTab(name) {
+    if (name === activeTab) {
+      return;
+    }
+
+    saveTabScroll();
+    activeTab = name;
+    TAB_NAMES.forEach(function (key) {
+      var selected = key === name;
+      el.tabs[key].setAttribute('aria-selected', String(selected));
+      el.tabs[key].setAttribute('tabindex', selected ? '0' : '-1');
+      el.tabPanels[key].hidden = !selected;
+    });
+    restoreTabScroll();
+  }
+
+  // 使用者自行切到標註分頁時通知標註功能；程式切換不通知
+  function chooseTab(name) {
+    selectTab(name);
+
+    if (name === 'notes') {
+      emit('demo-shell:notes-tab', null);
+    }
+  }
+
+  function onTabKey(event) {
+    var index = TAB_NAMES.indexOf(activeTab);
+    var next;
+
+    if (event.key === 'ArrowRight') {
+      next = (index + 1) % TAB_NAMES.length;
+    } else if (event.key === 'ArrowLeft') {
+      next = (index + TAB_NAMES.length - 1) % TAB_NAMES.length;
+    } else if (event.key === 'Home') {
+      next = 0;
+    } else if (event.key === 'End') {
+      next = TAB_NAMES.length - 1;
+    } else {
+      return;
+    }
+
+    event.preventDefault();
+    chooseTab(TAB_NAMES[next]);
+    el.tabs[TAB_NAMES[next]].focus();
+  }
+
+  function buildTabs() {
+    TAB_NAMES.forEach(function (name) {
+      el.tabs[name].addEventListener('click', function () {
+        chooseTab(name);
+      });
+      el.tabs[name].addEventListener('keydown', onTabKey);
+    });
+  }
+
+  // 收合後畫面容器佔滿可用寬度
+  function setPanelCollapsed(collapsed) {
+    if (collapsed === panelCollapsed) {
+      return;
+    }
+
+    saveTabScroll();
+    panelCollapsed = collapsed;
+    el.panel.classList.toggle('shell-panel-collapsed', collapsed);
+    el.panelToggle.textContent = collapsed ? '展開面板' : '收合面板';
+    el.panelToggle.setAttribute('aria-expanded', String(!collapsed));
+    restoreTabScroll();
+
+    if (collapsed) {
+      emit('demo-shell:panel-collapsed', null);
+    }
+  }
+
   function togglePanel() {
-    var collapsed = el.panel.classList.toggle('shell-panel-collapsed');
-    el.panelToggle.textContent = collapsed ? '展開說明' : '收合說明';
+    setPanelCollapsed(!panelCollapsed);
   }
 
   function init() {
     el.title.textContent = data.title || 'UI Demo';
+    // 標題過長時截斷，完整文字放在提示
+    el.title.setAttribute('title', data.title || 'UI Demo');
 
     buildScreenList();
     el.unregisteredNotice = addNavMessage('目前畫面未登記在畫面清單。');
@@ -1303,12 +2636,26 @@
       addNavMessage('外框版本未設定，只顯示客戶版內容。');
     }
 
+    if (textSource && textSource.demoId !== data.id) {
+      addNavMessage('demo-text.js 的識別碼與這個 Demo 不同，無法編輯說明。');
+    }
+
+    buildTabs();
+    buildTextBar();
+    buildFolderBar();
+    buildNavDrawer();
     buildViewportButtons();
     buildHandles();
     new window.ResizeObserver(layoutPreview).observe(el.stage);
     layoutPreview();
 
     window.addEventListener('message', onMessage);
+    window.addEventListener('beforeunload', function (event) {
+      if (editing && (saving || countChanges() > 0)) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
     el.frame.addEventListener('load', onFrameLoad);
     el.annotationToggle.addEventListener('click', toggleAnnotation);
     el.panelToggle.addEventListener('click', togglePanel);
@@ -1340,6 +2687,10 @@
   // 提供外框以外的檔案（annotate.js）操作外框，不暴露內部狀態。
   window.DemoShell = {
     getDemo: getDemo,
+    getFolder: function () {
+      return folderHandle;
+    },
+    setFolderError: setFolderError,
     getContext: getContext,
     hasLocation: function (screenId, viewId, dialogId) {
       var found = lookup(screenId, viewId);
@@ -1348,6 +2699,14 @@
     },
     getPreview: function () {
       return { width: frameSize.width, height: frameSize.height, scale: scale };
+    },
+    showNotes: function () {
+      setPanelCollapsed(false);
+      selectTab('notes');
+    },
+    // 只切換分頁，不展開收合中的面板
+    showInfo: function () {
+      selectTab('info');
     },
     setInspect: function (on) {
       inspectOn = !!on;

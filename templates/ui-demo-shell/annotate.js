@@ -2,7 +2,7 @@
  * 點選標註。
  * 僅使用原生 DOM API 與 window.postMessage，不引入任何框架、CDN 資源或網路請求。
  * 同一支檔案依所在文件判定角色：
- *   外框端：body 的 data-edition 為 client 或 dev（client.html、dev.html），提供標註工具列按鈕與浮動面板。
+ *   外框端：body 的 data-edition 為 client 或 dev（client.html、dev.html），提供標註工具列按鈕與右側面板的「標註」分頁。
  *   畫面端：body 有 data-screen-id 且位於 iframe 內，由畫面底部的啟動腳本載入，載入即執行。
  * 訊息一律由 shell.js 與畫面端收發，格式見 shell.js 檔首；標註面板只透過 window.DemoShell 與
  * demo-shell: 事件取得狀態。
@@ -14,6 +14,8 @@
   var AGENT_SOURCE = 'demo-annotate-agent';
   var MARK = 'data-demo-annotate';
   var POLL_MS = 100;
+  var VIEW_HINT = '目前只能查看。要新增、修改或刪除，請切到「編輯」。';
+  var TEXT_EDITING_REASON = '先儲存或取消說明文字的編輯';
   var LAYER_SCHEMA = 'ui-demo-annotation-layer.v1';
   var LAYER_COLORS = ['#0b7285', '#5f3dc4', '#237032', '#a61e4d', '#7a5c00', '#495057'];
   var NOTE_LIMIT = 500;
@@ -1012,6 +1014,35 @@
     return names;
   }
 
+  // 清單代號：依清單排列順序取 A 至 Z，之後為 AA、AB。只用於顯示
+  function layerCode(index) {
+    var code = '';
+    var rest = index;
+
+    do {
+      code = String.fromCharCode(65 + rest % 26) + code;
+      rest = Math.floor(rest / 26) - 1;
+    } while (rest >= 0);
+
+    return code;
+  }
+
+  // 勾選顯示兩份以上時各清單的代號，以清單 id 為鍵；只顯示一份時為空物件
+  function layerCodes(state) {
+    var codes = {};
+    var checked = state.layers.filter(function (entry) {
+      return entry.visible;
+    }).length;
+
+    if (checked >= 2) {
+      state.layers.forEach(function (entry, index) {
+        codes[entry.file.layer.id] = layerCode(index);
+      });
+    }
+
+    return codes;
+  }
+
   function layerColor(entry) {
     return LAYER_COLORS[(Number(entry.colorIndex) || 0) % LAYER_COLORS.length];
   }
@@ -1087,7 +1118,8 @@
     }
 
     function identifier(owner, where) {
-      if (typeof owner.id !== 'string' || !ID_PATTERN.test(owner.id)) {
+      // 識別碼當作物件的鍵使用，排除 constructor 這類內建屬性名稱
+      if (typeof owner.id !== 'string' || !ID_PATTERN.test(owner.id) || owner.id in {}) {
         fail(where + '的「id」欄位格式不正確。');
       }
 
@@ -1235,6 +1267,449 @@
     return (name || 'layer') + '-' + file.layer.id.slice(0, 6) + '.json';
   }
 
+  // 檔名取清單名稱與識別碼，避開 Windows 不允許的字元與保留名稱
+  function folderFileName(file) {
+    var name = layerFileName(file);
+
+    return /^(con|prn|aux|nul|com\d|lpt\d)([ .]|$)/i.test(name) ? '_' + name : name;
+  }
+
+  // 32 位元 FNV-1a 加字元數，只用於偵測檔案變動
+  function textHash(text) {
+    var hash = 0x811c9dc5;
+
+    for (var i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+
+    return (hash >>> 0).toString(16) + ':' + text.length;
+  }
+
+  // 把標註清單寫到連接資料夾的 annotations/。寫入依序執行，期間的變更合併到下一輪
+  function createFolderSync(shell, demo, store, hooks) {
+    var DIR = 'annotations';
+    var key = 'ui-demo-sync:v1:' + (demo.idValid ? demo.id : '') + ':' + demo.baseUrl;
+    var chain = Promise.resolve();
+    var scheduled = false;
+    var halted = false;
+    var session = 0;
+    var state = empty();
+    // 改名後尚未刪除的舊檔，重新連接後仍須處理
+    var leftovers = [];
+    // 瀏覽器空間不足而無法保存的同步紀錄，只在本頁有效
+    var unsaved = {};
+    // 舊紀錄移除失敗，離開頁面前再試一次
+    var outdated = false;
+
+    window.addEventListener('pagehide', function () {
+      if (outdated) {
+        removeRecords();
+      }
+    });
+
+    function removeRecords() {
+      try {
+        window.localStorage.removeItem(key);
+        outdated = false;
+      } catch (error) {
+        outdated = true;
+      }
+    }
+
+    function empty() {
+      // seen：已同步的內容；checked：唯讀清單已檢查過缺檔；dirty：編輯中清單尚待寫入；created：本頁建立的檔名
+      // accepted：使用者同意覆寫的檔案內容，只用於下一次寫入；copies：各清單掃描到的檔名
+      return { seen: {}, checked: {}, dirty: {}, created: {}, found: {}, bad: [], conflicts: {}, accepted: {}, copies: {} };
+    }
+
+    function records() {
+      var value = null;
+
+      try {
+        value = JSON.parse(window.localStorage.getItem(key) || '{}');
+      } catch (error) {
+        value = null;
+      }
+
+      value = value && typeof value === 'object' ? value : {};
+      // 舊的共用紀錄已移除，仍讀得到時是另一個分頁後來寫入的，以它為準
+      Object.keys(unsaved).forEach(function (layerId) {
+        if (outdated || !value[layerId]) {
+          value[layerId] = unsaved[layerId];
+        }
+      });
+      return value;
+    }
+
+    // content 為 null 時只保留檔名，之後任何內容都不視為已同步
+    function remember(layerId, name, content) {
+      var all = records();
+      all[layerId] = { name: name, hash: content === null ? '' : textHash(content) };
+
+      try {
+        window.localStorage.setItem(key, JSON.stringify(all));
+        unsaved = {};
+        outdated = false;
+      } catch (error) {
+        // 空間不足時只在本頁保留，並移除已過時的紀錄；重新整理後的連接改由使用者選擇
+        unsaved[layerId] = all[layerId];
+        removeRecords();
+      }
+    }
+
+    function directory(create) {
+      return shell.getFolder().getDirectoryHandle(DIR, { create: !!create });
+    }
+
+    function missingAsNull(error) {
+      if (error && error.name === 'NotFoundError') {
+        // 資料夾本身不在時仍要回報失敗
+        return shell.getFolder().getFileHandle('demo-data.js').then(function () {
+          return null;
+        });
+      }
+
+      throw error;
+    }
+
+    // 檔案不存在時回傳 null
+    function read(name) {
+      return directory(false).then(function (dir) {
+        return dir.getFileHandle(name);
+      }).then(function (handle) {
+        return handle.getFile();
+      }).then(function (file) {
+        return file.text();
+      }).catch(missingAsNull);
+    }
+
+    function write(name, content) {
+      return directory(true).then(function (dir) {
+        return dir.getFileHandle(name, { create: true });
+      }).then(function (handle) {
+        return handle.createWritable();
+      }).then(function (stream) {
+        return stream.write(content).then(function () {
+          return stream.close();
+        });
+      });
+    }
+
+    function parse(content) {
+      return parseLayerFile(String(content).replace(/^\uFEFF/, ''));
+    }
+
+    function syncLayer(layerId) {
+      var entry = findEntry(store.state(), layerId);
+
+      if (!entry || state.conflicts[layerId]) {
+        return null;
+      }
+
+      var content = JSON.stringify(entry.file, null, 2);
+
+      if (state.seen[layerId] === content) {
+        return null;
+      }
+
+      var writable = store.state().currentLayerId === layerId || state.dirty[layerId];
+      var record = records()[layerId];
+      // 連接後第一次以資料夾內掃描到的檔名為準，之後以各分頁共用的紀錄為準
+      var found = state.found[layerId] && state.found[layerId].name;
+      var name = (!state.checked[layerId] && found) || (record && record.name) || found || folderFileName(entry.file);
+
+      if (!writable && state.checked[layerId]) {
+        return null;
+      }
+
+      // 同意覆寫只算一次，沒有寫成就重新詢問
+      var accepted = state.accepted[layerId];
+      delete state.accepted[layerId];
+
+      return read(name).then(function (existing) {
+        var other = existing === null ? null : parse(existing);
+
+        // 檔名已被另一份清單使用時改用完整識別碼，不視為衝突
+        if (other && other.ok && other.value.layer.id !== layerId) {
+          var full = folderFileName(entry.file).replace(/-[^-]*\.json$/, '-' + layerId.replace(/[\\\/:*?"<>|]/g, '') + '.json');
+
+          if (full !== name) {
+            name = full;
+            return read(name).then(compare);
+          }
+        }
+
+        return compare(existing);
+      });
+
+      function isOutdated(existing) {
+        var result = parse(existing);
+
+        return !!record && record.hash === textHash(existing) && result.ok &&
+          result.value.layer.id === layerId && JSON.stringify(result.value, null, 2) !== content;
+      }
+
+      function compare(existing) {
+        var first = !state.checked[layerId];
+
+        // 唯讀清單只補寫缺少的檔案；檔案仍是本瀏覽器上次同步的內容時，才更新連接前的修改
+        if (!writable && (!first || existing !== null && !isOutdated(existing))) {
+          state.checked[layerId] = true;
+          return null;
+        }
+
+        // 寫入成功前保留標記，失敗後重試才會再寫
+        state.checked[layerId] = true;
+        state.dirty[layerId] = true;
+
+        if (existing !== null && existing !== content && existing !== accepted && !(record && record.hash === textHash(existing))) {
+          var result = parse(existing);
+          state.conflicts[layerId] = { name: name, content: existing, usable: result.ok && result.value.layer.id === layerId };
+          // 舊紀錄從此失效，寫入成功或採用資料夾內容前只認使用者當下的同意
+          remember(layerId, name, null);
+          hooks.conflict();
+          return null;
+        }
+
+        var wanted = folderFileName(entry.file);
+        // 只有本頁建立的檔案才改名；大小寫不同在 Windows 是同一個檔案
+        var rename = wanted !== name && state.created[layerId] === name && wanted.toLowerCase() !== name.toLowerCase();
+
+        function done(target) {
+          var latest = findEntry(store.state(), layerId);
+          state.seen[layerId] = content;
+
+          // 寫入期間又有變更時保留標記
+          if (!latest || JSON.stringify(latest.file, null, 2) === content) {
+            delete state.dirty[layerId];
+          }
+
+          remember(layerId, target, content);
+        }
+
+        if (!rename && existing === content) {
+          done(name);
+          return null;
+        }
+
+        var target = rename ? wanted : name;
+
+        return (rename ? read(wanted) : Promise.resolve(existing)).then(function (occupied) {
+          if (rename && occupied !== null) {
+            target = name;
+            rename = false;
+          }
+
+          return write(target, content).then(function () {
+            if (rename || existing === null) {
+              state.created[layerId] = target;
+            }
+
+            if (rename) {
+              leftovers.push({ folder: shell.getFolder(), name: name, content: existing });
+            }
+
+            state.found[layerId] = { name: target };
+            done(target);
+            return removeLeftovers();
+          });
+        });
+      }
+    }
+
+    // 只刪除同一個資料夾內，內容仍與本頁寫入時相同的舊檔
+    function removeLeftovers() {
+      if (leftovers.length === 0) {
+        return Promise.resolve();
+      }
+
+      var item = leftovers[0];
+
+      return shell.getFolder().isSameEntry(item.folder).then(function (same) {
+        return same ? read(item.name) : null;
+      }).then(function (existing) {
+        return existing !== null && existing === item.content ? directory(false).then(function (dir) {
+          return dir.removeEntry(item.name);
+        }) : null;
+      }).then(function () {
+        leftovers.shift();
+        return removeLeftovers();
+      });
+    }
+
+    function syncAll() {
+      return store.state().layers.reduce(function (previous, entry) {
+        return previous.then(function () {
+          return syncLayer(entry.file.layer.id);
+        });
+      }, removeLeftovers());
+    }
+
+    function fail(error) {
+      halted = true;
+      shell.setFolderError('無法寫入資料夾，標註仍存在瀏覽器。', function () {
+        halted = false;
+        schedule();
+      }, error);
+    }
+
+    function enqueue(task) {
+      var current = session;
+
+      chain = chain.then(function () {
+        if (current !== session || !shell.getFolder()) {
+          return null;
+        }
+
+        // 同一瀏覽器的多個分頁不同時寫入
+        return window.navigator.locks ? window.navigator.locks.request(key, task) : task();
+      }).catch(fail);
+      return chain;
+    }
+
+    // 切換清單前尚未寫完的變更仍要寫入，因此在變更當下記下編輯中清單
+    function markCurrent() {
+      var layerId = store.state().currentLayerId;
+      var entry = findEntry(store.state(), layerId);
+
+      if (entry && state.seen[layerId] !== JSON.stringify(entry.file, null, 2)) {
+        state.dirty[layerId] = true;
+      }
+    }
+
+    function schedule() {
+      if (shell.getFolder()) {
+        markCurrent();
+      }
+
+      if (!shell.getFolder() || scheduled || halted) {
+        return;
+      }
+
+      scheduled = true;
+      enqueue(function () {
+        scheduled = false;
+        return halted ? null : syncAll();
+      });
+    }
+
+    // 讀出 annotations/ 內的標註檔，不自動載入
+    function scan() {
+      return directory(false).then(function (dir) {
+        var iterator = dir.values();
+
+        function next() {
+          return iterator.next().then(function (step) {
+            if (step.done) {
+              return null;
+            }
+
+            var handle = step.value;
+
+            if (handle.kind !== 'file' || !/\.json$/i.test(handle.name)) {
+              return next();
+            }
+
+            return handle.getFile().then(function (file) {
+              return file.text();
+            }).then(function (content) {
+              var result = parse(content);
+
+              if (result.ok) {
+                var id = result.value.layer.id;
+                state.copies[id] = (state.copies[id] || []).concat(handle.name);
+              }
+
+              if (!result.ok) {
+                state.bad.push(handle.name);
+              } else if (!state.found[result.value.layer.id] ||
+                  records()[result.value.layer.id] && records()[result.value.layer.id].name === handle.name) {
+                state.found[result.value.layer.id] = { name: handle.name, file: result.value, content: content };
+              }
+
+              return next();
+            });
+          });
+        }
+
+        return next();
+      }).catch(missingAsNull);
+    }
+
+    return {
+      schedule: schedule,
+      // 變更不是編輯中的清單時，標記為待寫入
+      touch: function (layerId) {
+        state.dirty[layerId] = true;
+      },
+      connect: function () {
+        session += 1;
+        halted = false;
+        scheduled = false;
+        state = empty();
+        enqueue(function () {
+          return scan().then(function () {
+            hooks.changed();
+            return syncAll();
+          });
+        });
+      },
+      unloaded: function () {
+        return Object.keys(state.found).filter(function (layerId) {
+          return state.found[layerId].file && !findEntry(store.state(), layerId);
+        }).map(function (layerId) {
+          return { id: layerId, name: state.found[layerId].name, file: state.found[layerId].file };
+        });
+      },
+      bad: function () {
+        return state.bad;
+      },
+      // 同一份清單有兩個以上的檔案，例如改名後舊檔沒有刪除
+      copies: function () {
+        return Object.keys(state.copies).filter(function (layerId) {
+          return state.copies[layerId].length > 1;
+        }).map(function (layerId) {
+          return { used: state.found[layerId].name, names: state.copies[layerId] };
+        });
+      },
+      conflicts: function () {
+        return Object.keys(state.conflicts).filter(function (layerId) {
+          return !!findEntry(store.state(), layerId);
+        }).map(function (layerId) {
+          var conflict = state.conflicts[layerId];
+          return { id: layerId, name: conflict.name, usable: conflict.usable, empty: conflict.content === '' };
+        });
+      },
+      // 回傳資料夾版本供呼叫端套用；之後以它為比對基準
+      adopt: function (layerId) {
+        var conflict = state.conflicts[layerId];
+        var file = parse(conflict.content).value;
+
+        delete state.conflicts[layerId];
+        state.dirty[layerId] = true;
+        remember(layerId, conflict.name, conflict.content);
+        return file;
+      },
+      overwrite: function (layerId) {
+        var conflict = state.conflicts[layerId];
+
+        delete state.conflicts[layerId];
+        delete state.seen[layerId];
+        state.dirty[layerId] = true;
+        state.found[layerId] = { name: conflict.name };
+        state.accepted[layerId] = conflict.content;
+        schedule();
+      },
+      loaded: function (layerId) {
+        var found = state.found[layerId];
+
+        state.checked[layerId] = true;
+        remember(layerId, found.name, found.content);
+      }
+    };
+  }
+
   // ---------- 外框端 ----------
 
   function createShell() {
@@ -1244,17 +1719,29 @@
       view: document.getElementById('annotateView'),
       edit: document.getElementById('annotateEdit')
     };
-    var panelToggle = document.getElementById('layerPanelToggle');
+    var notesPanel = document.getElementById('panelNotes');
+    var notesTab = document.getElementById('tabNotes');
 
-    if (!shell || !modeButtons.off || !modeButtons.view || !modeButtons.edit || !panelToggle) {
+    if (!shell || !modeButtons.off || !modeButtons.view || !modeButtons.edit || !notesPanel || !notesTab) {
       return;
     }
 
     var demo = shell.getDemo();
     var store = createLayerStore(demo);
-    // 'off' 關閉、'view' 檢視、'edit' 編輯。面板開啟時不會是 'off'
+    var folder = createFolderSync(shell, demo, store, {
+      // 衝突需要使用者決定，展開面板讓詢問看得到
+      conflict: function () {
+        revealPanel();
+        render();
+      },
+      changed: function () {
+        render();
+      }
+    });
+    // 'off' 關閉、'view' 檢視、'edit' 編輯。「標註」分頁顯示時不會是 'off'
     var mode = 'off';
-    var panelOpen = false;
+    // 說明文字編輯中時，標註只能檢視
+    var textEditing = false;
     // 上一次按下會收起區塊的按鈕的時間，用於忽略連按
     var collapsedAt = 0;
     var pending = null;
@@ -1326,18 +1813,7 @@
 
     // 面板只建立一次，之後各區塊分別更新，避免遺失輸入中的文字與焦點
     function buildPanel() {
-      var panel = document.createElement('aside');
-      panel.className = 'shell-inspect-panel';
-      panel.setAttribute('role', 'dialog');
-      panel.setAttribute('aria-label', '標註');
-      panel.hidden = true;
-      ui.panel = panel;
-
-      var header = addBox(panel, 'shell-inspect-header');
-      addText(header, 'strong', '標註');
-      addButton(header, '關閉', closePanel);
-
-      var body = addBox(panel, 'shell-inspect-body');
+      var body = addBox(notesPanel, 'shell-inspect-panel');
       ui.body = body;
       // 輸入區或確認區收起後，下方按鈕會移到游標位置，連按的後續點擊不應觸發它們
       body.addEventListener('click', function (event) {
@@ -1348,10 +1824,11 @@
       }, true);
       ui.status = addText(body, 'p', '', 'shell-inspect-status');
       ui.status.setAttribute('role', 'status');
-      ui.viewHint = addText(body, 'p', '目前只能查看。要新增、修改或刪除，請切到「編輯」。', 'shell-inspect-view');
+      ui.viewHint = addText(body, 'p', VIEW_HINT, 'shell-inspect-view');
       ui.message = addText(body, 'p', '', 'shell-inspect-message');
       ui.message.setAttribute('role', 'status');
       ui.message.hidden = true;
+      ui.folder = addBox(body, 'shell-folder-notices');
       ui.confirm = addBox(body, 'shell-inspect-confirm');
       ui.confirm.hidden = true;
 
@@ -1386,9 +1863,6 @@
       ui.notes = document.createElement('ul');
       ui.notes.className = 'shell-note-list';
       body.appendChild(ui.notes);
-
-      // 色彩變數定義在 .shell-root，面板放在同一層才取得樣式。
-      (document.querySelector('.shell-root') || document.body).appendChild(panel);
     }
 
     // 在原位展開的名稱輸入欄。Enter 確認、Esc 只取消輸入；輸入法選字中的按鍵不處理
@@ -1461,31 +1935,8 @@
       var chooser = addBox(body, 'shell-layer-chooser');
       ui.chooser = chooser;
 
-      ui.currentBox = addBox(chooser, 'shell-layer-current');
-      var label = addText(ui.currentBox, 'label', '目前編輯', 'shell-layer-select-label');
-      ui.select = document.createElement('select');
-      ui.select.className = 'shell-inspect-input';
-      label.appendChild(ui.select);
-      var hint = addText(ui.currentBox, 'p', '新標註加到這份，也只有這份可以修改', 'shell-inspect-line shell-inspect-styles');
-      hint.id = 'shellLayerSelectHint';
-      ui.select.setAttribute('aria-describedby', hint.id);
-      ui.select.addEventListener('change', function () {
-        var layerId = ui.select.value;
-
-        if (!layerId) {
-          return;
-        }
-
-        // 各清單標註的操作按鈕隨之出現或收起，版面位移
-        collapsedAt = Date.now();
-        apply(editLayerChange(layerId));
-
-        // 只剩一份清單時下拉選單收起，焦點移到該清單
-        if (ui.currentBox.hidden && listRows[layerId]) {
-          listRows[layerId].check.focus();
-        }
-      });
-
+      ui.pickHint = addText(chooser, 'p', '按「切到這份」選擇要編輯的清單，或直接加入標註建立新的清單。', 'shell-inspect-line shell-inspect-styles');
+      ui.editHint = addText(chooser, 'p', '新標註加到「編輯中」的清單，也只有這份可以修改', 'shell-inspect-line shell-inspect-styles');
       ui.filterHint = addText(chooser, 'p', '勾選要顯示的清單', 'shell-inspect-line shell-inspect-styles');
       ui.lists = document.createElement('ul');
       ui.lists.className = 'shell-layer-list';
@@ -1528,10 +1979,9 @@
       chooser.appendChild(ui.file);
     }
 
-    // 開啟面板；面板開啟時至少是檢視狀態
+    // 展開面板並切到「標註」分頁；此時至少是檢視狀態
     function revealPanel() {
-      panelOpen = true;
-      ui.panel.hidden = false;
+      shell.showNotes();
 
       if (mode === 'off') {
         mode = 'view';
@@ -1543,9 +1993,8 @@
       render();
     }
 
-    function hidePanel() {
-      panelOpen = false;
-      ui.panel.hidden = true;
+    // 關閉標註時收起只在本次操作有意義的內容
+    function clearTransient() {
       ask(null);
       setMessage('');
       ui.manual.hidden = true;
@@ -1586,7 +2035,7 @@
 
     function setMode(next) {
       if (next === 'edit') {
-        if (!shell.getContext()) {
+        if (textEditing || !shell.getContext()) {
           return;
         }
 
@@ -1601,18 +2050,12 @@
 
       // 編號只有數字，內容列在面板，因此檢視時一併開啟
       if (next === 'off') {
-        hidePanel();
+        clearTransient();
+        shell.showInfo();
       } else {
         revealPanel();
       }
 
-      render();
-    }
-
-    // 面板收起後看不到編輯的操作對象，因此編輯狀態改為檢視
-    function closePanel() {
-      leaveEdit();
-      hidePanel();
       render();
     }
 
@@ -1804,6 +2247,9 @@
       var reader = new window.FileReader();
       ui.importButton.disabled = true;
       reader.onload = function () {
+        // 讀檔期間可能已收合面板或切到另一分頁，結果與詢問需要看得到
+        revealPanel();
+        render();
         var result = parseLayerFile(String(reader.result).replace(/^\uFEFF/, ''));
 
         ui.importButton.disabled = false;
@@ -1815,6 +2261,8 @@
         }
       };
       reader.onerror = function () {
+        revealPanel();
+        render();
         failed('無法讀取檔案，請重新選取。');
       };
       reader.readAsText(file);
@@ -1894,7 +2342,7 @@
         label: '清除',
         run: function () {
           if (store.state().currentLayerId !== layerId) {
-            showMessage('這份清單目前不能修改，請先在「目前編輯」選它再清除。');
+            showMessage('這份清單目前不能修改，請先按這份清單的「切到這份」再清除。');
             return;
           }
 
@@ -1910,7 +2358,7 @@
         return;
       }
 
-      ask('確定移除清單「' + displayNames(store.state())[layerId] + '」（' + entry.file.notes.length + ' 筆）？整份清單會移除，這個瀏覽器不再保留。', [{
+      ask('確定移除清單「' + displayNames(store.state())[layerId] + '」（' + entry.file.notes.length + ' 筆）？整份清單會移除，這個瀏覽器不再保留。' + (shell.getFolder() ? '資料夾裡的檔案不會刪除。' : ''), [{
         label: '移除',
         run: function () {
           if (listRows[layerId]) {
@@ -1955,6 +2403,7 @@
       var label = document.createElement('label');
       label.className = 'shell-layer-check';
       head.appendChild(label);
+      row.label = label;
       row.check = document.createElement('input');
       row.check.type = 'checkbox';
       label.appendChild(row.check);
@@ -1964,24 +2413,25 @@
       row.badge = addText(head, 'span', '編輯中', 'shell-layer-badge');
       row.check.addEventListener('change', function () {
         apply(visibleLayerChange(layerId, row.check.checked));
+
+        // 只有一份清單時勾選後核取方塊收起
+        if (row.check.hidden) {
+          row.more.focus();
+        }
       });
 
       var actions = addBox(row.node, 'shell-inspect-actions shell-layer-actions');
+      row.use = addButton(actions, '切到這份', function () {
+        // 各清單標註的操作按鈕隨之出現或收起，版面位移
+        collapsedAt = Date.now();
+        apply(editLayerChange(layerId));
+        // 按鈕隨之收起
+        (row.check.hidden ? row.more : row.check).focus();
+      });
       row.only = addButton(actions, '只看這份', function () {
         apply(showLayersChange(layerId));
       });
-      row.rename = addButton(actions, '改名', function () {
-        // 已在輸入中時不以原名稱蓋掉輸入的文字
-        if (row.renaming) {
-          row.form.input.focus();
-          return;
-        }
-
-        row.renaming = true;
-        render();
-        openNameForm(row.form, row.rawName);
-      });
-      row.more = addButton(actions, '更多', function () {
+      row.more = addButton(actions, '⋯', function () {
         row.expanded = !row.expanded;
 
         if (!row.expanded) {
@@ -1995,6 +2445,17 @@
       row.panel.id = 'shellLayerMore-' + layerId;
       row.more.setAttribute('aria-controls', row.panel.id);
       var panelActions = addBox(row.panel, 'shell-inspect-actions');
+      row.rename = addButton(panelActions, '改名', function () {
+        // 已在輸入中時不以原名稱蓋掉輸入的文字
+        if (row.renaming) {
+          row.form.input.focus();
+          return;
+        }
+
+        row.renaming = true;
+        render();
+        openNameForm(row.form, row.rawName);
+      });
       row.exporter = addButton(panelActions, '匯出', function () {
         exportLayer(layerId);
       });
@@ -2005,11 +2466,10 @@
         askRemove(layerId);
       });
       row.exportHint = addText(row.panel, 'p', '沒有標註，無法匯出。', 'shell-inspect-line shell-inspect-styles');
-      row.clearHint = addText(row.panel, 'p', '要清除標註，先在「目前編輯」選這份清單。', 'shell-inspect-line shell-inspect-styles');
 
-      // 檢視狀態沒有「改名」按鈕，焦點改放到「更多」
+      // 檢視狀態沒有「改名」按鈕，或選單已收起時，焦點改放到「⋯」
       function refocus() {
-        (row.rename.hidden ? row.more : row.rename).focus();
+        (row.rename.hidden || row.panel.hidden ? row.more : row.rename).focus();
       }
 
       function close() {
@@ -2021,6 +2481,7 @@
       row.form = createNameForm(row.node, '清單名稱', '儲存', function (name) {
         row.renaming = false;
         // 對象固定為按下「改名」的這一份
+        folder.touch(layerId);
         apply(renameLayerChange(layerId, name, now()));
 
         if (findEntry(store.state(), layerId)) {
@@ -2043,19 +2504,29 @@
       row.name.textContent = item.name;
       row.count.textContent = '（' + total + ' 筆）';
       row.badge.hidden = !editable || !item.current;
+      row.swatch.textContent = item.code;
+      row.swatch.classList.toggle('shell-layer-swatch-code', !!item.code);
+      // 唯一一份且已勾選時沒有可切換的內容；停用使點名稱不會取消勾選
+      var fixed = item.count === 1 && !!entry.visible;
+      row.check.hidden = fixed;
+      row.check.disabled = fixed;
+      row.label.classList.toggle('shell-layer-check-fixed', fixed);
+      row.use.hidden = !editable || item.current;
+      row.use.setAttribute('aria-label', '切到這份：' + item.name);
       row.only.hidden = item.count < 2;
       row.only.setAttribute('aria-label', '只看這份：' + item.name);
       row.rename.hidden = !editable;
       row.rename.setAttribute('aria-label', '改名：' + item.name);
-      row.more.setAttribute('aria-label', '更多：' + item.name);
+      var moreLabel = (editable ? '更多：改名、匯出、移除' : '更多：匯出') + '（' + item.name + '）';
+      row.more.setAttribute('aria-label', moreLabel);
+      row.more.setAttribute('title', moreLabel);
       row.more.setAttribute('aria-expanded', String(row.expanded));
       row.panel.hidden = !row.expanded;
       row.exporter.disabled = total === 0;
-      row.exportHint.textContent = editable ? '沒有標註，無法匯出或清除。' : '沒有標註，無法匯出。';
+      row.exportHint.textContent = editable && item.current ? '沒有標註，無法匯出或清除。' : '沒有標註，無法匯出。';
       row.exportHint.hidden = total > 0;
-      row.clear.hidden = !editable;
-      row.clear.disabled = !item.current || total === 0;
-      row.clearHint.hidden = !editable || item.current || total === 0;
+      row.clear.hidden = !editable || !item.current;
+      row.clear.disabled = total === 0;
       row.remove.hidden = !editable;
       // 改名中切到檢視時保留輸入欄，照常可儲存
       row.form.node.hidden = !row.renaming;
@@ -2104,14 +2575,15 @@
       addButton(row.actions, '刪除', function () {
         var current = row.item;
 
-        ask('確定刪除第 ' + current.note.no + ' 筆標註？', [{
+        ask('確定刪除第 ' + current.label + ' 筆標註？', [{
           label: '刪除',
           run: function () {
             if (store.state().currentLayerId !== current.layerId) {
-              showMessage('這份清單目前不能修改，請先在「目前編輯」選它再刪除。');
+              showMessage('這份清單目前不能修改，請先按這份清單的「切到這份」再刪除。');
               return;
             }
 
+            setMessage('');
             apply(removeNotesChange(current.layerId, [current.note.id], now()));
           }
         }], undefined, undefined, true);
@@ -2126,7 +2598,7 @@
     function updateNoteRow(row, item) {
       row.item = item;
       row.swatch.style.background = item.color;
-      row.title.textContent = '#' + item.note.no + '　' + locationText(item.note);
+      row.title.textContent = '#' + item.label + '　' + locationText(item.note);
       row.comment.textContent = item.note.comment || '（未填修改意見）';
       row.comment.hidden = row.editing;
       row.missing.hidden = !isMissing(item);
@@ -2190,7 +2662,7 @@
       var item = row.item;
 
       if (!item.current) {
-        showMessage('這份清單目前不能修改，請先' + (mode === 'edit' ? '' : '切到「編輯」，') + '在「目前編輯」選它再儲存。');
+        showMessage('這份清單目前不能修改，請先' + (mode === 'edit' ? '' : '切到「編輯」，') + '按這份清單的「切到這份」再儲存。');
         return;
       }
 
@@ -2213,6 +2685,7 @@
     function noteItems(includeKeys) {
       var state = store.state();
       var names = displayNames(state);
+      var codes = layerCodes(state);
       var listed = [];
 
       state.layers.forEach(function (entry) {
@@ -2229,6 +2702,7 @@
               rawLayerName: entry.file.layer.name,
               color: layerColor(entry),
               current: layerId === state.currentLayerId,
+              label: (codes[layerId] || '') + note.no,
               note: note
             });
           }
@@ -2251,7 +2725,7 @@
             dialogId: item.note.dialogId,
             selector: item.note.pick.selector,
             tagName: item.note.pick.tagName,
-            label: String(item.note.no),
+            label: item.label,
             color: item.color
           };
         });
@@ -2316,6 +2790,7 @@
       // 修改中的標註在所屬清單取消勾選後仍列出，但不計入筆數與複製範圍
       var shownCount = noteItems().length;
       ui.listHeading.textContent = '標註清單（' + shownCount + ' 筆）';
+      notesTab.textContent = '標註（' + shownCount + '）';
       ui.empty.hidden = total > 0;
       ui.empty.textContent = mode === 'edit' ? '尚無標註。點選畫面元素即可新增。' : '尚無標註。切到「編輯」後點選畫面元素即可新增。';
       ui.unchecked.hidden = total === 0 || shownCount > 0;
@@ -2337,6 +2812,7 @@
       var editable = mode === 'edit';
       var count = state.layers.length;
       var current = findEntry(state, state.currentLayerId);
+      var codes = layerCodes(state);
 
       Object.keys(listRows).forEach(function (key) {
         if (listRows[key].renaming && !findEntry(state, key)) {
@@ -2347,42 +2823,92 @@
       reconcile(ui.lists, listRows, state.layers.map(function (entry) {
         var layerId = entry.file.layer.id;
 
-        return { key: layerId, entry: entry, name: names[layerId], color: layerColor(entry), current: entry === current, count: count };
+        return { key: layerId, entry: entry, name: names[layerId], color: layerColor(entry), code: codes[layerId] || '', current: entry === current, count: count };
       }), createListRow, updateListRow);
 
-      syncSelect(state, names, current);
-      ui.currentBox.hidden = !editable || count === 0 || (count === 1 && !!current);
+      ui.pickHint.hidden = !editable || count === 0 || !!current;
+      ui.editHint.hidden = !editable || count < 2;
       ui.filterHint.hidden = count < 2;
       ui.lists.hidden = count === 0;
       ui.addLayer.hidden = !editable;
       ui.showAll.hidden = checked === count;
     }
 
-    // 內容沒有變動時不重建選項，避免關閉展開中的下拉選單
-    function syncSelect(state, names, current) {
-      var options = state.layers.map(function (entry) {
-        return { value: entry.file.layer.id, text: names[entry.file.layer.id] };
-      });
+    // 連接資料夾後的詢問：檔案衝突、尚未載入的標註檔與格式錯誤的檔案。內容沒變時不重建，保住勾選
+    function renderFolder() {
+      var connected = !!shell.getFolder();
+      var conflicts = connected ? folder.conflicts() : [];
+      var unloaded = connected ? folder.unloaded() : [];
+      var bad = connected ? folder.bad() : [];
+      var copies = connected ? folder.copies() : [];
+      var names = displayNames(store.state());
+      var signature = JSON.stringify([conflicts, unloaded.map(function (item) {
+        return item.id;
+      }), bad, copies]);
 
-      if (!current) {
-        options.unshift({ value: '', text: '請選擇' });
+      if (signature === ui.folderSignature) {
+        return;
       }
 
-      var signature = JSON.stringify(options);
+      ui.folderSignature = signature;
 
-      if (signature !== ui.selectSignature) {
-        ui.selectSignature = signature;
+      while (ui.folder.firstChild) {
+        ui.folder.removeChild(ui.folder.firstChild);
+      }
 
-        while (ui.select.firstChild) {
-          ui.select.removeChild(ui.select.firstChild);
-        }
+      conflicts.forEach(function (conflict) {
+        var box = addBox(ui.folder, 'shell-inspect-confirm');
+        addText(box, 'p', '「' + names[conflict.id] + '」在資料夾裡的檔案 ' + conflict.name +
+          (conflict.empty ? ' 是空的，可能是上次沒有寫完，或被別人清空。' : ' 已被別人改過，尚未寫入。'), 'shell-inspect-line');
+        var actions = addBox(box, 'shell-inspect-actions');
+        var adopt = addButton(actions, '採用資料夾的內容', function () {
+          var file = folder.adopt(conflict.id);
+          file.demoId = demo.idValid ? demo.id : '';
+          apply(importLayerChange(file, true));
+        });
+        adopt.disabled = !conflict.usable;
+        addButton(actions, '以目前內容覆寫', function () {
+          folder.overwrite(conflict.id);
+          render();
+        });
+      });
 
-        options.forEach(function (option) {
-          addText(ui.select, 'option', option.text).value = option.value;
+      if (unloaded.length > 0) {
+        var box = addBox(ui.folder, 'shell-layer-chooser');
+        addText(box, 'p', '資料夾裡有尚未載入的標註檔，勾選要載入的清單。', 'shell-inspect-line');
+        var choices = unloaded.map(function (item) {
+          var label = addText(box, 'label', '', 'shell-layer-check');
+          var input = document.createElement('input');
+          input.type = 'checkbox';
+          label.appendChild(input);
+          addText(label, 'span', item.file.layer.name + '（' + item.file.notes.length + ' 筆，' + item.name + '）' +
+            (demo.idValid && item.file.demoId && item.file.demoId !== demo.id ? '，來自另一個 Demo「' + item.file.demoTitle + '」' : ''),
+            'shell-layer-name');
+          return { input: input, item: item };
+        });
+        addButton(addBox(box, 'shell-inspect-actions shell-layer-footer'), '載入勾選的清單', function () {
+          choices.forEach(function (choice) {
+            if (!choice.input.checked) {
+              return;
+            }
+
+            var file = JSON.parse(JSON.stringify(choice.item.file));
+            file.demoId = demo.idValid ? demo.id : '';
+            folder.loaded(choice.item.id);
+            store.apply(importLayerChange(file, false));
+          });
+          render();
         });
       }
 
-      ui.select.value = current ? state.currentLayerId : '';
+      copies.forEach(function (copy) {
+        addText(ui.folder, 'p', '這些檔案是同一份清單：' + copy.names.join('、') + '。目前使用 ' + copy.used +
+          '，確認不需要其他檔案後，可自行從資料夾刪除。', 'shell-inspect-message');
+      });
+
+      if (bad.length > 0) {
+        addText(ui.folder, 'p', '以下檔案格式不正確，沒有載入：' + bad.join('、'), 'shell-inspect-message');
+      }
     }
 
     function renderStatus() {
@@ -2391,7 +2917,8 @@
 
       ui.status.textContent = status === 'full' ? '瀏覽器空間已滿，這次變更尚未儲存。空間由所有 Demo 共用，請先匯出，' + remove
         : status === 'blocked' ? '這個瀏覽器無法儲存標註，關閉頁面前請先匯出。'
-          : '已加入清單的意見會存在這個瀏覽器。';
+          : shell.getFolder() ? '存在這台電腦的瀏覽器，並寫入 Demo 資料夾的 annotations。'
+            : '存在這台電腦的瀏覽器。要給別人看，請匯出標註檔。';
     }
 
     function render() {
@@ -2404,8 +2931,9 @@
 
       renderList();
       renderStatus();
-      panelToggle.setAttribute('aria-pressed', String(panelOpen));
+      renderFolder();
       syncMarkers();
+      folder.schedule();
     }
 
     function buildPrompt() {
@@ -2497,7 +3025,15 @@
         modeButtons[key].classList.toggle('shell-btn-active', key === mode);
         modeButtons[key].setAttribute('aria-pressed', String(key === mode));
       });
-      modeButtons.edit.disabled = mode !== 'edit' && !shell.getContext();
+      modeButtons.edit.disabled = textEditing || (mode !== 'edit' && !shell.getContext());
+
+      if (textEditing) {
+        modeButtons.edit.setAttribute('title', TEXT_EDITING_REASON);
+      } else {
+        modeButtons.edit.removeAttribute('title');
+      }
+
+      ui.viewHint.textContent = textEditing ? TEXT_EDITING_REASON + '。' : VIEW_HINT;
     }
 
     buildPanel();
@@ -2508,11 +3044,34 @@
       });
     });
 
-    panelToggle.addEventListener('click', function () {
-      if (panelOpen) {
-        closePanel();
-      } else {
-        openPanel();
+    // 使用者切到「標註」分頁時，關閉狀態改為檢視
+    document.addEventListener('demo-shell:notes-tab', function () {
+      if (mode === 'off') {
+        mode = 'view';
+        render();
+      }
+    });
+
+    document.addEventListener('demo-shell:folder-change', function () {
+      folder.connect();
+      render();
+    });
+
+    document.addEventListener('demo-shell:text-editing', function (event) {
+      textEditing = event.detail.editing;
+
+      if (textEditing && mode === 'edit') {
+        leaveEdit();
+      }
+
+      render();
+    });
+
+    // 面板收合後看不到編輯的操作對象，因此編輯狀態改為檢視，其他不變
+    document.addEventListener('demo-shell:panel-collapsed', function () {
+      if (mode === 'edit') {
+        leaveEdit();
+        render();
       }
     });
 

@@ -78,7 +78,7 @@ Slug 使用小寫 kebab-case，能表達需求主題且不含機密資料。寫�
 
 | 類別 | 產物 | 位置寫法 |
 | --- | --- | --- |
-| 對外 | Demo `demo-data.js` 的 `businessQuestions`、`annotations`、`layers`；`spec-doc` 產出的規格文件；交給客戶或專案外人員的待確認事項清單（含 xlsx、docx 等匯出檔） | 文件名稱加文件內位置（頁籤與列、章節標題、頁碼、畫面名稱）。不寫檔案路徑、行號與 repo 內部代碼 |
+| 對外 | Demo `demo-text.js` 的 `businessQuestions`、`annotations` 與 `demo-data.js` 的 `layers`；`spec-doc` 產出的規格文件；交給客戶或專案外人員的待確認事項清單（含 xlsx、docx 等匯出檔） | 文件名稱加文件內位置（頁籤與列、章節標題、頁碼、畫面名稱）。不寫檔案路徑、行號與 repo 內部代碼 |
 | 內部 | `Analyst` 的提問、目前理解摘要與「仍無法判斷的項目」；`requirement-summary.md`；`design.md`；本 skill 的報告；`Prototyper` 回報；`uiux` 決策攤開 | repo 內檔案寫相對 work-root 的路徑與行號，同 `instructions.md` §1.2「結論附證據」；repo 外文件寫檔名加文件內位置 |
 
 Demo 的 `layers` 只在開發版顯示，但與客戶版共用同一份資料，因此同樣採對外寫法。

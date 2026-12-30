@@ -45,10 +45,40 @@ body {
   gap: 2px;
 }
 
+.shell-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .shell-title {
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
   font-size: 15px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-tag {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--shell-text-muted);
+  white-space: nowrap;
+  border: 1px solid var(--shell-border);
+  border-radius: 4px;
+}
+
+.shell-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .shell-note {
@@ -73,6 +103,12 @@ body {
   gap: 12px;
 }
 
+.shell-tool-group + .shell-tool-group {
+  padding-left: 12px;
+  border-left: 1px solid var(--shell-border);
+}
+
+.shell-tool-group,
 .shell-viewport-group,
 .shell-annotate-group {
   display: flex;
@@ -81,14 +117,28 @@ body {
 }
 
 .shell-tools .shell-btn,
-.shell-annotate-label,
-.shell-preview-size {
+.shell-annotate-label {
   white-space: nowrap;
 }
 
-.shell-preview-size {
-  color: var(--shell-text-muted);
+.shell-size-tip {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 1;
+  padding: 4px 8px;
   font-size: 12px;
+  color: var(--shell-text);
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--shell-surface);
+  border: 1px solid var(--shell-border);
+  border-radius: 4px;
+  transform: translateX(-50%);
+}
+
+.shell-size-tip[hidden] {
+  display: none;
 }
 
 .shell-btn {
@@ -200,7 +250,8 @@ body {
   flex: 1;
   min-width: 0;
   padding: 20px;
-  overflow: auto;
+  /* 預覽一律縮放到可用範圍內，不需要捲軸 */
+  overflow: hidden;
 }
 
 .shell-frame-wrap {
@@ -277,8 +328,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  box-sizing: content-box;
+  min-width: 20px;
+  height: 20px;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 700;
   color: #fff;
@@ -290,15 +343,69 @@ body {
 }
 
 .shell-marker {
+  padding: 0 2px;
   border-radius: 4px;
 }
 
 .shell-panel {
-  flex: 0 0 300px;
-  padding: 12px 16px;
-  overflow-y: auto;
+  display: flex;
+  box-sizing: border-box;
+  flex: 0 0 360px;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   border-left: 1px solid var(--shell-border);
   background: var(--shell-surface);
+}
+
+.shell-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.shell-tab {
+  flex: 1 1 0;
+  padding: 10px 4px;
+  font: inherit;
+  color: var(--shell-text-muted);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.shell-tab:hover {
+  color: var(--shell-text);
+}
+
+.shell-tab:focus-visible {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: -2px;
+}
+
+.shell-tab[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--shell-text);
+  border-bottom-color: var(--shell-accent);
+}
+
+.shell-tabpanel {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.shell-tabpanel[hidden] {
+  display: none;
+}
+
+.shell-store-note {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--shell-text-muted);
 }
 
 .shell-panel-collapsed {
@@ -363,39 +470,11 @@ body {
 }
 
 .shell-inspect-panel {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 20;
-  width: 360px;
-  max-width: calc(100vw - 32px);
-  max-height: 70vh;
-  overflow: auto;
-  padding: 12px;
-  color: var(--shell-text);
-  background: var(--shell-surface);
-  border: 1px solid var(--shell-border);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
   font-size: 13px;
 }
 
 .shell-inspect-panel [hidden] {
   display: none;
-}
-
-.shell-inspect-header {
-  position: sticky;
-  top: -12px;
-  z-index: 1;
-  padding-top: 4px;
-  padding-bottom: 4px;
-  background: var(--shell-surface);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
 }
 
 .shell-inspect-line,
@@ -432,12 +511,6 @@ body {
   justify-content: space-between;
   gap: 8px;
   margin: 12px 0 4px;
-}
-
-/* 捲到訊息或確認區時，避開固定在頂端的標題列 */
-.shell-inspect-message,
-.shell-inspect-confirm {
-  scroll-margin-top: 48px;
 }
 
 .shell-inspect-subheading {
@@ -500,20 +573,6 @@ body {
   border-radius: 6px;
 }
 
-.shell-layer-current {
-  margin-bottom: 8px;
-}
-
-.shell-layer-select-label {
-  display: block;
-  font-weight: 600;
-}
-
-.shell-layer-select-label .shell-inspect-input {
-  margin: 4px 0;
-  font-weight: 400;
-}
-
 .shell-layer-list {
   padding: 0;
   margin: 0;
@@ -533,6 +592,10 @@ body {
   gap: 8px;
   min-width: 0;
   cursor: pointer;
+}
+
+.shell-layer-check-fixed {
+  cursor: default;
 }
 
 .shell-layer-check input {
@@ -600,6 +663,19 @@ body {
   border-radius: 4px;
 }
 
+/* 同時顯示多份清單時色塊內放清單代號 */
+.shell-layer-swatch-code {
+  width: auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  color: #fff;
+  text-align: center;
+}
+
 .shell-layer-name,
 .shell-note-title,
 .shell-note-comment {
@@ -618,4 +694,213 @@ body {
 
 .shell-note-missing {
   color: var(--shell-accent);
+}
+
+.shell-nav-toggle,
+.shell-viewport-select {
+  display: none;
+}
+
+.shell-viewport-select {
+  background: var(--shell-surface);
+}
+
+.shell-nav-backdrop {
+  display: none;
+}
+
+/* 窄視窗：畫面清單改為抽屜，寬度按鈕改為下拉選單，工具列維持一行 */
+@media (max-width: 1023px) {
+  .shell-topbar {
+    gap: 8px;
+    padding: 10px 8px;
+  }
+
+  .shell-nav-toggle,
+  .shell-viewport-select {
+    display: block;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .shell-viewport-group {
+    display: none;
+  }
+
+  .shell-heading {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .shell-status {
+    position: fixed;
+    top: 56px;
+    left: 8px;
+    z-index: 3;
+    padding: 4px 8px;
+    background: var(--shell-surface);
+    border: 1px solid var(--shell-border);
+    border-radius: 4px;
+  }
+
+  .shell-tools {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .shell-tool-group + .shell-tool-group {
+    padding-left: 6px;
+  }
+
+  .shell-nav-toggle,
+  .shell-tools .shell-btn {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .shell-body {
+    position: relative;
+  }
+
+  .shell-nav {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 3;
+    display: none;
+    box-sizing: border-box;
+    width: 240px;
+  }
+
+  .shell-nav-open {
+    display: block;
+    animation: shell-nav-slide 0.2s ease-out;
+  }
+
+  .shell-nav-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: block;
+    background: rgba(0, 0, 0, 0.45);
+  }
+
+  .shell-nav-backdrop[hidden] {
+    display: none;
+  }
+
+  .shell-panel {
+    flex-basis: 300px;
+  }
+
+  /* display: none 的規則在上方，需在此重申 */
+  .shell-panel-collapsed {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-nav-open {
+    animation: none;
+  }
+}
+
+@keyframes shell-nav-slide {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+/* 說明文字編輯：固定列停在分頁內容頂端 */
+.shell-text-bar {
+  margin-bottom: 12px;
+}
+
+.shell-panel-editing .shell-text-bar {
+  position: sticky;
+  top: -12px;
+  z-index: 1;
+  padding: 8px 0;
+  background: var(--shell-surface);
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.shell-text-bar [hidden] {
+  display: none;
+}
+
+.shell-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.shell-text-actions .shell-btn {
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+.shell-text-dirty {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--shell-accent);
+  border: 1px solid var(--shell-accent);
+  border-radius: 4px;
+}
+
+.shell-text-confirm {
+  padding: 8px;
+  margin-top: 8px;
+  border: 1px solid var(--shell-accent);
+  border-radius: 4px;
+}
+
+.shell-text-line {
+  margin: 0 0 4px;
+  line-height: 1.5;
+}
+
+.shell-text-message {
+  margin: 8px 0 0;
+  color: var(--shell-accent);
+  word-break: break-all;
+}
+
+.shell-text-input {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0;
+  padding: 6px;
+  color: var(--shell-text);
+  background: var(--shell-bg);
+  border: 1px solid var(--shell-border);
+  border-radius: 4px;
+  font: inherit;
+  resize: vertical;
+}
+
+/* 兩個分頁共用的資料夾連接列 */
+.shell-folder-bar {
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--shell-border);
+  overflow-wrap: anywhere;
+}
+
+.shell-folder-bar[hidden],
+.shell-folder-bar [hidden] {
+  display: none;
+}
+
+.shell-folder-bar .shell-text-line {
+  margin: 0 0 4px;
+}
+
+.shell-folder-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--shell-text-muted);
 }

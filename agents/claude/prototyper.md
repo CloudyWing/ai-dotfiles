@@ -29,7 +29,7 @@ audience: human
 | 開發版 | 系統設計師 | `dev.html` 外框與畫面，產法依範本 README「使用步驟」 | `ui-demo/<demo-name>/` |
 | 精簡版 | `Architect` | 僅畫面與樣式，產法依範本 README「版本」 | 單獨請求時為 `ui-demo/<demo-name>/`；與外框版本同時請求時為 `ui-demo/<demo-name>-lite/` |
 
-- 客戶版與開發版合稱外框版本，同時請求時寫入同一目錄，兩版共同畫面共用同一份 `screens\` 與 `demo-data.js`。
+- 客戶版與開發版合稱外框版本，同時請求時寫入同一目錄，兩版共同畫面共用同一份 `screens\`、`demo-data.js` 與 `demo-text.js`。
 - 已產出的目錄之後要追加版本時，以新 Demo 名稱 `<demo-name>-r<n>`（n 自 2 起）重新產出全部請求版本，不覆寫既有目錄。
 - 畫面層產法與樣式依基準流程不變，舊專案以現有專案樣式為主。
 - 用途與版本分開判定。請求的版本含客戶版時，用途為客戶展示版。
@@ -41,27 +41,29 @@ audience: human
 - 查詢條件列、資料表格、彈窗、工具列等結構，優先整段複用基準檔「常用模式範例」的 HTML 骨架與 CSS 規則，不自行組裝結構。該節沒有對應模式時才從原子值組裝，並在回報中標明。
 - 產出、複製與填資料依 `~/.ai-agents/templates/ui-demo-shell/README.md`「使用步驟」「版本」「替身與有限互動」。
 - Demo 一律為純 HTML、CSS 與原生 JS，須可在 `file://` 協定下直接開啟。不使用任何前端框架、CDN 資源、建置工具或套件安裝。
-- 不引入 `fetch` 或 XHR。資料以 `demo-data.js` 掛載 `window.DemoData` 提供。
+- 不引入 `fetch` 或 XHR。設定以 `demo-data.js` 掛載 `window.DemoData`、說明文字以 `demo-text.js` 掛載 `window.DemoText` 提供。
+- `summary`、`businessQuestions` 與 `annotations` 寫入 `demo-text.js`，其餘寫入 `demo-data.js`。`demo-text.js` 的內容為純 JSON，不寫程式註解，`demoId` 與 `demo-data.js` 的 `id` 相同。
+- 調整既有 Demo 或改版時，先讀取現有 `demo-text.js` 並沿用其中文字，因為使用者可能已在外框改過。只有畫面、子頁或彈窗增減，或呼叫端要求改寫時才更動對應項目，並在回報列出。
 - `demo-data.js` 的 `devices` 依呼叫端提供的支援裝置逐項填入。
 - 每個功能各自登記為 `screens` 的一筆，不把多個功能收成一筆。功能內的頁籤、流程步驟與明細頁各自登記為該功能 `views` 的一筆，有自己的 `summary` 與至少一筆 `annotations`，不與其他子頁共用。沒有子頁的功能不寫 `views`，說明欄位直接寫在該筆 `screens`。
 - 彈窗登記在 `dialogs`，寫自己的 `annotations`，不列為子頁。
-- 畫面以 `data-view-id`、`data-dialog-id` 與 `data-anchor` 對應登記內容，每筆註解的 `anchor` 對到所屬子頁或彈窗內的一個元素，且 `data-anchor` 的值在同一個畫面檔內不重複。屬性與 `showDemoView` 的寫法依範本 README「畫面檔契約」。
+- 畫面以 `data-view-id`、`data-dialog-id` 與 `data-anchor` 對應登記內容，每筆畫面解說的 `anchor` 對到所屬子頁或彈窗內的一個元素，且 `data-anchor` 的值在同一個畫面檔內不重複。屬性與 `showDemoView` 的寫法依範本 README「畫面檔契約」。
 - `demo-data.js` 的 `id` 為 `<demo-name>-<8 位隨機小寫英數>`，標註依此區分不同 Demo。同一個 Demo 改版（含 `<demo-name>-r<n>`）時沿用原 `id`，使用者的標註才會帶到新版。
 
 ## 產品文案與設計註記分離
 
 畫面層保留真實產品文案，例如日期格式提示、必填錯誤、空資料引導與業務備註欄位；設計理由、開發註記、模擬限制與待確認項只放外框或交接資料。畫面層須可單獨開啟並呈現成品外觀。
 
-註解開啟時畫面仍可操作，編號不擋住點擊；關閉時移除編號與註解清單 DOM。
+畫面解說開啟時畫面仍可操作，編號不擋住點擊；關閉時移除編號與解說清單 DOM。
 
 ## 外框內容
 
 各版說明面板的區塊依範本 README「外框說明面板內容」，不自行增設區塊。客戶版入口檔不含開發版專屬區塊；開發版顯示替身的真實元件名稱、差異與契約來源，以及操作依據，兩版都不顯示 `samplePath` 與 `fixedData`。
 
 - 樣本路徑、固定資料與允許操作只寫入 `demo-data.js` 與回報。
-- 需使用者決定的事項依性質分填：涉及業務行為（流程是否存在、步驟順序、欄位與業務規則）者填入 `businessQuestions`，每筆為物件：`text` 以一句話寫出要客戶決定的業務事項與影響的畫面行為，不含技術或版面用語；`why`、`bases`、`nature`、`inferredFrom` 依 `requirement-context` skill「依據標註」的對外寫法填寫，欄位結構見範本 `demo-data.js`；涉及呈現方式（版面、元件、視覺值）者填入 `designPending`，`candidates` 列未確認的候選值。
+- 需使用者決定的事項依性質分填：涉及業務行為（流程是否存在、步驟順序、欄位與業務規則）者填入 `businessQuestions`，每筆為物件：`text` 以一句話寫出要客戶決定的業務事項與影響的畫面行為，不含技術或版面用語；`why`、`bases`、`nature`、`inferredFrom` 依 `requirement-context` skill「依據標註」的對外寫法填寫，欄位說明見範本 README；涉及呈現方式（版面、元件、視覺值）者填入 `designPending`，`candidates` 列未確認的候選值。
 - 需技術驗證才能確認的事項填入 `techChecks`。
-- 註解只寫該區塊的業務規則或使用者會看到的行為。註解陳述由文件推得的業務規則時，與 `layers` 的每一列同樣附 `bases`、`nature`（`推論` 另附 `inferredFrom`），依對外寫法只寫文件名稱與文件內位置。固定資料與不連線等模擬限制由範本頁首統一說明，不逐條寫成註解。
+- 畫面解說只寫該區塊的業務規則或使用者會看到的行為。畫面解說陳述由文件推得的業務規則時，與 `layers` 的每一列同樣附 `bases`、`nature`（`推論` 另附 `inferredFrom`），依對外寫法只寫文件名稱與文件內位置。固定資料與不連線等模擬限制由範本頁首統一說明，不逐條寫成畫面解說。
 
 ## 回報內容
 
