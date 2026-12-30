@@ -526,7 +526,7 @@ body {
 }
 
 .shell-inspect-panel {
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .shell-inspect-panel [hidden] {
@@ -541,7 +541,7 @@ body {
 }
 
 .shell-inspect-styles {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--shell-text-muted);
 }
 
@@ -566,7 +566,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 12px 0 4px;
+  margin: 20px 0 8px;
 }
 
 .shell-inspect-subheading {
@@ -582,12 +582,13 @@ body {
   box-sizing: border-box;
   width: 100%;
   margin: 8px 0;
-  padding: 6px;
+  padding: 6px 8px;
   color: var(--shell-text);
   background: var(--shell-bg);
   border: 1px solid var(--shell-border);
   border-radius: 4px;
   font: inherit;
+  line-height: 1.5;
   resize: vertical;
 }
 
@@ -599,7 +600,9 @@ body {
 }
 
 .shell-inspect-status {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--shell-text-muted);
 }
 
@@ -618,12 +621,20 @@ body {
 }
 
 .shell-note-item {
-  padding: 8px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--shell-border);
 }
 
+.shell-note-comment {
+  margin-top: 4px;
+}
+
+.shell-note-item > .shell-inspect-actions {
+  margin-top: 8px;
+}
+
 .shell-layer-chooser {
-  padding: 8px;
+  padding: 12px;
   margin: 8px 0;
   border: 1px solid var(--shell-border);
   border-radius: 6px;
@@ -637,8 +648,17 @@ body {
 }
 
 .shell-layer-item {
-  padding: 8px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--shell-border);
+}
+
+.shell-layer-item:first-child {
+  padding-top: 0;
+}
+
+/* 清單上方顯示提示時留出間距 */
+.shell-layer-chooser > .shell-inspect-line:not([hidden]) ~ .shell-layer-list {
+  margin-top: 8px;
 }
 
 .shell-layer-check {
@@ -674,11 +694,11 @@ body {
 }
 
 .shell-layer-more {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 
 .shell-layer-footer {
-  margin-top: 8px;
+  margin-top: 12px;
 }
 
 .shell-layer-list[hidden] + .shell-layer-footer {
@@ -708,7 +728,7 @@ body {
 }
 
 .shell-layer-actions {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 
 .shell-layer-swatch {
@@ -848,6 +868,17 @@ body {
 
   .shell-panel {
     flex-basis: 300px;
+  }
+
+  /* 面板變窄，縮小左右內距讓清單名稱與操作按鈕各自不換行 */
+  .shell-layer-chooser {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .shell-layer-item .shell-btn {
+    padding-right: 8px;
+    padding-left: 8px;
   }
 
   /* display: none 的規則在上方，需在此重申 */
