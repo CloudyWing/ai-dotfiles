@@ -2252,6 +2252,61 @@
     });
   }
 
+  // 雙擊開啟時，取得 Demo 資料夾在系統選擇視窗可用的路徑；由網站開啟時沒有對應的本機路徑，回傳空字串
+  function folderPath() {
+    var path = (location.pathname || '').replace(/\/[^/]*$/, '');
+
+    if (location.protocol !== 'file:') {
+      return '';
+    }
+
+    try {
+      path = decodeURIComponent(path);
+    } catch (error) {
+      return '';
+    }
+
+    if (location.host) {
+      return '\\\\' + location.host + path.replace(/\//g, '\\');
+    }
+
+    return /^\/[A-Za-z]:/.test(path) ? (path.slice(1) + (path.length === 3 ? '/' : '')).replace(/\//g, '\\') : path || '/';
+  }
+
+  function copyFolderPath() {
+    function done() {
+      folderUi.copied.textContent = '已複製。按「' + folderUi.button.textContent + '」後，貼到選擇視窗的資料夾欄位。';
+      folderUi.copied.hidden = false;
+    }
+
+    function fallback() {
+      var copied = false;
+      folderUi.path.focus();
+      folderUi.path.select();
+
+      try {
+        copied = document.execCommand('copy');
+      } catch (error) {
+        copied = false;
+      }
+
+      if (copied) {
+        done();
+        return;
+      }
+
+      folderUi.copied.textContent = '無法自動複製。路徑已選取，請按 Ctrl+C。';
+      folderUi.copied.hidden = false;
+    }
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(folderUi.path.value).then(done, fallback);
+      return;
+    }
+
+    fallback();
+  }
+
   // 選取資料夾需在點擊事件內直接呼叫
   function connectFolder(done, fail) {
     var picking;
@@ -2309,6 +2364,8 @@
     folderUi.button.textContent = folderHandle || seen ? '重新連接 Demo 資料夾' : '連接 Demo 資料夾';
     folderUi.button.hidden = !!folderHandle && !folderBroken;
     folderUi.reminder.hidden = !folderHandle;
+    folderUi.pathRow.hidden = folderUi.button.hidden || !folderUi.path.value;
+    folderUi.copied.hidden = folderUi.copied.hidden || folderUi.pathRow.hidden;
   }
 
   // 寫入失敗的說明與重試；資料夾移動或授權失效時一併提供重新連接
@@ -2342,6 +2399,17 @@
     folderUi.button = addAction(bar, '連接 Demo 資料夾', function () {
       connectFolder();
     });
+    folderUi.pathRow = addElement(bar, 'div', '', 'shell-folder-path');
+    folderUi.path = addElement(folderUi.pathRow, 'input', '', '');
+    folderUi.path.type = 'text';
+    folderUi.path.readOnly = true;
+    folderUi.path.value = folderPath();
+    folderUi.path.title = folderUi.path.value;
+    folderUi.path.setAttribute('aria-label', 'Demo 資料夾路徑');
+    addAction(folderUi.pathRow, '複製路徑', copyFolderPath);
+    folderUi.copied = addElement(bar, 'p', '', 'shell-folder-note');
+    folderUi.copied.setAttribute('role', 'status');
+    folderUi.copied.hidden = true;
     folderUi.reminder = addElement(bar, 'p', '寄出 Demo 前，請檢查 annotations 資料夾的標註是否適合對方閱讀。', 'shell-folder-note');
     folderUi.error = addElement(bar, 'p', '', 'shell-text-message');
     folderUi.error.setAttribute('role', 'alert');

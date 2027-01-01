@@ -986,6 +986,27 @@ body {
   margin: 0 0 4px;
 }
 
+.shell-folder-path {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+.shell-folder-path input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  font: inherit;
+  color: var(--shell-text-muted);
+  background: transparent;
+  border: 1px solid var(--shell-border);
+  border-radius: 4px;
+}
+
+.shell-folder-path .shell-btn {
+  flex: 0 0 auto;
+}
+
 .shell-folder-note {
   margin: 4px 0 0;
   font-size: 12px;
